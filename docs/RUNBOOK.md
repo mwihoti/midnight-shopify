@@ -1,0 +1,375 @@
+# VeilCommerce runbook (initial, M0)
+
+Status: living document. Covers local development at milestone M0. Deployment, backup and incident
+sections are placeholders that M6 must fill before any pilot.
+
+## 0. Standing rules
+
+- **No mainnet.** `MIDNIGHT_NETWORK_ID` and `HUSHH_NETWORK` must never contain `mainnet`; the env
+  guards refuse it. Local work uses the `undeployed` devnet; public test networks (`preview` for
+  Midnight work, `preprod` for Hushh) only after the owner approves.
+- **No production money.** Keep `APP_ENV=local` or `sandbox` and `ALLOW_PRODUCTION_PAYMENTS=false`.
+  `PAYMENT_PROVIDER=fake` is a visibly labelled SIMULATION.
+- **No paid infrastructure without explicit authorisation** (plan §13): no Vercel paid plans,
+  managed databases, hosts, provider accounts or domains unless the owner says so in writing.
+- **Never commit secrets**, wallet seeds or provider tokens. `.env` is gitignored; `.env.example`
+  holds placeholders only.
+- **Memory budget.** Development machines may have ~4 GB free; run one heavy build at a time and
+  stop containers you are not using.
+
+## 1. Prerequisites
+
+| Tool             | Version                                    | Notes                                                                                                                                                                                                                             |
+| ---------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node.js          | 22 LTS (engines `>=22`; 24 also works)     | `.node-version` = 22. Node 23 is known not to install Midnight deps                                                                                                                                                               |
+| pnpm             | 12.4.2 (`packageManager` field)            | `corepack enable` or `npm i -g pnpm@12.4.2`                                                                                                                                                                                       |
+| Docker + Compose | recent (Compose v2)                        | PostgreSQL 17 and Redis 7 for local dev                                                                                                                                                                                           |
+| Compact CLI      | `compact-v0.5.3` + `compact update 0.37.0` | Optional. Without it the contracts package prints a SKIPPED banner and `pnpm typecheck/test/build` stay green; `pnpm contracts:*` and CI require it; see §5. Hushh adds toolchain 0.36.1 side by side (`--no-set-default`), §11.2 |
+| git              | any recent                                 |                                                                                                                                                                                                                                   |
+
+## 2. Local setup (fresh clone)
+
+```sh
+pnpm install                                   # uses the committed lockfile; pnpm 12 asks you to approve build scripts once
+cp .env.example .env                           # placeholders only; edit if your ports differ
+docker compose -f infra/docker-compose.yml up -d --wait   # PostgreSQL + Redis; --wait returns only once healthy
+                                               # (without it, db:migrate on a fresh volume races initdb and fails)
+pnpm db:migrate                                # drizzle migrations against DATABASE_URL
+pnpm db:seed                                   # local demo merchant/store/product (dev only)
+pnpm dev                                       # turbo: web :3000, api :4000, issuer :4100, worker
+```
+
+Checks:
+
+```sh
+pnpm lint && pnpm typecheck && pnpm test       # CI runs the same plus format:check, migrate, seed, build;
+                                               # db/redis suites need the compose services (they skip loudly
+                                               # locally, fail in CI); contracts need the Compact CLI (skip
+                                               # loudly locally, separate CI job)
+curl -s localhost:4000/health                  # {"status":"ok","service":"api","version":"0.0.1","uptimeSeconds":n}
+curl -s localhost:4000/ready                   # {"status":"ok","checks":{"db":...,"redis":...,"process":...}} or 503
+curl -s localhost:4100/health                  # {"status":"ok","service":"privacy-issuer","milestone":"M0",...}
+```
+
+The issuer's `/v1/*` routes answer `503` until `ISSUER_INTERNAL_TOKEN` (>= 32 chars) is set in
+`.env`; `.env.example` deliberately leaves it empty and the issuer refuses values that look like
+template placeholders (`PLACEHOLDER`, `CHANGE_ME`, `example`, ...). Generate one with
+`openssl rand -hex 32`, then call the routes with the `x-veilcommerce-internal-token` header.
+`ISSUER_BIND_HOST` and `API_BIND_HOST` default to loopback (`127.0.0.1`): neither HTTP service is
+reachable from the LAN or Docker bridge networks unless you set them explicitly (containers use
+`0.0.0.0`; the process logs a warning for any non-loopback bind).
+
+Built artefacts (not needed for `pnpm dev`):
+
+```sh
+pnpm build                                      # libs: tsc; node apps: esbuild bundle -> apps/<app>/dist/index.js; web: next build
+pnpm --filter @veilcommerce/api start           # node dist/index.js; same for worker and privacy-issuer
+```
+
+The node-app bundles inline the `@veilcommerce/*` libraries and keep third-party packages external,
+so they run with the app's own declared dependencies (what `pnpm deploy --filter <app>` will give the
+M6 images). CI builds them and boots each one (`/health`, `/ready`, worker SIGTERM exit 0).
+
+If `pnpm install` stops with a message about build scripts, the approved list is in
+`pnpm-workspace.yaml` (`allowBuilds`); do not approve additional packages without review.
+
+## 3. Compose services
+
+`infra/docker-compose.yml` (owned by the infra task) runs:
+
+- PostgreSQL 17 on `localhost:5432`, user/password/db `veilcommerce` (matches
+  `DATABASE_URL` in `.env.example`).
+- Redis 7 on `localhost:6379` (matches `REDIS_URL`).
+
+Common operations:
+
+```sh
+docker compose -f infra/docker-compose.yml ps
+docker compose -f infra/docker-compose.yml logs -f postgres
+docker compose -f infra/docker-compose.yml down          # keep volumes
+docker compose -f infra/docker-compose.yml down -v       # DESTROY local data (dev only)
+```
+
+The Midnight local devnet (node, indexer, proof server) is **not** part of this compose file; it
+is a separate compose file next to the contract package so it never starts by accident. See
+`docs/spikes/midnight-research.md` §6 for images, ports and RAM notes. The Hushh localnet
+(`packages/payments-hushh/compose.localnet.yml`, §11) uses the same images and ports under a
+different project name: never run both at once.
+
+## 4. Database: migrate, seed, reset
+
+```sh
+pnpm db:generate     # drizzle-kit generate: new migration from schema changes (review the SQL!)
+pnpm db:migrate      # apply pending migrations to DATABASE_URL
+pnpm db:seed         # idempotent dev seed; refuses to run when APP_ENV=production (db task)
+```
+
+Rules: migrations are committed and reviewed; never edit an applied migration, add a new one.
+To reset locally: `docker compose -f infra/docker-compose.yml down -v && docker compose -f infra/docker-compose.yml up -d --wait`,
+then migrate and seed again. Always wait for the healthcheck before `db:migrate`: on a fresh volume
+Postgres is still running `initdb` for a few seconds and the migrator fails with an opaque
+`Failed query: CREATE SCHEMA ...` error.
+
+Database roles (RLS): `veilcommerce_app` is subject to the tenant policies, `veilcommerce_service`
+bypasses them. The scope helpers in `packages/db/src/client.ts` switch role with `SET LOCAL ROLE`,
+which is **not** a privilege boundary: whatever login user opened the connection can be restored with
+`RESET ROLE`. The dev/CI `DATABASE_URL` user is the Postgres superuser, so RLS protects nothing
+there except in the tests that assume the app role on purpose. Any shared/sandbox/production
+deployment must create two non-superuser, non-owner LOGIN users: one for the API granted only
+`veilcommerce_app`, one for the worker/webhook/reconciliation processes granted
+`veilcommerce_service`. The M1 API gains a startup check refusing superuser/owner connections
+outside `APP_ENV=local`.
+
+## 5. Contracts (Compact)
+
+```sh
+# Pinned CLI release (ADR-0008: never releases/latest). Verify the installer before running it;
+# the expected SHA-256 is COMPACT_INSTALLER_SHA256 in .github/workflows/ci.yml.
+curl --proto '=https' --tlsv1.2 -LsSf -o /tmp/compact-installer.sh \
+  https://github.com/midnightntwrk/compact/releases/download/compact-v0.5.3/compact-installer.sh
+echo "5ad9c8f53dd09c39ebd4290dc47d1742d36b01ad65859eed41e7658ac65bdff8  /tmp/compact-installer.sh" | sha256sum --check
+sh /tmp/compact-installer.sh
+compact update 0.37.0        # pin the validated toolchain (ADR-0008); never bare `compact update`
+compact compile --version    # expect 0.37.0
+pnpm contracts:compile       # compact compile -> contracts/purchase-entitlement/src/managed (gitignored)
+pnpm contracts:test          # compact-runtime simulation tests, no Docker, no proofs
+```
+
+Running the full local network test (deploy + submit + read back) is opt-in and documented in the
+contract package and the spike (§6); it needs roughly 2 GB of free RAM for three containers.
+
+## 6. Environment variables
+
+The schema is `packages/config/src/env.ts`; `.env.example` lists every variable with a comment.
+Node apps load the repo-root `.env`; Next.js reads `NEXT_PUBLIC_*` mirrors. Server-only values
+(`SERVER_ONLY_KEYS`) must never be prefixed `NEXT_PUBLIC_`.
+
+Validation runs at boot and reports all problems at once. If an app exits with an env error, fix
+`.env`; do not weaken the schema.
+
+## 7. Rotating development credentials
+
+Local credentials are throwaway, but rotate them when a laptop is lost, a `.env` was pasted
+somewhere, or a screenshot leaked:
+
+1. **PostgreSQL / Redis (local):** `docker compose -f infra/docker-compose.yml down -v`, change
+   the password in the compose file (or its env) and `DATABASE_URL`, `up -d`, migrate, seed.
+2. **Supabase (local/sandbox project):** regenerate anon and service-role keys in the Supabase
+   dashboard; update `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+3. **R2 (sandbox bucket):** create a new API token scoped to the dev bucket, delete the old one,
+   update `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY`.
+4. **Payment provider sandbox key / webhook secret:** rotate in the provider dashboard and update
+   `PAYMENT_API_KEY`, `PAYMENT_WEBHOOK_SECRET`; re-register the webhook if the secret is per
+   endpoint. Per-merchant secrets (M3+) are rotated per `payment_accounts` row.
+5. **Issuer key (test network):** `ISSUER_SECRET_REF` points at secret storage, not the key.
+   Generate a new key there, perform the on-chain owner rotation (M5 procedure), then retire the
+   old reference. Test DUST only.
+6. **Dev wallet seeds:** the official examples' genesis seed (`0000...0001`) is public devnet
+   material and holds nothing; any other seed you create for `preview` must be treated as a secret
+   and never committed.
+
+Record every rotation (what, when, why) in the incident or change log.
+
+## 8. Backup and restore (placeholder, M6)
+
+- [ ] Automated PostgreSQL backups (daily full + WAL or provider snapshots) for sandbox/production.
+- [ ] Restore drill: restore into a scratch database, run migrations check, compare row counts and
+      a sample of orders; record the time taken.
+- [ ] R2 bucket versioning or replication policy for product assets.
+- [ ] Redis is a queue, not a source of truth; outbox rows in PostgreSQL allow re-enqueueing.
+
+Local quick backup: `docker compose -f infra/docker-compose.yml exec postgres pg_dump -U veilcommerce veilcommerce > backup.sql`.
+
+## 9. Incident placeholders (fill in before pilot, M6)
+
+| Scenario                                | First actions (draft)                                                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Suspected cross-tenant data exposure    | Disable affected endpoints; snapshot logs/audit events; identify affected tenants; owner notifies merchants                               |
+| Webhook secret or provider key leak     | Rotate secret (§7.4); audit `webhook_events` since leak; put affected payment attempts into exception review                              |
+| Issuer key compromise                   | Pause the worker's `issue_credential` jobs; rotate owner on chain; reconcile issued commitments against entitlements; revoke unknown ones |
+| Payment settled but no delivery         | Check outbox job status and worker logs; re-enqueue by dedupe key; never create a second entitlement manually without checking            |
+| Reconciliation finds unknown settlement | Do not fulfil automatically; match by provider invoice id; exception flow                                                                 |
+| Proof server / Midnight outage          | Checkout and delivery continue; credential claims show "pending"; retry with backoff                                                      |
+| Hushh indexer unreachable / lying       | Watcher retries `UPSTREAM_UNAVAILABLE` (max 10 consecutive); never mark `settled` manually; re-check state after recovery (§11.7)         |
+| Database restore needed                 | Follow §8 drill; announce read-only window; verify order and entitlement counts                                                           |
+
+Communication: owner is the single decision maker for merchant/buyer notifications. Keep a
+timeline in the incident record from the first alert.
+
+## 10. Deployment (placeholder, M6)
+
+- Web: Vercel project (not created at M0).
+- API/worker/issuer: Docker images, persistent host, internal network for the issuer; health
+  endpoints `/health`.
+- Secrets: environment per service from a secret manager; never from the repo.
+- Observability: pino JSON logs shipped to an aggregator; metrics from plan §9 (reconciliation
+  lag, webhook failures, queue age, failed credential jobs, checkout completion, delivery time).
+
+## 11. Hushh (Pay with Hushh — NIGHT on Midnight testnet)
+
+> TESTNET · NIGHT has no monetary value. Hushh is an unaudited prototype deployed on Midnight
+> **preprod**; it is an _additional_ testnet rail (ADR-0009), non-custodial: the merchant owns a Hushh
+> passport (`.night` name) and claims with their own key; the platform never holds NIGHT or keys.
+> Privacy, stated plainly: tips are unshielded NIGHT, so the buyer's wallet, the amount and the
+> merchant's claiming wallet are public and a claim reveals which deposit it spent; the recipient's
+> identity is not in the tip. VeilCommerce's server does know which merchant each invoice pays (it chose
+> the commitment); it never holds the merchant's keys.
+
+Status at 2026-12-11: adapter + localnet proof done (`docs/spikes/hushh-spike.md`); checkout wiring,
+DB-backed merchant settings, status endpoint and worker watcher arrive in M3; the browser island is
+built and exercised in headless Chromium (11.6) but a real wallet deposit from a browser and preprod
+are not yet verified.
+
+### 11.1 Environment variables (`packages/config`, all documented in `.env.example`)
+
+| Variable                                        | Values / default                                                                | Notes                                                                                                                                                         |
+| ----------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HUSHH_NETWORK`                                 | `undeployed` (default) \| `preprod`                                             | `preview` is refused (Hushh is not deployed there); anything containing `mainnet` is refused unconditionally                                                  |
+| `HUSHH_INDEXER_URL`, `HUSHH_INDEXER_WS_URL`     | `http://localhost:8088/api/v4/graphql`, `ws://localhost:8088/api/v4/graphql/ws` | **Server-only, redacted.** On preprod they carry the Blockfrost `?project_id=`; never mirror them to `NEXT_PUBLIC_*`                                          |
+| `HUSHH_VAULT_ADDRESS`, `HUSHH_REGISTRY_ADDRESS` | empty = vendored addresses for `HUSHH_NETWORK`; 64-hex to override              | **Required for a local deploy** (upstream's `undeployed` addresses are only valid for their own chain); leave empty on preprod                                |
+| `HUSHH_INVOICE_TTL_SECONDS`                     | 1800 (60..86400)                                                                | Invoice expiry; the worker polls until then                                                                                                                   |
+| `NEXT_PUBLIC_HUSHH_NETWORK`                     | same enum as `HUSHH_NETWORK`                                                    | The island refuses a wallet on any other network                                                                                                              |
+| `NEXT_PUBLIC_HUSHH_ZK_ASSETS_BASE`              | `/hushh/zk`                                                                     | Where the compiled Hushh zk assets (prover keys, zkir) are served from for browser proving                                                                    |
+| `PAYMENT_PROVIDER=hushh`                        | –                                                                               | Non-simulation provider: in `APP_ENV=production` it needs `ALLOW_PRODUCTION_PAYMENTS=true` like any live provider, and the network enum still forbids mainnet |
+
+### 11.2 Compile (second Compact toolchain, side by side)
+
+```sh
+compact update --no-set-default 0.36.1                        # installs 0.36.1 WITHOUT changing the default (0.37.0, ADR-0008)
+compact compile +0.36.1 --version                             # expect 0.36.1
+pnpm --filter @veilcommerce/payments-hushh compile            # compact compile +0.36.1 --skip-zk -> packages/payments-hushh/src/managed (gitignored)
+pnpm --filter @veilcommerce/payments-hushh compile:zk         # + prover/verifier keys (registry link_* keys ~4 MB each; needed for the e2e only)
+pnpm --filter @veilcommerce/payments-hushh test               # compiles (--skip-zk) then vitest: 16 files / 214 tests incl. compat vectors
+```
+
+Order does not matter: every `--skip-zk` pass (`compile`, `test`, `typecheck`, `build`) **keeps** a
+fresh keyed build instead of overwriting it. `scripts/compile.mjs` records each contract's source
+SHA-256, toolchain and key presence in `src/managed/<contract>/BUILD.json` and only recompiles when
+the source or toolchain changed (then the stale keys are dropped with a loud NOTE naming `compile:zk`).
+`src/managed/TOOLCHAIN.txt` lists per contract `with keys` / `skip-zk` (`(kept)` when reused);
+`e2e:local` and `build:island` run the full compile themselves when keys are missing.
+
+`scripts/compile.mjs` runs `compact update --no-set-default 0.36.1` itself the first time the
+toolchain is missing (a network download; CI installs both toolchains up front through
+`.github/actions/setup-compact`, 0.37.0 as default and 0.36.1 with `--no-set-default`). Without the
+Compact CLI the package prints a SKIPPED banner like `contracts/` (`--optional`); `CI=true` or
+`VEIL_REQUIRE_COMPACT=1` make it fail. Never change the default toolchain for Hushh, and never import
+this package's compiled modules from a package on `compact-runtime` 0.22.0 (`checkRuntimeVersion`
+throws).
+
+### 11.3 Localnet end-to-end (real proofs; ~2 GB RAM for three containers, ~3 min)
+
+```sh
+pnpm --filter @veilcommerce/payments-hushh e2e:env:up        # node 2.1.101 + proof server 9.0.2, wait for block >= 2, then indexer 4.4.101
+pnpm --filter @veilcommerce/payments-hushh e2e:local         # deploy registry + vault, merchant passport, invoice, deposit, settle, partial, claim, recovery
+pnpm --filter @veilcommerce/payments-hushh e2e:env:down      # docker compose down -v (always; frees RAM and the key cache)
+```
+
+Ports `127.0.0.1:9944 / :8088 / :6300`, compose project `veilcommerce-hushh-localnet`; the indexer
+secret is generated into the gitignored `e2e/.env.localnet`. The genesis seed `00…01` is public dev
+material. Expected: `ALL CHECKS PASSED`, exit 0, 25 checks; the 2026-12-11 run is pasted verbatim in
+`docs/spikes/hushh-spike.md` §3 (source file `e2e/evidence/localnet-run-2026-12-11.log`; the root
+`.gitignore` carries an explicit exception so evidence logs under `e2e/evidence/` are committed while
+every other `*.log` stays ignored). The localnet e2e is a **manual** step: CI never starts Docker
+images for it (see `.github/workflows/ci.yml`). Do not run it while
+`contracts/purchase-entitlement`'s `compose.midnight.yml` network profile is up (same ports).
+
+### 11.4 Merchant onboarding on preprod (after owner approval, RUNBOOK §0)
+
+1. The merchant claims a passport (a `.night` name) in the Hushh app on **preprod**
+   (https://hushh.accuracy.wtf) with a passkey or passphrase. The platform never sees the passport
+   secret. They need a Midnight wallet (Lace or 1AM) on preprod holding some tNIGHT and DUST to pay the
+   `register_name` fee.
+2. In the store's payment settings (M3 UI; today `settlement_config` on `payment_accounts`) they enter
+   the recipient — the `.night` name (or a linked `@handle` / email) — and the rate
+   `nightPerCurrencyUnit` as a decimal string ("NIGHT per 1.00 of the store currency", for example
+   `"1"` or `"0.25"`). Amounts are rounded **up** to the NIGHT base unit (6 dp) and refused above
+   `Uint<64>`.
+3. The server resolves the recipient in the `night_registry` at every invoice; if it is not registered
+   the invoice fails with `PAYMENT_RECIPIENT_UNRESOLVED` (422).
+4. **Do not rotate passport keys (`update_keys`) while invoices are open**: commitments are bound to
+   the `tipPk` current at invoice time. Keep the old key until all tips are claimed.
+5. Claims: the merchant opens the Hushh app inbox, sees the tips and claims each one (one transaction
+   per tip, DUST fee) to their own wallet.
+
+### 11.5 Buyer requirements
+
+- A Midnight DApp-connector wallet (Lace `io.lace.wallet`, or 1AM) on the **same network** as the
+  invoice (`preprod` for the deployed Hushh; `undeployed` only for local runs). The island refuses a
+  mismatch.
+- **tNIGHT for the invoice amount _and_ DUST for the fee.** Fees are never taken from the NIGHT amount
+  (the localnet run shows exact amounts moving).
+- Proving: 1AM proves inside the wallet; Lace needs a proof server (`localhost:6300`) or the connector's
+  `getProvingProvider()`. The island serves the Hushh zk assets from `NEXT_PUBLIC_HUSHH_ZK_ASSETS_BASE`.
+- The buyer sees the testnet label, the privacy statement, the exact amount and the expiry. Paying a
+  different amount, or after expiry, creates an **exception** (see 11.7) and a new attempt is needed.
+
+### 11.6 Developer preview route `/dev/hushh-pay` (local only)
+
+The web app's developer preview page `/dev/hushh-pay` (`apps/web/app/dev/hushh-pay/page.tsx`) mounts
+the Hushh checkout island against hand-supplied pay instructions so the wallet flow can be exercised
+without the M3 checkout. It is a **local development aid**: never link it from a storefront, never
+deploy it, and never point it at a network other than `NEXT_PUBLIC_HUSHH_NETWORK`. It shows the
+DEVELOPER PREVIEW badge, the testnet label and the privacy statement like every other Hushh surface.
+
+Gate (`apps/web/lib/dev-routes.ts`, `isDeveloperRouteEnabled`): the page answers 404 (`notFound()`)
+unless the build-time `NEXT_PUBLIC_APP_ENV` is `local` **and** the server's `APP_ENV` is `local` or
+unset. A sandbox or production deployment therefore never serves it, even from a build made with a
+local public env. The island bundle itself is published by `pnpm --filter @veilcommerce/web hushh:sync`
+(run automatically as `predev` / `prebuild`) into the gitignored `apps/web/public/hushh/`
+(`hushh-pay.js` + WASM assets + `zk/hushh_vault` prover keys, about 25 MB); `HUSHH_SYNC=skip` bypasses
+it when iterating on unrelated pages, and the page then reports the bundle as unavailable. The
+report-only CSP adds `'wasm-unsafe-eval'` (and the localnet indexer / proof-server `connect-src`) for
+this route only (`apps/web/next.config.ts`). Verified in headless Chromium (Playwright,
+`apps/web/e2e/hushh-pay.spec.ts`): the island mounts from the sample JSON, the WASM pure circuit
+re-verifies the commitment, tampered mainnet instructions are refused, and the flow stops at "No
+Midnight wallet detected" (no wallet extension in CI). A real Lace / 1AM deposit from the browser has
+not been exercised yet (`docs/HUSHH_REPORT.md`).
+
+### 11.7 When an invoice shows `exception`
+
+`inspectInvoice(accountRef, handle)` returns the classification reason:
+
+| Reason    | Meaning                                                  | What to do                                                                                                                                                                                                                                     |
+| --------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `partial` | Buyer deposited less than the quote under the commitment | The commitment is spent ("invoice burnt"). Do not fulfil. The merchant can still claim the partial amount from the inbox; the buyer needs a **new** payment attempt (fresh `rho`) for the full price; refund the partial out of band if agreed |
+| `excess`  | Buyer deposited more than the quote                      | Do not fulfil automatically; operator review (plan §6). The merchant claims the full deposit and settles the difference out of band                                                                                                            |
+| `late`    | Exact amount **first observed** at or after `expiresAt`  | Operator decides whether to fulfil (the goods and the funds both exist). Before deciding, check `payment_attempts.first_observed_at`: if the tip was first seen before expiry the attempt is `settled`, not late (see below)                   |
+
+**Lateness is judged at first observation, not at deposit time.** The chain state has no deposit
+timestamp, so a stateless `getInvoice` can only use the time of the read. Two mechanisms keep that
+honest: (1) the `InvoiceWatcher` never lets its backoff straddle `expiresAt`; its last two polls are
+at `expiresAt - finalLookMs` (default 1 s) and at `expiresAt`, so only a deposit indexed in that
+final second (plus indexer lag) can be misjudged; (2) the worker (M3) must persist the `fetchedAt` of
+the first poll that returned `received` as `first_observed_at` and pass it back as
+`getInvoice(accountRef, handle, { firstObservedAt })` on every later read. A read without the hint of
+an already-settled invoice after expiry returns `exception/late`; the stored state is authoritative
+and `PAYMENT_TRANSITIONS.settled = []` ignores the regression. **Dashboards show the stored state**
+and call `inspectInvoice` only with the stored `firstObservedAt`; never re-classify live without it.
+A worker outage spanning the expiry moment is the one case that still needs the operator (the
+`late` row above).
+
+**Late-deposit grace (`lateGraceMs`, default 120 s).** A buyer whose wallet is still proving or
+submitting at `expiresAt` (18–20 s proofs on localnet, plus indexer lag) lands the deposit under a
+commitment the store has already seen expire. `getInvoice` therefore reports an absent tip at or after
+expiry as `expired` with `final: false` until `expiresAt + lateGraceMs`, and the `InvoiceWatcher`
+keeps polling through that window (its backoff is clamped so the last poll lands exactly at the end of
+the grace). A deposit observed inside the window becomes `exception/late` (row above) instead of being
+silently left behind; after the window `expired` is final. The adapter and the watcher must be given
+the same `lateGraceMs`. A deposit landing even later is still claimable by the merchant from the inbox,
+but nothing polls for it any more: **M3/M4 must run a reconciliation pass** that re-reads `expired`
+Hushh attempts (for example once an hour for 24 h) with `inspectInvoice` and raises an `exception`
+when a tip is found. Until that pass exists, the merchant inbox is the source of truth for anything
+that arrives after the grace.
+
+**Settlement policy (`HUSHH_SETTLEMENT_POLICY`).** A tip present in the indexer's latest contract
+state counts as final: `settled` is reported on the first poll that sees the exact amount. This is an
+assumption not yet checked against the Midnight finality documentation (THREAT_MODEL T27); before any
+public-network use, read it and decide whether the worker adds a confirmation delay. The policy name
+is the search key for that decision in the code (`classify.ts` header), ADR-0009 and the Hushh report.
+
+Never set `settled` by hand from a buyer's screenshot or tx id; re-poll (`poke()`) and let the
+classification decide. A tip the merchant cannot find in the Hushh inbox (malformed ciphertext) is
+recovered with the attempt's `provider_data.rhoHex` + the merchant's passport `tipKey`:
+`hushh.claim({ rho }, keys.tipKey, address)` (verified on localnet). `rho` alone cannot claim, but
+treat `provider_data` as sensitive anyway: never log or expose it.
