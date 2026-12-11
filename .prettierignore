@@ -1,0 +1,19 @@
+node_modules
+dist
+.next
+.turbo
+coverage
+pnpm-lock.yaml
+playwright-report
+test-results
+contracts/**/managed
+# Hushh integration: third-party MIT source vendored verbatim, and the Compact 0.36.1 output.
+packages/payments-hushh/vendor
+packages/payments-hushh/src/managed
+# drizzle-kit rewrites its snapshot JSON in its own formatting on every `generate`.
+packages/db/drizzle/meta
+# Verbatim copy of the approved plan; must stay byte-identical to the source document.
+docs/BUILD_MVP_PLAN.md
+apps/web/next-env.d.ts
+# Published by apps/web/scripts/hushh-sync.mjs (gitignored): Vite-built Hushh island + Compact zk assets.
+apps/web/public/hushh
