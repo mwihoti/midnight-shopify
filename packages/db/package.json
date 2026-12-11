@@ -1,0 +1,42 @@
+{
+  "name": "@veilcommerce/db",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Drizzle schema, migrations, seed and tenant-aware repositories",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "files": [
+    "src",
+    "drizzle"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "generate": "drizzle-kit generate",
+    "migrate": "tsx src/migrate.ts",
+    "seed": "tsx src/seed.ts",
+    "studio": "drizzle-kit studio"
+  },
+  "dependencies": {
+    "@veilcommerce/config": "workspace:*",
+    "@veilcommerce/shared": "workspace:*",
+    "dotenv": "18.0.10",
+    "drizzle-orm": "0.45.4",
+    "postgres": "4.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "drizzle-kit": "0.31.11",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
