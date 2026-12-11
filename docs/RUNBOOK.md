@@ -198,12 +198,49 @@ timeline in the incident record from the first alert.
 
 ## 10. Deployment (placeholder, M6)
 
-- Web: Vercel project (not created at M0).
+- Web: Vercel project (not created at M0). The web app builds on Vercel's free tier without any
+  project configuration; see 10.1.
 - API/worker/issuer: Docker images, persistent host, internal network for the issuer; health
   endpoints `/health`.
 - Secrets: environment per service from a secret manager; never from the repo.
 - Observability: pino JSON logs shipped to an aggregator; metrics from plan §9 (reconciliation
   lag, webhook failures, queue age, failed credential jobs, checkout completion, delivery time).
+
+### 10.1 Web app on Vercel (storefront pages only)
+
+Vercel is a static/serverless host for `apps/web`; the API, worker and issuer are not deployed there.
+Plan §13 applies: free tier only unless the owner authorises more.
+
+1. Import `mwihoti/midnight-shopify` in Vercel and set **Root Directory = `apps/web`** (Framework:
+   Next.js, auto-detected). Leave install and build commands on "use vercel.json":
+   `apps/web/vercel.json` installs at the workspace root with the pinned `pnpm@12.4.2` (Vercel's
+   built-in pnpm is older than this repository's lockfile) and runs `pnpm run build`.
+2. **No environment variables are required.** `next.config.ts` (lib/vercel-env.ts) derives
+   `NEXT_PUBLIC_APP_BASE_URL` from the deployment URL and defaults `NEXT_PUBLIC_APP_ENV` /
+   `APP_ENV` to `sandbox`, so `/dev/*` routes answer 404 on the public URL. Anything you set in the
+   project settings wins over these defaults. The Supabase public variables are optional until M1
+   wires the browser client; the Midnight / Hushh variables default to `undeployed` and are refused
+   if they name mainnet, on Vercel like everywhere else.
+3. **The "Pay with Hushh" island is not built on Vercel.** Vercel has no Compact compiler and the
+   compiled contract output is gitignored, so `prebuild` (`scripts/hushh-sync.mjs`) prints a loud
+   warning and continues instead of failing (it fails only when `VEIL_REQUIRE_COMPACT=1`, or in
+   GitHub Actions where the compiler is installed). The storefront pages do not need the island.
+   To ship it from Vercel later: install the Compact toolchain in the build command (same pinned
+   installer as `.github/actions/setup-compact`), set `NEXT_PUBLIC_APP_ENV=local` **and**
+   `APP_ENV=local` to expose `/dev/hushh-pay`, and expect +25 MiB of static assets. Preview-only.
+4. Reproduce the Vercel build locally (no `.env`, Vercel's variables, no compiler, no compiled
+   output):
+
+   ```bash
+   mv .env .env.bak && mv packages/payments-hushh/src/managed /tmp/managed.bak
+   PATH="$(dirname "$(command -v node)"):$(dirname "$(command -v pnpm)"):/usr/bin:/bin" \
+     VERCEL=1 VERCEL_ENV=preview VERCEL_URL=example.vercel.app CI=1 \
+     pnpm --filter @veilcommerce/web build
+   rm -rf packages/payments-hushh/src/managed   # the build may have recreated it
+   mv /tmp/managed.bak packages/payments-hushh/src/managed && mv .env.bak .env
+   ```
+
+   Expected: one `hushh-sync` warning banner, `next.config: Vercel build, defaulted ...`, build OK.
 
 ## 11. Hushh (Pay with Hushh — NIGHT on Midnight testnet)
 

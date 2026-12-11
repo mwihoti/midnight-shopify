@@ -36,10 +36,17 @@ describe('public env', () => {
     }
   });
 
-  it('reports every missing variable at once', () => {
-    expect(() => parsePublicEnv({})).toThrowError(
-      /NEXT_PUBLIC_APP_BASE_URL[\s\S]*NEXT_PUBLIC_SUPABASE_URL/,
+  it('reports every invalid variable at once (Supabase vars are optional until M1)', () => {
+    expect(() =>
+      parsePublicEnv({
+        NEXT_PUBLIC_SUPABASE_URL: 'not a url',
+        NEXT_PUBLIC_HUSHH_NETWORK: 'preview',
+      }),
+    ).toThrowError(
+      /NEXT_PUBLIC_APP_BASE_URL[\s\S]*NEXT_PUBLIC_SUPABASE_URL[\s\S]*NEXT_PUBLIC_HUSHH_NETWORK/,
     );
+    expect(() => parsePublicEnv({})).toThrowError(/NEXT_PUBLIC_APP_BASE_URL/);
+    expect(() => parsePublicEnv({})).not.toThrowError(/SUPABASE/);
   });
 
   it('refuses a mainnet network id unconditionally (even with NEXT_PUBLIC_APP_ENV=production)', () => {

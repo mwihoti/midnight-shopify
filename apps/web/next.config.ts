@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { WASM_SCRIPT_SOURCES, buildSecurityHeaders } from './lib/security-headers';
+import { applyVercelDefaults } from './lib/vercel-env';
 
 /**
  * Load the repo-root `.env` (the single env file for the whole monorepo, see .env.example) into
@@ -15,6 +16,16 @@ function loadRootEnv(): void {
   if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 }
 loadRootEnv();
+
+/**
+ * Vercel has no `.env`; derive the public base URL from the deployment URL and default the app
+ * environment to `sandbox` (public URL => developer routes off). Project-level variables win.
+ * See lib/vercel-env.ts and RUNBOOK §10.
+ */
+const vercelDefaults = applyVercelDefaults(process.env);
+if (vercelDefaults.length > 0) {
+  console.log(`next.config: Vercel build, defaulted ${vercelDefaults.join(', ')} (RUNBOOK §10)`);
+}
 
 const isDev = process.env.NODE_ENV !== 'production';
 

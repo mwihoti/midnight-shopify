@@ -347,15 +347,25 @@ describe('loadPublicEnv', () => {
     expect(env.NEXT_PUBLIC_API_BASE_URL).toBe('http://localhost:4000');
   });
 
-  it('aggregates missing public vars', () => {
+  it('aggregates missing public vars (base URL required; Supabase optional until M1)', () => {
     expect(() => loadPublicEnv({})).toThrow(EnvValidationError);
     try {
       loadPublicEnv({});
     } catch (error) {
       const err = error as EnvValidationError;
       expect(err.scope).toBe('public');
-      expect(err.issues.length).toBeGreaterThanOrEqual(3);
+      expect(err.issues.map((i) => i.path)).toContain('NEXT_PUBLIC_APP_BASE_URL');
+      expect(err.issues.map((i) => i.path)).not.toContain('NEXT_PUBLIC_SUPABASE_URL');
     }
+    const minimal = loadPublicEnv({ NEXT_PUBLIC_APP_BASE_URL: 'https://shop.example.com' });
+    expect(minimal.NEXT_PUBLIC_SUPABASE_URL).toBeUndefined();
+    expect(minimal.NEXT_PUBLIC_SUPABASE_ANON_KEY).toBeUndefined();
+    expect(() =>
+      loadPublicEnv({
+        NEXT_PUBLIC_APP_BASE_URL: 'https://shop.example.com',
+        NEXT_PUBLIC_SUPABASE_URL: 'not a url',
+      }),
+    ).toThrow(EnvValidationError);
   });
 
   it('refuses mainnet in the browser bundle unconditionally', () => {

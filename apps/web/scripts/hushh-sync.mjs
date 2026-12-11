@@ -12,6 +12,11 @@
 // absent, and /dev/hushh-pay reports "island bundle unavailable". CI=true or VEIL_REQUIRE_COMPACT=1 make
 // that a hard failure (same policy as packages/payments-hushh/scripts/compile.mjs --optional).
 //
+// VERCEL: Vercel sets CI=1 but has no Compact compiler, and the compiled contract output is gitignored.
+// There the missing island is a loud warning, not a failure (the storefront does not need it; the
+// developer preview route is off on Vercel anyway, see lib/vercel-env.ts). Set VEIL_REQUIRE_COMPACT=1
+// in the Vercel project to make it fatal once the build installs the compiler (RUNBOOK §10).
+//
 // Skip entirely with HUSHH_SYNC=skip (e.g. when iterating on unrelated pages).
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -29,10 +34,31 @@ const HUSHH_PKG = '@veilcommerce/payments-hushh';
 function isTruthy(value) {
   return value !== undefined && value !== '' && value !== '0' && value.toLowerCase() !== 'false';
 }
-const required = isTruthy(process.env.CI) || isTruthy(process.env.VEIL_REQUIRE_COMPACT);
+const onVercel = process.env.VERCEL === '1';
+const required =
+  isTruthy(process.env.VEIL_REQUIRE_COMPACT) || (isTruthy(process.env.CI) && !onVercel);
 
 if (process.env.HUSHH_SYNC === 'skip') {
   console.log('hushh-sync: skipped (HUSHH_SYNC=skip)');
+  process.exit(0);
+}
+
+/** True when the Compact CLI is on PATH (the island build needs it unless compiled output exists). */
+function hasCompact() {
+  const r = spawnSync('compact', ['compile', '--version'], {
+    stdio: 'ignore',
+    shell: process.platform === 'win32',
+  });
+  return r.error === undefined && r.status === 0;
+}
+const compiledVault = join(hushhRoot, 'src', 'managed', 'hushh_vault', 'contract', 'index.js');
+if (!existsSync(compiledVault) && !hasCompact()) {
+  warnOrFail(
+    `Compact compiler not found and ${HUSHH_PKG} has no compiled output; the "Pay with Hushh" island is NOT built. ` +
+      (onVercel
+        ? 'This is expected on Vercel (storefront pages do not need it; /dev/hushh-pay is off there). RUNBOOK §10.'
+        : 'Install the toolchain (RUNBOOK §11.2) or set HUSHH_SYNC=skip to silence this.'),
+  );
   process.exit(0);
 }
 

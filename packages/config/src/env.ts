@@ -261,8 +261,12 @@ export const publicEnvSchema = z.object({
   NEXT_PUBLIC_APP_ENV: appEnvironmentSchema.default('local'),
   NEXT_PUBLIC_APP_BASE_URL: httpUrl,
   NEXT_PUBLIC_API_BASE_URL: httpUrl.default('http://localhost:4000'),
-  NEXT_PUBLIC_SUPABASE_URL: httpUrl,
-  NEXT_PUBLIC_SUPABASE_ANON_KEY: requiredString,
+  /**
+   * Optional until M1 creates the browser Supabase client (nothing in apps/web reads them before that;
+   * M1 must make both required again). Keeping them mandatory only broke env-less builds such as Vercel.
+   */
+  NEXT_PUBLIC_SUPABASE_URL: httpUrl.optional(),
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: optionalString,
   NEXT_PUBLIC_MIDNIGHT_NETWORK_ID: midnightNetworkIdSchema.default('undeployed'),
   NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS: optionalString,
   /** Network the "Pay with Hushh" checkout island must find the buyer's wallet on (never mainnet). */

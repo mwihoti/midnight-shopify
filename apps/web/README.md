@@ -56,8 +56,8 @@ package. Required:
 | `NEXT_PUBLIC_APP_ENV`                   | `local`                                                   |
 | `NEXT_PUBLIC_APP_BASE_URL`              | `http://localhost:3000`                                   |
 | `NEXT_PUBLIC_API_BASE_URL`              | `http://localhost:4000`                                   |
-| `NEXT_PUBLIC_SUPABASE_URL`              | `http://localhost:54321`                                  |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY`         | `sb_publishable_PLACEHOLDER`                              |
+| `NEXT_PUBLIC_SUPABASE_URL`              | `http://localhost:54321` (optional until M1)              |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY`         | `sb_publishable_PLACEHOLDER` (optional until M1)          |
 | `NEXT_PUBLIC_MIDNIGHT_NETWORK_ID`       | `undeployed` (never mainnet)                              |
 | `NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS` | empty until M5                                            |
 | `NEXT_PUBLIC_HUSHH_NETWORK`             | `undeployed` (or `preprod`; never mainnet, never preview) |
@@ -67,6 +67,12 @@ package. Required:
 Next inlines `NEXT_PUBLIC_*`, so one env file serves every app. Next's usual `apps/web/.env*`
 files still work as local overrides. A missing or invalid variable fails `next build` / `next dev`
 with every problem listed. A mainnet network id is refused unless `NEXT_PUBLIC_APP_ENV=production`.
+
+**Vercel:** no `.env` exists there, so `next.config.ts` (`lib/vercel-env.ts`) derives
+`NEXT_PUBLIC_APP_BASE_URL` from the deployment URL and defaults `NEXT_PUBLIC_APP_ENV` / `APP_ENV`
+to `sandbox`; project-level variables win. `vercel.json` pins `pnpm@12.4.2` and installs at the
+workspace root (Root Directory must be `apps/web`). The Hushh island is skipped there with a warning
+because Vercel has no Compact compiler. Full procedure: `docs/RUNBOOK.md` §10.1.
 
 ## "Pay with Hushh" island (TESTNET · NIGHT has no monetary value)
 
