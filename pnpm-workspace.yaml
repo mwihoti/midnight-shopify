@@ -1,0 +1,34 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  - 'contracts/*'
+
+# pnpm 12 re-installs automatically before `pnpm run` when a manifest drifts from the lockfile.
+# That silently rewrites pnpm-lock.yaml; we only warn so installs stay explicit (`pnpm install`).
+verifyDepsBeforeRun: warn
+
+# pnpm 12 requires explicit approval for dependency build scripts (supply-chain guard).
+allowBuilds:
+  esbuild: true # required by vite / vitest / tsx / drizzle-kit
+  msgpackr-extract: false # optional native accelerator for bullmq's msgpackr; pure-JS fallback is used
+  # LevelDB binding behind @midnightntwrk/midnight-js-level-private-state-provider (payments-hushh e2e
+  # devDependency only). Its install script just runs node-gyp-build; the npm tarball ships prebuilt
+  # binaries (linux-x64, darwin, win32) that node-gyp-build loads at require time, so no build is needed.
+  classic-level: false
+
+# ADR-0008 decision 2: one copy of each Midnight WASM package, pinned to the validated tuple in
+# docs/spikes/midnight-research.md section 1. These match what pnpm already resolved (no version
+# change); the override turns "happens to be single" into "enforced single" so a transitive bump
+# cannot introduce a second ledger/runtime era. zkir-v3 and wallet-sdk are added here when M5 brings
+# the packages that depend on them (nothing in the graph pulls them yet).
+overrides:
+  '@midnightntwrk/ledger-v9': '1.0.2'
+  '@midnightntwrk/onchain-runtime-v4': '4.0.2'
+
+# pnpm 12 enforces a minimum release age for new versions; these pins were younger than the
+# default window at scaffold time and were explicitly reviewed (versions verified on npm).
+minimumReleaseAgeExclude:
+  - '@fastify/swagger@9.10.0'
+  - '@types/node@22.20.8'
+  - jsdom@31.1.0
+  - lru-cache@11.6.0

@@ -1,0 +1,42 @@
+{
+  "name": "veilcommerce",
+  "version": "0.0.1",
+  "private": true,
+  "description": "VeilCommerce - privacy-preserving commerce SaaS monorepo (MVP, M0 scaffold)",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.4.2",
+  "engines": {
+    "node": ">=22",
+    "pnpm": ">=12"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:e2e": "pnpm --filter @veilcommerce/web run e2e",
+    "db:migrate": "pnpm --filter @veilcommerce/db run migrate",
+    "db:seed": "pnpm --filter @veilcommerce/db run seed",
+    "db:generate": "pnpm --filter @veilcommerce/db run generate",
+    "contracts:compile": "pnpm --filter @veilcommerce/contracts-purchase-entitlement run compile",
+    "contracts:test": "pnpm --filter @veilcommerce/contracts-purchase-entitlement run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
+    "prettier": "3.10.2",
+    "turbo": "2.11.14",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}
