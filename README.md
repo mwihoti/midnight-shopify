@@ -1,0 +1,236 @@
+# VeilCommerce (provisional name) — pre-alpha, milestone M0
+
+VeilCommerce is a Shopify-inspired, independent multi-tenant commerce SaaS for **digital
+products**: merchants create branded storefronts, receive crypto payments **directly into their own
+merchant payment accounts** (no custody, no pooling), and can optionally issue
+**privacy-preserving purchase entitlements** on the Midnight test network. Buyers never need a
+wallet to buy.
+
+**Status: M0 foundation only.** This repository boots, type-checks, lints and tests, but it does
+not yet register merchants, sell anything, take payments or touch a blockchain from application
+code. Unimplemented API routes answer with the standard `404 NOT_FOUND` envelope
+(`apps/api/routes.md` is the contract) and every placeholder page names the milestone that delivers
+it. Nothing here handles real money or Midnight mainnet, and every simulation is labelled as such.
+Read [docs/BUILD_MVP_PLAN.md](docs/BUILD_MVP_PLAN.md) for the full plan and
+[docs/M0_REPORT.md](docs/M0_REPORT.md) for what M0 delivered and verified.
+
+**User-directed addition (2026-12-11): "Pay with Hushh" — NIGHT on Midnight testnet**
+([ADR-0009](docs/ADRs/0009-hushh-payment-adapter.md)). `packages/payments-hushh` implements the
+`hushh` payment adapter on the [Hushh Protocol](docs/spikes/hushh-research.md) (a third-party,
+unaudited prototype on Midnight **preprod**): the server chooses the note secret `rho`, the buyer
+deposits unshielded test NIGHT under the resulting commitment from their own wallet, the merchant
+claims with their own Hushh passport key; the platform never holds NIGHT or keys. Status: **adapter +
+localnet proof done** (real proofs through node, indexer and proof server:
+[docs/spikes/hushh-spike.md](docs/spikes/hushh-spike.md)); **checkout wiring, merchant settings UI,
+status endpoint and worker watcher arrive in M3**; browser wallet flow and preprod not yet verified.
+TESTNET · NIGHT has no monetary value; tips are public (sender, amount, receiving wallet), only the
+recipient's identity is not in the tip. Integration report: [docs/HUSHH_REPORT.md](docs/HUSHH_REPORT.md).
+
+## Milestone status
+
+| Milestone                  | Scope (plan §8)                                                                                                           | Status                                                                                                                                                                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| M0 Foundation and spikes   | Repo bootstrap, env schema, Compose DB/Redis, CI, migrations, seed, design system, Compact hello-world, provider research | **Code complete**, gate items awaiting the owner: [docs/M0_REPORT.md](docs/M0_REPORT.md). Research: [Midnight](docs/spikes/midnight-research.md), [payments](docs/spikes/payment-provider-spike.md)                                                    |
+| M1 Multi-tenancy           | Auth, organisations, stores, publishing                                                                                   | Not started (API routes answer 404; DB schema + RLS policies for tenant, identity and public-storefront paths exist)                                                                                                                                   |
+| M2 Product and storefront  | Product CRUD, private uploads, storefront, cart                                                                           | Not started                                                                                                                                                                                                                                            |
+| M3 Checkout                | Adapter interface, fake adapter, USDC sandbox, webhooks, reconciliation                                                   | Not started (adapter _types_ exist in `packages/payments`; USDC provider choice pending ADR-0007). Additional `hushh` adapter implemented and proven on localnet ([ADR-0009](docs/ADRs/0009-hushh-payment-adapter.md)); its checkout wiring is M3 work |
+| M4 Delivery and operations | Entitlements, outbox worker, magic links, signed downloads, email                                                         | Not started (outbox poller skeleton with labelled in-memory ports; processors acknowledge only)                                                                                                                                                        |
+| M5 Midnight privacy        | Issuer, commitments, wallet connect, claim/prove/revoke, test-network deployment                                          | Not started (contract spike + locked issuer skeleton; see [docs/spikes/midnight-spike.md](docs/spikes/midnight-spike.md))                                                                                                                              |
+| M6 Pilot hardening         | Security review, backups, observability, e2e, runbook                                                                     | Not started                                                                                                                                                                                                                                            |
+
+## Prerequisites
+
+- Node.js 22 LTS (`engines: >=22`; `.node-version` pins 22). Node 24 also works; Node 23 is known
+  not to install Midnight dependencies.
+- pnpm 12.4.2 (`corepack enable` picks it up from `packageManager`, or `npm i -g pnpm@12.4.2`).
+- Docker with Compose v2 (PostgreSQL 17 + Redis 7 for local development).
+- Compact CLI (optional): without it the contracts package and `packages/payments-hushh` print a
+  loud SKIPPED banner and the root `pnpm typecheck` / `pnpm test` / `pnpm build` still pass;
+  `pnpm contracts:*` and the CI `contracts` job require it (pinned install below; set
+  `VEIL_REQUIRE_COMPACT=1` to make the root scripts fail instead of skipping). Hushh needs a second
+  toolchain, 0.36.1, installed side by side with `compact update --no-set-default 0.36.1` (the
+  package's compile script does this itself; the default stays 0.37.0).
+- About 4 GB of free RAM is enough for the dev servers; the Midnight local devnet needs more.
+
+## Quickstart (fresh clone)
+
+```sh
+pnpm install
+cp .env.example .env
+docker compose -f infra/docker-compose.yml up -d --wait   # --wait blocks until Postgres/Redis pass their healthchecks
+pnpm db:migrate
+pnpm db:seed
+pnpm dev            # web http://localhost:3000, api :4000, privacy-issuer :4100, worker
+pnpm lint && pnpm typecheck && pnpm test   # CI runs these plus format:check, migrate, seed and build
+```
+
+`pnpm test` includes real-Postgres/Redis suites (`packages/db`, `apps/api`, `apps/worker`). They read
+`DATABASE_URL` / `REDIS_URL` from your shell, then the repo-root `.env`, so the compose port knobs are
+honoured; without the compose services they **skip loudly** on a developer machine and **fail when
+`CI=true`**. The contracts package skips (loudly) when the Compact CLI is missing; CI runs it in a
+dedicated job with the CLI installed.
+
+Smoke checks once `pnpm dev` is up:
+
+```sh
+curl -s localhost:4000/health   # {"status":"ok","service":"api",...}
+curl -s localhost:4000/ready    # per-dependency PostgreSQL / Redis probes (503 if either is down)
+curl -s localhost:4100/health   # privacy-issuer (its /v1 routes are locked until ISSUER_INTERNAL_TOKEN is set)
+```
+
+Both HTTP services bind to loopback by default (`API_BIND_HOST` / `ISSUER_BIND_HOST` = `127.0.0.1`), so
+nothing is reachable from the LAN or Docker bridge networks unless you set those explicitly.
+
+Built artefacts (what containers will run; `pnpm dev` does not need them):
+
+```sh
+pnpm build                                  # libs: tsc; node apps: esbuild bundle -> apps/<app>/dist/index.js; web: next build
+pnpm --filter @veilcommerce/api start       # node dist/index.js (same for worker and privacy-issuer)
+```
+
+End-to-end smoke (Playwright, Chromium only):
+
+```sh
+pnpm --filter @veilcommerce/web exec playwright install chromium   # one-time browser download
+pnpm test:e2e        # locally reuses the server on :3000 (pnpm dev or a built `next start`); CI builds+starts itself
+```
+
+Compact contracts (optional at M0; needs the CLI, installed from a **pinned release** with a
+checksum check, never `releases/latest` — ADR-0008):
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf -o /tmp/compact-installer.sh \
+  https://github.com/midnightntwrk/compact/releases/download/compact-v0.5.3/compact-installer.sh
+echo "5ad9c8f53dd09c39ebd4290dc47d1742d36b01ad65859eed41e7658ac65bdff8  /tmp/compact-installer.sh" | sha256sum --check
+sh /tmp/compact-installer.sh
+compact update 0.37.0      # pinned toolchain, see ADR-0008
+pnpm contracts:compile
+pnpm contracts:test
+```
+
+Hushh adapter (own toolchain tuple, see [docs/RUNBOOK.md](docs/RUNBOOK.md) §11):
+
+```sh
+compact update --no-set-default 0.36.1                     # second toolchain; default stays 0.37.0
+pnpm --filter @veilcommerce/payments-hushh test            # compile +0.36.1 --skip-zk, then 16 files / 214 tests (in-process simulation)
+pnpm --filter @veilcommerce/payments-hushh e2e:env:up      # optional: localnet (node + indexer + proof server, ~2 GB RAM)
+pnpm --filter @veilcommerce/payments-hushh e2e:local       #   real-proof end-to-end (~3 min), then e2e:env:down
+```
+
+Notes:
+
+- `.env.example` contains placeholders only (and leaves `ISSUER_INTERNAL_TOKEN` empty: the issuer
+  refuses template-looking tokens, so copying the file can never unlock it). Defaults point at the
+  local devnet (`MIDNIGHT_NETWORK_ID=undeployed`) and the labelled **SIMULATION** payment adapter
+  (`PAYMENT_PROVIDER=fake`). Any id containing `mainnet` is refused at startup by every process,
+  unconditionally: no `APP_ENV` / `ALLOW_PRODUCTION_PAYMENTS` combination enables it in the MVP.
+  `TRUST_PROXY=false` by default, so `X-Forwarded-For` is ignored unless you name your proxy.
+- pnpm 12 requires build scripts to be approved; the approved set is in `pnpm-workspace.yaml`.
+  `verifyDepsBeforeRun` is set to `warn` so `pnpm run` never rewrites the lockfile behind your
+  back; run `pnpm install` explicitly after changing a `package.json`.
+- `pnpm db:migrate` applies the five committed migrations (schema; RLS roles + store policies;
+  identity policies + public published-store read; role-based store writes; `hushh` provider enum value,
+  `settlement_config` / `provider_data` jsonb columns and the no-mainnet CHECK) and is the only supported way to create the
+  `veilcommerce_app` / `veilcommerce_service` roles; do not use `drizzle-kit push`. `pnpm db:seed` is idempotent, labelled DEMO/SEED DATA and refuses
+  `APP_ENV=production`.
+- Node apps and `packages/db` read the repo-root `.env` (dotenv); `next.config.ts` loads the same
+  file. Without it, `pnpm db:migrate` fails fast with a readable "missing DATABASE_URL" message.
+
+## All root scripts
+
+| Script                                        | What it runs                                                                                                                     |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`                                    | `turbo run dev` (all apps, persistent)                                                                                           |
+| `pnpm build`                                  | `turbo run build` (`tsc` for libs, esbuild bundle to `dist/index.js` for node apps, `next build` for web, compile for contracts) |
+| `pnpm lint`, `pnpm typecheck`, `pnpm test`    | `turbo run <task>` across every workspace package                                                                                |
+| `pnpm test:e2e`                               | Playwright smoke test in `apps/web` (needs Chromium installed, see quickstart)                                                   |
+| `pnpm db:migrate` / `db:seed` / `db:generate` | `packages/db`: apply migrations / dev seed / drizzle-kit generate                                                                |
+| `pnpm contracts:compile` / `contracts:test`   | `contracts/purchase-entitlement`: Compact compile / simulation tests                                                             |
+| `pnpm format` / `format:check`                | Prettier write / check                                                                                                           |
+
+## Repository layout
+
+```text
+apps/
+  web/                 Next.js 16 App Router + Tailwind v4 (Turbopack). Landing, /pricing hypothesis, honest M1 placeholders,
+                       security headers (CSP report-only), dark mode; Playwright smoke spec in e2e/.
+  api/                 Fastify 5. /health, /ready (PostgreSQL + Redis probes), /v1/meta, webhook raw-body scope; every other
+                       plan §5 route answers the standard 404 envelope until its milestone (contract: routes.md).
+  worker/              BullMQ 6 skeleton: outbox poller over ports, labelled in-memory simulation ports, three named queues,
+                       deterministic dedupe job ids, capped backoff; processors acknowledge only (M4).
+  privacy-issuer/      Fastify 5 skeleton for the isolated Midnight issuer: /health, token-guarded /v1/issuer/info,
+                       NotConfiguredSigner, loopback bind, unconditional mainnet refusal (M5 fills in signing).
+packages/
+  config/              tsconfig base + zod env schema (loadServerEnv/loadPublicEnv, production-money guard). Implemented, tested.
+  shared/              Error codes/AppError, Result helpers, zod primitives (slug, money, idempotency), state transition tables. Implemented, tested.
+  commerce/            computeCartTotal with exact bigint arithmetic and tenant/publish checks. Implemented, tested.
+  payments/            PaymentAdapter interface and normalised invoice/event types (provider ids incl. `hushh`). Other adapters are M3.
+  payments-hushh/      "Pay with Hushh" adapter (NIGHT on Midnight testnet, ADR-0009): vendored MIT Hushh SDK (vendor/, NOTICE.md),
+                       Hushh contracts recompiled with Compact 0.36.1 into gitignored src/managed/, server adapter (/server),
+                       browser-safe deposit helpers (/client), simulation chain (/testing), localnet e2e with evidence log (e2e/).
+                       Own Ledger-9.1 dependency tuple; never mix with packages/midnight's runtime.
+  db/                  Drizzle schema (16 tables, composite tenant FKs), migrations (schema + RLS on all 16 tables), idempotent
+                       seed, withStoreScope/withUserScope/withPublicScope/withServiceScope, repositories; integration tests
+                       against a throw-away database.
+  ui/                  Design system: oklch tokens (styles/theme.css), Button/Input/Label/Textarea/Card/Badge/Alert/Table/
+                       Skeleton/Separator/StatusPill incl. mandatory "simulation"/"testnet" badges; RTL tests.
+  midnight/            Pinned Midnight.js 6 / compact-runtime tuple, network-id + endpoint helpers (refuse mainnet). No wallet code until M5.
+contracts/
+  purchase-entitlement/  Compact sources (hello-world counter + purchase-entitlement), compile script pinned to toolchain 0.37.0,
+                         runtime-simulation tests, opt-in real proof-server test. Compiler output is gitignored.
+infra/
+  docker-compose.yml   PostgreSQL 17 + Redis 7 for local development (127.0.0.1 only, dev credentials).
+docs/
+  BUILD_MVP_PLAN.md, M0_REPORT.md, THREAT_MODEL.md, RUNBOOK.md, ADRs/, spikes/   (see docs/README.md)
+.github/
+  workflows/ci.yml, dependabot.yml
+```
+
+Package naming is `@veilcommerce/<name>`. Libraries are consumed as TypeScript source
+(`exports -> ./src/index.ts`; Next.js `transpilePackages`, node apps via `tsx` in `dev`), so no build
+step is needed for `pnpm dev` or `pnpm test`. For a deployable, each node app's `build` bundles the
+workspace libraries into `dist/index.js` with esbuild (`scripts/bundle-node-app.mjs`; third-party
+packages stay external and must be declared in the app's `dependencies`), and `start` runs it with
+plain `node`.
+
+## Key conventions
+
+- TypeScript strict, ESM only, `verbatimModuleSyntax`; relative imports in node packages use
+  explicit `.js` extensions (`moduleResolution: NodeNext`). Exact dependency pins, committed lockfile.
+- `apps/web` and `packages/ui` type-check with `moduleResolution: Bundler`. Turbopack resolves the
+  libraries' `.js -> .ts` imports only under NodeNext, so `next.config.ts` points it at
+  `apps/web/tsconfig.turbopack.json` and Next's inline type check is off; `pnpm typecheck` is the
+  type gate (it runs before any build in CI).
+- Single root `eslint.config.js` (flat) and Prettier; `pnpm lint typecheck test` must pass before
+  a PR (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- Money is integer minor units (bigint); crypto amounts are integer base units or exact decimals.
+- Payment provider is the settlement authority; Midnight is an entitlement/privacy layer, not
+  private settlement ([ADR-0005](docs/ADRs/0005-optional-midnight-wallet-issuer-attested-proofs.md)).
+- Midnight versions are pinned as one validated tuple
+  ([ADR-0008](docs/ADRs/0008-midnight-toolchain-pinning-policy.md), values in
+  [docs/spikes/midnight-research.md](docs/spikes/midnight-research.md)). The one exception is
+  `packages/payments-hushh`, which must match the Hushh preprod contracts (Compact 0.36.1 /
+  compact-runtime 0.21.0 / Midnight.js 5.0.2) and therefore carries its own pins
+  ([ADR-0009](docs/ADRs/0009-hushh-payment-adapter.md)); compiled modules from the two runtimes
+  never meet in one bundle.
+- `vendor/**` directories are upstream third-party code (currently only
+  `packages/payments-hushh/vendor/hushh-sdk`): change them only by re-syncing from the pinned upstream
+  commit and recording every local modification in the directory's `NOTICE.md`.
+
+## Documentation
+
+- [docs/README.md](docs/README.md) — index of all documents and ADRs
+- [docs/BUILD_MVP_PLAN.md](docs/BUILD_MVP_PLAN.md) — the plan this repo implements
+- [docs/M0_REPORT.md](docs/M0_REPORT.md) — M0 deliverables, verification results, feasibility findings, open gate items
+- [docs/HUSHH_REPORT.md](docs/HUSHH_REPORT.md) — Hushh integration report (written by the integration stage of the Hushh phase)
+- [docs/ADRs/0009-hushh-payment-adapter.md](docs/ADRs/0009-hushh-payment-adapter.md) — the Hushh decision;
+  research in [docs/spikes/hushh-research.md](docs/spikes/hushh-research.md), localnet evidence in
+  [docs/spikes/hushh-spike.md](docs/spikes/hushh-spike.md)
+- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) — threats, mitigations and the milestone that owns each
+- [docs/RUNBOOK.md](docs/RUNBOOK.md) — setup, operations, rotation, incident placeholders
+- [docs/ADRs/](docs/ADRs/) — decisions; several are "pending explicit confirmation" by the owner
+- [CONTRIBUTING.md](CONTRIBUTING.md) — branch/commit conventions, ADR process, security disclosure
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
