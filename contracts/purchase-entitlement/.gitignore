@@ -1,0 +1,8 @@
+# Compact compiler output (regenerate with `pnpm contracts:compile`; keys via `pnpm run compile:zk`)
+src/managed/
+# Midnight.js private-state / wallet artefacts from local or proof-server runs
+midnight-level-db/
+.wallet-state/
+# vitest / tooling
+coverage/
+*.tsbuildinfo

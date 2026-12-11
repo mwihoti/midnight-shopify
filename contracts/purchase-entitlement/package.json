@@ -1,0 +1,51 @@
+{
+  "name": "@veilcommerce/contracts-purchase-entitlement",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Compact sources, compiled bindings and simulation tests for the VeilCommerce purchase-entitlement contract (M0 spike)",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./hello-world": {
+      "types": "./src/hello-world.ts",
+      "default": "./src/hello-world.ts"
+    }
+  },
+  "files": [
+    "src",
+    "scripts"
+  ],
+  "scripts": {
+    "compile": "node scripts/compile.mjs --skip-zk",
+    "compile:zk": "node scripts/compile.mjs",
+    "build": "node scripts/compile.mjs --skip-zk --optional",
+    "typecheck": "node scripts/compile.mjs --skip-zk --if-missing --optional -- tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "node scripts/compile.mjs --skip-zk --optional -- vitest run",
+    "test:proof": "node scripts/compile.mjs --if-missing && VEIL_RUN_PROOF_TESTS=1 vitest run test/counter.proof.test.ts",
+    "proof:up": "docker compose -f compose.midnight.yml up -d --wait proof-server",
+    "proof:down": "docker compose -f compose.midnight.yml down",
+    "env:up": "docker compose -f compose.midnight.yml --profile network up -d --wait",
+    "env:down": "docker compose -f compose.midnight.yml --profile network down"
+  },
+  "dependencies": {
+    "@midnight-ntwrk/compact-runtime": "0.22.0",
+    "@midnightntwrk/midnight-js-contracts": "6.0.0",
+    "@midnightntwrk/midnight-js-http-client-proof-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-node-zk-config-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-protocol": "6.0.0",
+    "@midnightntwrk/midnight-js-types": "6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
