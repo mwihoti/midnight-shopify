@@ -1,0 +1,15 @@
+// M0 hello-world spike: the official Midnight counter contract.
+// Source: midnightntwrk/example-counter `contract/src/counter.compact` (Apache-2.0), with the
+// language pragma pinned to the version the Compact 0.37.0 toolchain reports (0.29.0).
+// It exists only to prove the compile -> compact-runtime -> Vitest path works end to end.
+pragma language_version 0.29;
+
+import CompactStandardLibrary;
+
+// public state
+export ledger round: Counter;
+
+// transition function changing public state
+export circuit increment(): [] {
+  round.increment(1);
+}
