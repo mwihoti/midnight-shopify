@@ -1,0 +1,21 @@
+{
+  "extends": "../config/tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist",
+    "noEmit": true,
+    "allowJs": false,
+    // The island (src/island) is browser code; the DOM lib is harmless for the Node entries.
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "e2e/**/*.ts",
+    "vendor/hushh-sdk/src/**/*.ts",
+    "vendor/hushh-sdk/test/**/*.ts",
+    "vitest.config.ts",
+    "vite.island.config.ts"
+  ],
+  "exclude": ["src/managed/**/*.js"]
+}

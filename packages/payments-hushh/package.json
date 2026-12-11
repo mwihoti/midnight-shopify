@@ -1,0 +1,93 @@
+{
+  "name": "@veilcommerce/payments-hushh",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Hushh Protocol integration (NIGHT on Midnight testnet): vendored MIT Hushh SDK, our own Compact 0.36.1 build of the Hushh contracts, and (M3) the `hushh` payment adapter. Isolated Ledger-9.1 toolchain tuple.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./server": {
+      "types": "./src/server/index.ts",
+      "default": "./src/server/index.ts"
+    },
+    "./client": {
+      "types": "./src/client/index.ts",
+      "default": "./src/client/index.ts"
+    },
+    "./testing": {
+      "types": "./src/server/simulated-reader.ts",
+      "default": "./src/server/simulated-reader.ts"
+    },
+    "./island": {
+      "types": "./src/island/index.ts",
+      "default": "./src/island/index.ts"
+    }
+  },
+  "files": [
+    "src",
+    "vendor",
+    "contracts",
+    "scripts"
+  ],
+  "scripts": {
+    "compile": "node scripts/compile.mjs --skip-zk",
+    "compile:zk": "node scripts/compile.mjs",
+    "build": "node scripts/compile.mjs --skip-zk --if-missing --optional -- tsc -p tsconfig.build.json",
+    "lint": "eslint .",
+    "typecheck": "node scripts/compile.mjs --skip-zk --if-missing --optional -- tsc -p tsconfig.json --noEmit",
+    "test": "node scripts/compile.mjs --skip-zk --optional -- vitest run",
+    "build:island": "node scripts/compile.mjs --if-missing --optional -- vite build --config vite.island.config.ts",
+    "zk:export": "node scripts/zk-export.mjs",
+    "sample:instructions": "node scripts/compile.mjs --skip-zk --if-missing -- tsx scripts/sample-instructions.ts",
+    "e2e:env:up": "node e2e/localnet.mjs up",
+    "e2e:env:down": "node e2e/localnet.mjs down",
+    "e2e:local": "tsx e2e/run.ts"
+  },
+  "dependencies": {
+    "@midnight-ntwrk/compact-js": "3.0.2",
+    "@midnight-ntwrk/compact-runtime": "0.21.0",
+    "@midnightntwrk/dapp-connector-api": "4.1.0",
+    "@midnightntwrk/ledger-v9": "1.0.2",
+    "@midnightntwrk/midnight-js-contracts": "5.0.2",
+    "@midnightntwrk/midnight-js-dapp-connector-proof-provider": "5.0.2",
+    "@midnightntwrk/midnight-js-fetch-zk-config-provider": "5.0.2",
+    "@midnightntwrk/midnight-js-http-client-proof-provider": "5.0.2",
+    "@midnightntwrk/midnight-js-indexer-public-data-provider": "5.0.2",
+    "@midnightntwrk/midnight-js-types": "5.0.2",
+    "@noble/hashes": "2.5.0",
+    "@veilcommerce/config": "workspace:*",
+    "@veilcommerce/payments": "workspace:*",
+    "@veilcommerce/shared": "workspace:*",
+    "buffer": "6.0.3",
+    "tweetnacl": "1.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@midnightntwrk/midnight-js-level-private-state-provider": "5.0.2",
+    "@midnightntwrk/midnight-js-node-zk-config-provider": "5.0.2",
+    "@midnightntwrk/wallet-sdk-abstractions": "3.0.0",
+    "@midnightntwrk/wallet-sdk-address-format": "4.0.1",
+    "@midnightntwrk/wallet-sdk-dust-wallet": "5.1.0",
+    "@midnightntwrk/wallet-sdk-facade": "5.0.1",
+    "@midnightntwrk/wallet-sdk-hd": "4.0.0",
+    "@midnightntwrk/wallet-sdk-shielded": "4.0.1",
+    "@midnightntwrk/wallet-sdk-unshielded-wallet": "4.0.1",
+    "@types/node": "22.20.8",
+    "@types/ws": "8.18.2",
+    "jsdom": "31.1.0",
+    "rxjs": "7.8.2",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vite-plugin-wasm": "3.6.0",
+    "vitest": "5.1.2",
+    "ws": "8.23.2"
+  }
+}
