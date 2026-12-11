@@ -1,0 +1,78 @@
+# VeilCommerce local infrastructure (plan section 3: infra/docker-compose.yml).
+#
+# Usage (from the repo root):
+#   docker compose -f infra/docker-compose.yml up -d            # postgres + redis
+#   docker compose -f infra/docker-compose.yml up -d postgres   # only the database
+#   docker compose -f infra/docker-compose.yml down             # keep data
+#   docker compose -f infra/docker-compose.yml down -v          # wipe data
+#
+# Second, isolated instance (e.g. a verifier running alongside a dev instance):
+#   COMPOSE_PROJECT_NAME=veilcommerce-verify POSTGRES_PORT=55432 REDIS_PORT=56379 \
+#     docker compose -f infra/docker-compose.yml up -d
+#   DATABASE_URL=postgres://veilcommerce:veilcommerce@localhost:55432/veilcommerce pnpm db:migrate
+#
+# !!! DEV-ONLY CREDENTIALS !!!
+# The user/password/database below are deliberately trivial and exist only so that
+# `.env.example`'s DATABASE_URL / REDIS_URL work out of the box on a laptop:
+#   DATABASE_URL=postgres://veilcommerce:veilcommerce@localhost:5432/veilcommerce
+#   REDIS_URL=redis://localhost:6379
+# Never reuse them in sandbox/production; those environments get managed services and
+# per-environment secrets (plan section 11). Ports bind to 127.0.0.1 only.
+
+name: ${COMPOSE_PROJECT_NAME:-veilcommerce}
+
+services:
+  postgres:
+    # postgres:17 is the pinned major (image is cached locally; do not float to `latest`).
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-veilcommerce} # dev-only
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-veilcommerce} # dev-only
+      POSTGRES_DB: ${POSTGRES_DB:-veilcommerce}
+      # Force UTC so timestamptz round-trips are unambiguous (plan section 4: UTC timestamps).
+      TZ: UTC
+      PGTZ: UTC
+    command:
+      - postgres
+      - -c
+      - timezone=UTC
+      - -c
+      - log_min_messages=warning
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" -h 127.0.0.1']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Append-only persistence so BullMQ job state survives a restart in local dev.
+    command: ['redis-server', '--appendonly', 'yes', '--save', '']
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  # TODO(M5, midnight agent): optional `midnight` profile with the local proof server
+  # (and, if needed, the undeployed node + indexer). The image/tag must come from the
+  # officially tested tuple in https://docs.midnight.network/getting-started/installation
+  # (proof server 9.0.2 as of 2026-12-10) and is decided by the Midnight workstream, not here.
+  # Start it with: docker compose -f infra/docker-compose.yml --profile midnight up -d
+  # Nothing Midnight-related is started by default and mainnet is never a target.
+
+volumes:
+  postgres-data:
+  redis-data:

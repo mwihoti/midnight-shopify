@@ -1,0 +1,5 @@
+/*
+ * Backward-compatible alias. The canonical token file is ./styles/theme.css
+ * (exported as "@veilcommerce/ui/styles/theme.css"). Prefer importing that path directly.
+ */
+@import './styles/theme.css';
