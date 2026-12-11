@@ -1,0 +1,52 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build outputs
+dist/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+
+# tests
+coverage/
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
+# environment / secrets (never commit real values)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.seed
+wallet-seed*
+
+# Compact / Midnight compiler outputs (regenerable via `pnpm contracts:compile`)
+contracts/**/managed/
+contracts/**/dist/
+contracts/**/keys/
+contracts/**/zkir/
+contracts/**/*.compact.out
+**/managed/
+# Midnight local wallet / indexer state (never commit; may contain seeds)
+midnight-level-db/
+.wallet-state/
+
+# logs & OS noise
+*.log
+# Hushh localnet e2e evidence logs are deliberately committed (RPC noise stripped, no secrets).
+!packages/payments-hushh/e2e/evidence/*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+
+# editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
