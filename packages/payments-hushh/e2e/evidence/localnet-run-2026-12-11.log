@@ -1,0 +1,77 @@
+$ tsx e2e/run.ts
+[+   0.0s] hushh localnet e2e run=ifozl1 TESTNET · NIGHT has no monetary value
+[+   0.0s] versions: compact 0.36.1 (language 0.28.0) / compact-runtime 0.21.0 / midnight-js 5.0.2 / ledger-v9 1.0.2 / node.js v26.7.0
+[+   0.0s] images: midnightntwrk/midnight-node:2.1.101, midnightntwrk/indexer-standalone:4.4.101, midnightntwrk/proof-server:9.0.2
+[+   0.0s] probe localnet services ...
+[+   0.1s] probe localnet services ok (0.1s)
+[+   0.1s]   proof server version 9.0.2; node at block 67
+[+   0.1s]   prover keys present
+[+   0.1s] start + sync genesis dev wallet ...
+[+  30.6s] start + sync genesis dev wallet ok (30.5s)
+[+  30.6s]   wallet mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s
+[+  30.6s]   NIGHT balance 250000000000000 base units
+[+  30.6s]   check ok: genesis wallet holds enough NIGHT for two deposits
+[+  30.6s] deploy night_registry (real proof) ...
+[+  51.0s] deploy night_registry (real proof) ok (20.4s)
+[+  51.0s]   registry f35fd9186fea9f7720c5034c942bf87aa2f7584c6c5541e090a7943859d9f061
+[+  51.0s] deploy hushh_vault (real proof) ...
+[+  68.1s] deploy hushh_vault (real proof) ok (17.1s)
+[+  68.1s]   vault    8c39429ec5a5349e6202d933c198ad95cb3294d385c56e12a2314a04240a3cdd
+[+  68.1s]   wrote /home/gene/Work/midnight-shopify-store/packages/payments-hushh/e2e/deployments/local.json
+[+  68.1s] merchant registers store-ifozl1.night (real proof) ...
+[+  91.8s] merchant registers store-ifozl1.night (real proof) ok (23.6s)
+[+  91.8s]   tx 006c5881d30cc2ead7b9d46862d7880bbb0109efb6be752b642af11602bad0d2a9
+[+  91.8s] adapter.createInvoice($5.00 -> 5 NIGHT) ...
+[+  91.8s] adapter.createInvoice($5.00 -> 5 NIGHT) ok (0.0s)
+[+  91.8s]   check ok: quote is 5_000_000 base units
+[+  91.8s]   check ok: payTo shows the merchant display name
+[+  91.8s]   handle hushh1:29b1292da60ec50a0eae8c92584e89611299fd3122d4630ff60098c48fd373af:5000000:1796962070
+[+  91.8s]   commitment 29b1292da60ec50a0eae8c92584e89611299fd3122d4630ff60098c48fd373af
+[+  91.8s]   check ok: instructions carry the merchant tipPk from the registry
+[+  91.8s]   check ok: invoice is pending before any deposit
+[+  91.9s]   check ok: deposit call amount equals the quote
+[+  91.9s] buyer deposits 5 NIGHT under the server commitment (real proof) ...
+[+ 110.4s] buyer deposits 5 NIGHT under the server commitment (real proof) ok (18.6s)
+[+ 110.4s]   tx 00b0c65d37ce445fbe67e33d60bcf897508aec6afa3f62fd057119eb11dd6be00b
+[+ 110.4s] watchInvoice until settled ...
+[+ 113.9s] watchInvoice until settled ok (3.5s)
+[+ 113.9s]   check ok: watcher ended by a terminal state, not the deadline
+[+ 113.9s]   check ok: state is settled (got settled)
+[+ 113.9s]   check ok: settled is final
+[+ 113.9s]   check ok: settlementRefs = [commitmentHex]
+[+ 113.9s]   check ok: received 5_000_000 base units
+[+ 113.9s]   polls 7; deposit call 18.6s; settled observed 22.1s after submission started (3.5s after the call returned)
+[+ 113.9s] adapter.createInvoice (second order) ...
+[+ 113.9s] adapter.createInvoice (second order) ok (0.0s)
+[+ 113.9s] buyer deposits only HALF (2.5 NIGHT) under the second commitment ...
+[+ 134.5s] buyer deposits only HALF (2.5 NIGHT) under the second commitment ok (20.5s)
+[+ 134.5s]   tx 00fd0c9c554de13fdc37fdb840deddfa5cfd94183f073f2eeae7de427e0736b9de
+[+ 134.5s]   check ok: half payment -> exception (got exception)
+[+ 134.5s]   check ok: classification reason is partial
+[+ 134.5s]   check ok: received shows the half amount
+[+ 134.5s] merchant scans the vault inbox ...
+[+ 134.5s] merchant scans the vault inbox ok (0.0s)
+[+ 134.5s]   check ok: inbox scan finds the first tip
+[+ 134.5s]   check ok: first tip: 5 NIGHT, unclaimed
+[+ 134.5s]   check ok: inbox scan also finds the half tip (amount from the ledger, not the ciphertext)
+[+ 134.5s] merchant claims the 5 NIGHT tip to the wallet (real proof) ...
+[+ 151.8s] merchant claims the 5 NIGHT tip to the wallet (real proof) ok (17.3s)
+[+ 151.8s]   tx 00fa2dc7e0e2dd34df0d05a51292e4106d8e780e02266896ec0c4aa46b79ef384d
+[+ 151.8s] wait for the wallet NIGHT balance to change ...
+[+ 151.8s] wait for the wallet NIGHT balance to change ok (0.0s)
+[+ 151.8s]   check ok: NIGHT rose by exactly 5_000_000 (249999992500000 -> 249999997500000; fees are DUST)
+[+ 151.8s]   check ok: adapter still reports settled after the claim
+[+ 151.8s]   check ok: adapter sees the tip as claimed
+[+ 151.9s]   second claim rejected: failed assert: tip already claimed
+[+ 151.9s]   check ok: second claim of the same tip is rejected
+[+ 151.9s]   check ok: providerData carries rhoHex
+[+ 151.9s] recovery: claim the partial tip with rho + tipKey only (no inbox scan) ...
+[+ 170.5s] recovery: claim the partial tip with rho + tipKey only (no inbox scan) ok (18.6s)
+[+ 170.5s]   tx 00cfb3b06c6d6a0dac6590725ebb01d2d67292cca6032c2030f28403d4c29ecdc3
+[+ 170.5s]   check ok: NIGHT rose by the partial amount (249999997500000 -> 250000000000000)
+[+ 170.5s]   check ok: partial tip is now claimed on-chain
+[+ 170.5s]   check ok: partial invoice stays an exception for the merchant
+[+ 170.5s] vault tips=2 balance=0; final wallet NIGHT 250000000000000
+[+ 170.5s] commitments: 29b1292da60ec50a0eae8c92584e89611299fd3122d4630ff60098c48fd373af (settled+claimed), 345526d4d16d0feaa37965a7f08367eb56f23beb47be748946b0c2c69c419308 (partial+claimed)
+[+ 170.5s] ALL CHECKS PASSED
+exit=0
