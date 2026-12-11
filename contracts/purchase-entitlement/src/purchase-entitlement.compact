@@ -1,0 +1,111 @@
+// VeilCommerce purchase-entitlement contract -- M0 DESIGN SPIKE, NOT THE FINAL M5 CONTRACT.
+//
+// What this spike demonstrates (plan section 7):
+//   * issuer authorization via a witness secret key + persistentHash-derived public key
+//     (ownPublicKey() is prover-controlled and documented as unsafe for authentication);
+//   * an issued-commitment set, duplicate rejection, issuer-only revocation;
+//   * proveEntitlement: the holder re-opens a salted persistentCommit commitment from private
+//     witnesses (holder secret + salt), the contract checks it is issued and not revoked, and a
+//     nullifier bound to a fresh verifier challenge prevents replay.
+//
+// Known leakage of this minimal design (documented in docs/spikes/midnight-spike.md):
+//   * proveEntitlement discloses WHICH commitment is being proven (Set membership needs the
+//     disclosed key), so a verifier/observer can link a proof to its issuance event.
+//     M5 fix: HistoricMerkleTree membership + bound Merkle path, so only the root is checked.
+//   * circuit names (entryPoint), timing and the caller's fee wallet are public on chain.
+//   * nullifiers are public and grow forever; scope them per epoch in M5.
+pragma language_version 0.29;
+
+import CompactStandardLibrary;
+
+// ---------------------------------------------------------------------------
+// Public ledger state (everything here is visible to anyone running an indexer)
+// ---------------------------------------------------------------------------
+
+// Issuer identity: persistentHash(domain, issuerSecretKey). Never the secret itself.
+export ledger issuer: Bytes<32>;
+// Issued entitlement commitments (opaque 32-byte values; see entitlementCommitment()).
+export ledger commitments: Set<Bytes<32>>;
+// Revoked commitments. Revocation is public by construction (plan section 7 accepts this).
+export ledger revoked: Set<Bytes<32>>;
+// Spent challenge nullifiers: one per (challenge, holder) -> replay of a proof is rejected.
+export ledger nullifiers: Set<Bytes<32>>;
+
+// ---------------------------------------------------------------------------
+// Private witnesses (supplied by the caller's private state, never published)
+// ---------------------------------------------------------------------------
+
+witness issuerSecretKey(): Bytes<32>;
+witness holderSecret(): Bytes<32>;
+witness entitlementSalt(): Bytes<32>;
+
+// ---------------------------------------------------------------------------
+// Pure helpers (also exported to TypeScript as pureCircuits)
+// ---------------------------------------------------------------------------
+
+export pure circuit deriveIssuerPk(sk: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "veil:issuer:pk:v0"), sk]);
+}
+
+// Commitment = persistentCommit(domain || holderSecret || scope || entitlementId, salt).
+// Domain-separated, salted with high-entropy randomness, no low-entropy inputs hashed alone.
+export pure circuit entitlementCommitment(
+  holder: Bytes<32>,
+  scope: Bytes<32>,
+  entitlementId: Bytes<32>,
+  salt: Bytes<32>
+): Bytes<32> {
+  return persistentCommit<Vector<4, Bytes<32>>>(
+    [pad(32, "veil:entitlement:v0"), holder, scope, entitlementId],
+    salt
+  );
+}
+
+// Nullifier bound to the verifier's fresh challenge and the holder secret.
+export pure circuit challengeNullifier(challenge: Bytes<32>, holder: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<3, Bytes<32>>>([pad(32, "veil:nullifier:v0"), challenge, holder]);
+}
+
+// ---------------------------------------------------------------------------
+// Constructor: pin the authorized issuer public key (derived off-chain from the issuer secret).
+// ---------------------------------------------------------------------------
+
+constructor(issuerPk: Bytes<32>) {
+  issuer = disclose(issuerPk);
+}
+
+// ---------------------------------------------------------------------------
+// Issuer-only transitions
+// ---------------------------------------------------------------------------
+
+export circuit issue(commitment: Bytes<32>): [] {
+  assert(deriveIssuerPk(issuerSecretKey()) == issuer, "not issuer");
+  const c = disclose(commitment);
+  assert(!commitments.member(c), "duplicate commitment");
+  commitments.insert(c);
+}
+
+export circuit revoke(commitment: Bytes<32>): [] {
+  assert(deriveIssuerPk(issuerSecretKey()) == issuer, "not issuer");
+  const c = disclose(commitment);
+  assert(commitments.member(c), "unknown commitment");
+  assert(!revoked.member(c), "already revoked");
+  revoked.insert(c);
+}
+
+// ---------------------------------------------------------------------------
+// Holder transition: prove knowledge of the opening of an active commitment.
+// scope / entitlementId / challenge are circuit arguments: private by default, only their
+// derived hashes are disclosed. This is a state-changing transaction (nullifier insert); there
+// is no off-chain proof-verification API in Midnight.js 6 (see spike doc).
+// ---------------------------------------------------------------------------
+
+export circuit proveEntitlement(scope: Bytes<32>, entitlementId: Bytes<32>, challenge: Bytes<32>): [] {
+  const holder = holderSecret();
+  const c = disclose(entitlementCommitment(holder, scope, entitlementId, entitlementSalt()));
+  assert(commitments.member(c), "unknown entitlement");
+  assert(!revoked.member(c), "entitlement revoked");
+  const nul = disclose(challengeNullifier(challenge, holder));
+  assert(!nullifiers.member(nul), "challenge already used");
+  nullifiers.insert(nul);
+}
