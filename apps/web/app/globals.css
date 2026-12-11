@@ -1,0 +1,6 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@veilcommerce/ui/styles.css';
+
+/* Scan the design-system sources so their utility classes are generated. */
+@source '../../../packages/ui/src';
