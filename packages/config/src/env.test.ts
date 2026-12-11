@@ -1,0 +1,398 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  EnvValidationError,
+  MAINNET_REFUSED_REASON,
+  ProductionMoneyGuardError,
+  assertNoProductionMoney,
+  isMainnetNetworkId,
+  loadPublicEnv,
+  loadServerEnv,
+  productionMoneyViolations,
+  redactServerEnv,
+} from './env.js';
+
+const validServer: Record<string, string> = {
+  NODE_ENV: 'test',
+  APP_ENV: 'local',
+  ALLOW_PRODUCTION_PAYMENTS: 'false',
+  APP_BASE_URL: 'http://localhost:3000',
+  DATABASE_URL: 'postgres://u:p@localhost:5432/db',
+  REDIS_URL: 'redis://localhost:6379',
+  SUPABASE_URL: 'http://localhost:54321',
+  SUPABASE_ANON_KEY: 'anon',
+  SUPABASE_SERVICE_ROLE_KEY: 'service',
+  R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
+  R2_BUCKET: 'bucket',
+  R2_ACCESS_KEY_ID: 'id',
+  R2_SECRET_ACCESS_KEY: 'secret',
+  PAYMENT_PROVIDER: 'fake',
+  PAYMENT_API_KEY: 'pk',
+  PAYMENT_WEBHOOK_SECRET: 'whsec',
+  EMAIL_API_KEY: 'ek',
+  MIDNIGHT_NETWORK_ID: 'undeployed',
+  MIDNIGHT_NODE_URL: 'http://localhost:9944',
+  MIDNIGHT_INDEXER_URL: 'http://localhost:8088/api/v1/graphql',
+  MIDNIGHT_PROOF_SERVER_URL: 'http://localhost:6300',
+  ISSUER_SECRET_REF: 'local-dev://issuer',
+};
+
+const validPublic: Record<string, string> = {
+  NEXT_PUBLIC_APP_ENV: 'local',
+  NEXT_PUBLIC_APP_BASE_URL: 'http://localhost:3000',
+  NEXT_PUBLIC_SUPABASE_URL: 'http://localhost:54321',
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon',
+  NEXT_PUBLIC_MIDNIGHT_NETWORK_ID: 'undeployed',
+};
+
+describe('loadServerEnv', () => {
+  it('parses a valid local configuration with defaults applied', () => {
+    const env = loadServerEnv(validServer);
+    expect(env.APP_ENV).toBe('local');
+    expect(env.API_PORT).toBe(4000);
+    expect(env.ALLOW_PRODUCTION_PAYMENTS).toBe(false);
+    expect(env.MIDNIGHT_CONTRACT_ADDRESS).toBeUndefined();
+  });
+
+  it('aggregates every missing/invalid variable into one error', () => {
+    const broken = { ...validServer };
+    delete broken['DATABASE_URL'];
+    delete broken['PAYMENT_API_KEY'];
+    broken['REDIS_URL'] = 'not-a-url';
+    broken['APP_ENV'] = 'staging';
+
+    let caught: unknown;
+    try {
+      loadServerEnv(broken);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EnvValidationError);
+    const err = caught as EnvValidationError;
+    const paths = err.issues.map((issue) => issue.path).sort();
+    expect(paths).toEqual(['APP_ENV', 'DATABASE_URL', 'PAYMENT_API_KEY', 'REDIS_URL']);
+    expect(err.message).toContain('4 problems');
+    expect(err.message).toContain('DATABASE_URL: missing required variable');
+  });
+
+  it('treats empty MIDNIGHT_CONTRACT_ADDRESS as unset', () => {
+    const env = loadServerEnv({ ...validServer, MIDNIGHT_CONTRACT_ADDRESS: '' });
+    expect(env.MIDNIGHT_CONTRACT_ADDRESS).toBeUndefined();
+  });
+
+  it('refuses a mainnet network id in local/sandbox', () => {
+    expect(() => loadServerEnv({ ...validServer, MIDNIGHT_NETWORK_ID: 'mainnet' })).toThrow(
+      ProductionMoneyGuardError,
+    );
+    expect(() =>
+      loadServerEnv({ ...validServer, APP_ENV: 'sandbox', MIDNIGHT_NETWORK_ID: 'MainNet' }),
+    ).toThrow(ProductionMoneyGuardError);
+  });
+
+  it('refuses ALLOW_PRODUCTION_PAYMENTS=true outside production', () => {
+    expect(() => loadServerEnv({ ...validServer, ALLOW_PRODUCTION_PAYMENTS: 'true' })).toThrow(
+      /only valid when APP_ENV=production/,
+    );
+  });
+
+  it('refuses the fake simulation adapter in production', () => {
+    expect(() =>
+      loadServerEnv({
+        ...validServer,
+        APP_ENV: 'production',
+        ALLOW_PRODUCTION_PAYMENTS: 'true',
+        PAYMENT_PROVIDER: 'fake',
+      }),
+    ).toThrow(/simulation/);
+  });
+
+  it('allows a live provider only with APP_ENV=production AND ALLOW_PRODUCTION_PAYMENTS=true', () => {
+    const env = loadServerEnv({
+      ...validServer,
+      APP_ENV: 'production',
+      ALLOW_PRODUCTION_PAYMENTS: 'true',
+      PAYMENT_PROVIDER: 'coinbase',
+      MIDNIGHT_NETWORK_ID: 'preprod',
+    });
+    expect(env.ALLOW_PRODUCTION_PAYMENTS).toBe(true);
+  });
+
+  it('refuses mainnet UNCONDITIONALLY, even in an armed production deployment (plan s7)', () => {
+    let caught: unknown;
+    try {
+      loadServerEnv({
+        ...validServer,
+        APP_ENV: 'production',
+        ALLOW_PRODUCTION_PAYMENTS: 'true',
+        PAYMENT_PROVIDER: 'coinbase',
+        MIDNIGHT_NETWORK_ID: 'mainnet',
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ProductionMoneyGuardError);
+    expect((caught as ProductionMoneyGuardError).reasons).toEqual([
+      expect.stringContaining(MAINNET_REFUSED_REASON),
+    ]);
+    // Any id that merely contains "mainnet" is refused as well.
+    expect(
+      productionMoneyViolations({
+        APP_ENV: 'production',
+        ALLOW_PRODUCTION_PAYMENTS: true,
+        MIDNIGHT_NETWORK_ID: 'mainnet-2',
+      }),
+    ).toHaveLength(1);
+  });
+
+  it('binds the API and the issuer to loopback unless a host is given explicitly', () => {
+    const defaults = loadServerEnv(validServer);
+    expect(defaults.API_BIND_HOST).toBe('127.0.0.1');
+    expect(defaults.ISSUER_BIND_HOST).toBe('127.0.0.1');
+    expect(loadServerEnv({ ...validServer, API_BIND_HOST: ' 0.0.0.0 ' }).API_BIND_HOST).toBe(
+      '0.0.0.0',
+    );
+    // Empty means "unset" is NOT accepted here: an explicit blank bind host is a config error.
+    expect(() => loadServerEnv({ ...validServer, API_BIND_HOST: '' })).toThrow(/API_BIND_HOST/);
+  });
+
+  it('parses TRUST_PROXY as false by default, a boolean, or a list of IPs/CIDRs', () => {
+    expect(loadServerEnv(validServer).TRUST_PROXY).toBe(false);
+    expect(loadServerEnv({ ...validServer, TRUST_PROXY: '' }).TRUST_PROXY).toBe(false);
+    expect(loadServerEnv({ ...validServer, TRUST_PROXY: 'false' }).TRUST_PROXY).toBe(false);
+    expect(loadServerEnv({ ...validServer, TRUST_PROXY: 'TRUE' }).TRUST_PROXY).toBe(true);
+    expect(
+      loadServerEnv({ ...validServer, TRUST_PROXY: '10.0.0.0/8, 127.0.0.1 ,::1' }).TRUST_PROXY,
+    ).toEqual(['10.0.0.0/8', '127.0.0.1', '::1']);
+    expect(() => loadServerEnv({ ...validServer, TRUST_PROXY: 'yes' })).toThrow(
+      /TRUST_PROXY: must be "false", "true" or a comma-separated list/,
+    );
+    expect(() =>
+      loadServerEnv({ ...validServer, TRUST_PROXY: '10.0.0.0/8, proxy.internal' }),
+    ).toThrow(EnvValidationError);
+  });
+
+  it('can skip the guard explicitly (tests only)', () => {
+    const env = loadServerEnv(
+      { ...validServer, MIDNIGHT_NETWORK_ID: 'mainnet' },
+      { skipMoneyGuard: true },
+    );
+    expect(env.MIDNIGHT_NETWORK_ID).toBe('mainnet');
+  });
+
+  it('redacts server-only values', () => {
+    const redacted = redactServerEnv(loadServerEnv(validServer));
+    expect(redacted['DATABASE_URL']).toBe('[redacted]');
+    expect(redacted['ISSUER_SECRET_REF']).toBe('[redacted]');
+    expect(redacted['APP_BASE_URL']).toBe('http://localhost:3000');
+  });
+
+  describe('Hushh (Pay with Hushh - NIGHT on Midnight testnet)', () => {
+    it('defaults to the local devnet and the compose indexer URLs', () => {
+      const env = loadServerEnv(validServer);
+      expect(env.HUSHH_NETWORK).toBe('undeployed');
+      expect(env.HUSHH_INDEXER_URL).toBe('http://localhost:8088/api/v4/graphql');
+      expect(env.HUSHH_INDEXER_WS_URL).toBe('ws://localhost:8088/api/v4/graphql/ws');
+      expect(env.HUSHH_VAULT_ADDRESS).toBeUndefined();
+      expect(env.HUSHH_REGISTRY_ADDRESS).toBeUndefined();
+      expect(env.HUSHH_INVOICE_TTL_SECONDS).toBe(1800);
+    });
+
+    it('accepts preprod (where Hushh is deployed) and hex address overrides', () => {
+      const vault = 'c6c3efd0d1a593cf38b2930f486c7c27accef8062e978a2deceb99cc27a19980';
+      const env = loadServerEnv({
+        ...validServer,
+        PAYMENT_PROVIDER: 'hushh',
+        HUSHH_NETWORK: ' PrePROD ',
+        HUSHH_VAULT_ADDRESS: `0x${vault.toUpperCase()}`,
+        HUSHH_REGISTRY_ADDRESS: '',
+        HUSHH_INVOICE_TTL_SECONDS: '60',
+      });
+      expect(env.PAYMENT_PROVIDER).toBe('hushh');
+      expect(env.HUSHH_NETWORK).toBe('preprod');
+      expect(env.HUSHH_VAULT_ADDRESS).toBe(`0x${vault}`);
+      expect(env.HUSHH_REGISTRY_ADDRESS).toBeUndefined();
+      expect(env.HUSHH_INVOICE_TTL_SECONDS).toBe(60);
+      expect(() => loadServerEnv({ ...validServer, HUSHH_VAULT_ADDRESS: 'not-hex' })).toThrow(
+        /HUSHH_VAULT_ADDRESS: must be a 32-byte hex contract address/,
+      );
+    });
+
+    it('refuses preview (Hushh is not deployed there) and unknown networks', () => {
+      expect(() => loadServerEnv({ ...validServer, HUSHH_NETWORK: 'preview' })).toThrow(
+        /HUSHH_NETWORK: must be one of undeployed \| preprod/,
+      );
+      expect(() => loadServerEnv({ ...validServer, HUSHH_NETWORK: 'devnet' })).toThrow(
+        EnvValidationError,
+      );
+    });
+
+    it('refuses anything containing "mainnet" in the schema AND in the money guard', () => {
+      for (const value of ['mainnet', 'MainNet', 'midnight-mainnet', 'mainnet-2']) {
+        let caught: unknown;
+        try {
+          loadServerEnv({ ...validServer, HUSHH_NETWORK: value });
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught, value).toBeInstanceOf(EnvValidationError);
+        const issue = (caught as EnvValidationError).issues.find((i) => i.path === 'HUSHH_NETWORK');
+        expect(issue?.message, value).toContain('targets mainnet');
+        expect(issue?.message, value).toContain(MAINNET_REFUSED_REASON);
+      }
+      // The guard is self-contained for callers that pass values from elsewhere.
+      const reasons = productionMoneyViolations({
+        APP_ENV: 'production',
+        ALLOW_PRODUCTION_PAYMENTS: true,
+        MIDNIGHT_NETWORK_ID: 'preprod',
+        PAYMENT_PROVIDER: 'hushh',
+        HUSHH_NETWORK: 'mainnet',
+      });
+      expect(reasons).toEqual([expect.stringContaining('HUSHH_NETWORK="mainnet"')]);
+      expect(
+        productionMoneyViolations({
+          APP_ENV: 'local',
+          ALLOW_PRODUCTION_PAYMENTS: false,
+          MIDNIGHT_NETWORK_ID: 'undeployed',
+          PAYMENT_PROVIDER: 'hushh',
+          HUSHH_NETWORK: 'undeployed',
+        }),
+      ).toEqual([]);
+    });
+
+    it('treats hushh as a live (non-simulation) provider for the production opt-in rule', () => {
+      expect(() =>
+        loadServerEnv({ ...validServer, APP_ENV: 'production', PAYMENT_PROVIDER: 'hushh' }),
+      ).toThrow(
+        /PAYMENT_PROVIDER="hushh" in APP_ENV=production requires ALLOW_PRODUCTION_PAYMENTS=true/,
+      );
+    });
+
+    it('bounds the invoice TTL to 60..86400 seconds', () => {
+      expect(() => loadServerEnv({ ...validServer, HUSHH_INVOICE_TTL_SECONDS: '59' })).toThrow(
+        /HUSHH_INVOICE_TTL_SECONDS/,
+      );
+      expect(() => loadServerEnv({ ...validServer, HUSHH_INVOICE_TTL_SECONDS: '86401' })).toThrow(
+        /HUSHH_INVOICE_TTL_SECONDS/,
+      );
+      expect(() => loadServerEnv({ ...validServer, HUSHH_INVOICE_TTL_SECONDS: '1.5' })).toThrow(
+        /HUSHH_INVOICE_TTL_SECONDS/,
+      );
+    });
+
+    it('redacts the indexer URLs (they may carry a Blockfrost project id on preprod)', () => {
+      const redacted = redactServerEnv(
+        loadServerEnv({
+          ...validServer,
+          HUSHH_NETWORK: 'preprod',
+          HUSHH_INDEXER_URL: 'https://indexer.example/api/v4/graphql?project_id=preprodSECRET',
+          HUSHH_INDEXER_WS_URL: 'wss://indexer.example/api/v4/graphql/ws?project_id=preprodSECRET',
+        }),
+      );
+      expect(redacted['HUSHH_INDEXER_URL']).toBe('[redacted]');
+      expect(redacted['HUSHH_INDEXER_WS_URL']).toBe('[redacted]');
+      expect(JSON.stringify(redacted)).not.toContain('preprodSECRET');
+      expect(redacted['HUSHH_NETWORK']).toBe('preprod');
+    });
+  });
+});
+
+describe('productionMoneyViolations / assertNoProductionMoney', () => {
+  it('returns no violations for a local devnet configuration', () => {
+    expect(
+      productionMoneyViolations({
+        APP_ENV: 'local',
+        ALLOW_PRODUCTION_PAYMENTS: false,
+        MIDNIGHT_NETWORK_ID: 'undeployed',
+        PAYMENT_PROVIDER: 'fake',
+      }),
+    ).toEqual([]);
+  });
+
+  it('flags a live provider in production without the explicit opt-in', () => {
+    const reasons = productionMoneyViolations({
+      APP_ENV: 'production',
+      ALLOW_PRODUCTION_PAYMENTS: false,
+      MIDNIGHT_NETWORK_ID: 'preprod',
+      PAYMENT_PROVIDER: 'coinbase',
+    });
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toMatch(/requires ALLOW_PRODUCTION_PAYMENTS=true/);
+  });
+
+  it('lists multiple reasons at once', () => {
+    expect(() =>
+      assertNoProductionMoney({
+        APP_ENV: 'sandbox',
+        ALLOW_PRODUCTION_PAYMENTS: true,
+        MIDNIGHT_NETWORK_ID: 'mainnet',
+      }),
+    ).toThrow(ProductionMoneyGuardError);
+    const reasons = productionMoneyViolations({
+      APP_ENV: 'sandbox',
+      ALLOW_PRODUCTION_PAYMENTS: true,
+      MIDNIGHT_NETWORK_ID: 'mainnet',
+    });
+    expect(reasons).toHaveLength(2);
+  });
+
+  it('isMainnetNetworkId is case/whitespace insensitive', () => {
+    expect(isMainnetNetworkId(' MAINNET ')).toBe(true);
+    expect(isMainnetNetworkId('preprod')).toBe(false);
+  });
+});
+
+describe('loadPublicEnv', () => {
+  it('parses valid public env', () => {
+    const env = loadPublicEnv(validPublic);
+    expect(env.NEXT_PUBLIC_API_BASE_URL).toBe('http://localhost:4000');
+  });
+
+  it('aggregates missing public vars', () => {
+    expect(() => loadPublicEnv({})).toThrow(EnvValidationError);
+    try {
+      loadPublicEnv({});
+    } catch (error) {
+      const err = error as EnvValidationError;
+      expect(err.scope).toBe('public');
+      expect(err.issues.length).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('refuses mainnet in the browser bundle unconditionally', () => {
+    expect(() =>
+      loadPublicEnv({ ...validPublic, NEXT_PUBLIC_MIDNIGHT_NETWORK_ID: 'mainnet' }),
+    ).toThrow(ProductionMoneyGuardError);
+    expect(() =>
+      loadPublicEnv({
+        ...validPublic,
+        NEXT_PUBLIC_APP_ENV: 'production',
+        NEXT_PUBLIC_MIDNIGHT_NETWORK_ID: 'mainnet',
+      }),
+    ).toThrow(ProductionMoneyGuardError);
+  });
+
+  it('defaults the Hushh island to the local devnet and /hushh/zk', () => {
+    const env = loadPublicEnv(validPublic);
+    expect(env.NEXT_PUBLIC_HUSHH_NETWORK).toBe('undeployed');
+    expect(env.NEXT_PUBLIC_HUSHH_ZK_ASSETS_BASE).toBe('/hushh/zk');
+    expect(
+      loadPublicEnv({
+        ...validPublic,
+        NEXT_PUBLIC_HUSHH_NETWORK: 'preprod',
+        NEXT_PUBLIC_HUSHH_ZK_ASSETS_BASE: 'https://cdn.example/hushh/zk',
+      }).NEXT_PUBLIC_HUSHH_ZK_ASSETS_BASE,
+    ).toBe('https://cdn.example/hushh/zk');
+    expect(() =>
+      loadPublicEnv({ ...validPublic, NEXT_PUBLIC_HUSHH_ZK_ASSETS_BASE: 'relative/path' }),
+    ).toThrow(EnvValidationError);
+  });
+
+  it('refuses a Hushh network that is preview or contains "mainnet" in the browser bundle', () => {
+    expect(() => loadPublicEnv({ ...validPublic, NEXT_PUBLIC_HUSHH_NETWORK: 'preview' })).toThrow(
+      EnvValidationError,
+    );
+    expect(() => loadPublicEnv({ ...validPublic, NEXT_PUBLIC_HUSHH_NETWORK: 'mainnet' })).toThrow(
+      /NEXT_PUBLIC_HUSHH_NETWORK: .*mainnet/,
+    );
+  });
+});
