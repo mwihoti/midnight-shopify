@@ -1,0 +1,15 @@
+{
+  // Used ONLY by Turbopack (next.config.ts -> typescript.tsconfigPath), never by `tsc`.
+  //
+  // The workspace libraries (@veilcommerce/*) follow the monorepo's NodeNext convention and write
+  // relative imports with explicit `.js` extensions that point at `.ts` sources. Turbopack applies
+  // TypeScript's `.js` -> `.ts` rewrite only when the project tsconfig uses
+  // moduleResolution node16/nodenext, so this file flips just those two options. tsc, the IDE and
+  // `pnpm typecheck` keep using ./tsconfig.json (Bundler), which is what Next's own type
+  // declarations (`next/link`, `next/headers`: no `exports` map) require under "type": "module".
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext"
+  }
+}

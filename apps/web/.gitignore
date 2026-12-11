@@ -1,0 +1,3 @@
+# Published by scripts/hushh-sync.mjs (predev/prebuild): the Vite-built "Pay with Hushh" island
+# (hushh-pay.js + WASM) and the Compact 0.36.1 zk assets of the Hushh vault. Regenerable, ~25 MB.
+public/hushh/
