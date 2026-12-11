@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "true",
+  "buildCommand": "echo 'ERROR: set this Vercel project Root Directory to apps/web; the repository root has nothing deployable (docs/RUNBOOK.md section 10.1).' >&2; exit 1"
+}

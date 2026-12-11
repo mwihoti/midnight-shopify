@@ -1,6 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "installCommand": "cd \"$(git rev-parse --show-toplevel 2>/dev/null || echo ../..)\" && npx -y pnpm@12.4.2 install --frozen-lockfile",
-  "buildCommand": "npx -y pnpm@12.4.2 run build"
+  "buildCommand": "pnpm run build"
 }

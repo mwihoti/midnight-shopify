@@ -198,8 +198,9 @@ timeline in the incident record from the first alert.
 
 ## 10. Deployment (placeholder, M6)
 
-- Web: Vercel project (not created at M0). The web app builds on Vercel's free tier without any
-  project configuration; see 10.1.
+- Web: Vercel project `midnight-shopify` (team `mwihotis-projects`, free tier, created
+  2026-12-11, production URL `https://midnight-shopify.vercel.app`). The web app builds there with
+  exactly one project setting, Root Directory = `apps/web`; see 10.1.
 - API/worker/issuer: Docker images, persistent host, internal network for the issuer; health
   endpoints `/health`.
 - Secrets: environment per service from a secret manager; never from the repo.
@@ -211,10 +212,23 @@ timeline in the incident record from the first alert.
 Vercel is a static/serverless host for `apps/web`; the API, worker and issuer are not deployed there.
 Plan §13 applies: free tier only unless the owner authorises more.
 
-1. Import `mwihoti/midnight-shopify` in Vercel and set **Root Directory = `apps/web`** (Framework:
-   Next.js, auto-detected). Leave install and build commands on "use vercel.json":
-   `apps/web/vercel.json` installs at the workspace root with the pinned `pnpm@12.4.2` (Vercel's
-   built-in pnpm is older than this repository's lockfile) and runs `pnpm run build`.
+1. Import `mwihoti/midnight-shopify` in Vercel and set **Root Directory = `apps/web`**. This is
+   the one setting that cannot live in the repository. Without it Vercel builds from the repository
+   root: it auto-detects "Vite" (from the root dev dependencies), runs the root `turbo run build`
+   over all 13 packages, and fails in `contracts/purchase-entitlement` because Vercel has no Compact
+   compiler; the production URL then shows Vercel's dark "This page doesn't exist /
+   404 DEPLOYMENT_NOT_FOUND" page. That is exactly what happened on 2026-12-11 (first deployment of
+   35d6e03), after which the setting was applied with the CLI:
+
+   ```bash
+   npx -y vercel@latest project update midnight-shopify --root-directory apps/web --framework nextjs --scope mwihotis-projects
+   ```
+
+   The root `vercel.json` is a guard for this mistake: it makes a root-directory build fail at once
+   with a message naming this section instead of the confusing Compact error. `apps/web/vercel.json`
+   only sets the framework and `pnpm run build` (so `prebuild` runs). Vercel detects `pnpm@12.4.2`
+   from `packageManager` and installs the whole workspace itself; leave Install Command on automatic.
+
 2. **No environment variables are required.** `next.config.ts` (lib/vercel-env.ts) derives
    `NEXT_PUBLIC_APP_BASE_URL` from the deployment URL and defaults `NEXT_PUBLIC_APP_ENV` /
    `APP_ENV` to `sandbox`, so `/dev/*` routes answer 404 on the public URL. Anything you set in the

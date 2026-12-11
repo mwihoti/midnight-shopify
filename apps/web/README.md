@@ -70,9 +70,12 @@ with every problem listed. A mainnet network id is refused unless `NEXT_PUBLIC_A
 
 **Vercel:** no `.env` exists there, so `next.config.ts` (`lib/vercel-env.ts`) derives
 `NEXT_PUBLIC_APP_BASE_URL` from the deployment URL and defaults `NEXT_PUBLIC_APP_ENV` / `APP_ENV`
-to `sandbox`; project-level variables win. `vercel.json` pins `pnpm@12.4.2` and installs at the
-workspace root (Root Directory must be `apps/web`). The Hushh island is skipped there with a warning
-because Vercel has no Compact compiler. Full procedure: `docs/RUNBOOK.md` §10.1.
+to `sandbox`; project-level variables win. The project's **Root Directory must be `apps/web`**;
+without it Vercel runs the root `turbo run build`, fails on the Compact compiler and serves a
+`404 DEPLOYMENT_NOT_FOUND` page (the root `vercel.json` now fails fast with a message instead).
+Vercel picks `pnpm@12.4.2` from `packageManager` by itself; `vercel.json` here only sets the
+framework and `pnpm run build`. The Hushh island is skipped there with a warning because Vercel has
+no Compact compiler. Full procedure: `docs/RUNBOOK.md` §10.1.
 
 ## "Pay with Hushh" island (TESTNET · NIGHT has no monetary value)
 
