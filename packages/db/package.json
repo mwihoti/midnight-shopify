@@ -33,7 +33,7 @@
     "postgres": "4.3.0"
   },
   "devDependencies": {
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.11",
     "drizzle-kit": "0.31.11",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
