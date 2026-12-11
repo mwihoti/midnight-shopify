@@ -1,0 +1,292 @@
+# VeilCommerce CI (M0 + Hushh phase).
+# Jobs:
+#   checks    lint + typecheck + unit tests (PostgreSQL 17 + Redis 7 services) + build of libraries/node apps
+#   web-build `next build` on its own (memory-heavy); its prebuild (`hushh:sync`) builds the Hushh island
+#   contracts Compact CLI + pinned toolchains: purchase-entitlement (0.37.0) and payments-hushh (0.36.1
+#             side by side) compile + runtime-simulation tests (no Docker, no proofs)
+#   e2e       Playwright smoke test; continue-on-error during M0
+# Every job that reaches packages/payments-hushh in the turbo graph installs the Compact CLI through
+# .github/actions/setup-compact (pinned release, SHA-256 verified): that package compiles the vendored
+# Hushh contracts in its build/typecheck/test scripts and CI=true makes a missing compiler fatal.
+# The Hushh LOCALNET end-to-end (packages/payments-hushh e2e:local: midnight-node + indexer + proof
+# server in Docker, real proofs, ~2 GB RAM, ~3 min) is deliberately NOT run in CI; it is a manual step
+# documented in docs/RUNBOOK.md section 11.3 with its evidence in packages/payments-hushh/e2e/evidence.
+# No job has access to production secrets. Everything runs against local services or the
+# placeholders in .env.example; MIDNIGHT_NETWORK_ID / HUSHH_NETWORK stay `undeployed` and
+# PAYMENT_PROVIDER `fake`.
+# Third-party actions are pinned to full commit SHAs (tags are mutable); the trailing comment is the
+# version Dependabot's github-actions updater keeps in sync (.github/dependabot.yml).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: true
+  TURBO_TELEMETRY_DISABLED: 1
+  NEXT_TELEMETRY_DISABLED: 1
+  DO_NOT_TRACK: 1
+  PNPM_VERSION: 12.4.2
+  NODE_VERSION: 22
+  # Default toolchain. Must equal the toolchain row in docs/spikes/midnight-research.md (ADR-0008).
+  COMPACT_TOOLCHAIN_VERSION: 0.37.0
+  # Hushh toolchain, installed side by side and never set as default (ADR-0009). Must equal
+  # HUSHH_TOOLCHAIN in packages/payments-hushh/scripts/compile.mjs and src/index.ts.
+  HUSHH_COMPACT_TOOLCHAIN_VERSION: 0.36.1
+  # Compact devtools CLI release the installer is taken from. Pinned to a tag, never `releases/latest`,
+  # and the installer script is checked against this SHA-256 before it is executed (ADR-0008 item 3).
+  # Recompute on a deliberate bump: curl -sSL <url> | sha256sum
+  COMPACT_CLI_RELEASE_TAG: compact-v0.5.3
+  COMPACT_INSTALLER_SHA256: 5ad9c8f53dd09c39ebd4290dc47d1742d36b01ad65859eed41e7658ac65bdff8
+
+jobs:
+  checks:
+    name: lint, typecheck, test, build (libs + node apps)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: veilcommerce
+          POSTGRES_PASSWORD: veilcommerce
+          POSTGRES_DB: veilcommerce
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U veilcommerce -d veilcommerce"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      APP_ENV: local
+      DATABASE_URL: postgres://veilcommerce:veilcommerce@localhost:5432/veilcommerce
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          run_install: false
+
+      - name: Set up Node.js (with pnpm store cache)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Set up Compact toolchains (payments-hushh build/typecheck compile the Hushh contracts)
+        uses: ./.github/actions/setup-compact
+        with:
+          cli-release-tag: ${{ env.COMPACT_CLI_RELEASE_TAG }}
+          installer-sha256: ${{ env.COMPACT_INSTALLER_SHA256 }}
+          default-toolchain: ${{ env.COMPACT_TOOLCHAIN_VERSION }}
+          hushh-toolchain: ${{ env.HUSHH_COMPACT_TOOLCHAIN_VERSION }}
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare .env from the example (placeholders only)
+        run: cp .env.example .env
+
+      - name: Format check (Prettier; generated files, vendored code and the verbatim plan copy are in .prettierignore)
+        run: pnpm format:check
+
+      - name: Lint
+        # contracts/ is covered by the `contracts` job (same CLI, kept separate to keep this job's graph small).
+        run: pnpm turbo run lint --filter='!./contracts/*'
+
+      - name: Typecheck
+        run: pnpm turbo run typecheck --filter='!./contracts/*'
+
+      - name: Unit and integration tests
+        # payments-hushh's simulation tests (real compiled artefacts) run in the `contracts` job next to
+        # the other Compact package; lint/typecheck/build of payments-hushh still run here.
+        run: pnpm turbo run test --filter='!./contracts/*' --filter='!@veilcommerce/payments-hushh'
+
+      - name: Database migrations run against a fresh PostgreSQL
+        # packages/db/src/migrate.ts: schema + RLS roles/policies. The service user is the image's
+        # superuser, which migration 0001 needs the first time (CREATE ROLE).
+        run: pnpm db:migrate
+
+      - name: Seed twice (must be idempotent)
+        run: pnpm db:seed && pnpm db:seed
+
+      - name: Build libraries and node apps
+        # Libraries: tsc (declarations). Node apps: scripts/bundle-node-app.mjs -> dist/index.js, a
+        # single ESM file that runs under plain `node` with the app's declared dependencies.
+        run: >-
+          pnpm turbo run build
+          --filter='./packages/*'
+          --filter=@veilcommerce/api
+          --filter=@veilcommerce/worker
+          --filter=@veilcommerce/privacy-issuer
+
+      - name: Boot smoke of the built node apps (plain node, no tsx)
+        # Proves the artefacts resolve and start: api /health + /ready (real services), issuer
+        # /health, worker start -> SIGTERM -> exit 0. Binds stay on loopback (API_BIND_HOST default).
+        run: |
+          set -euo pipefail
+          node apps/api/dist/index.js & api_pid=$!
+          node apps/privacy-issuer/dist/index.js & issuer_pid=$!
+          node apps/worker/dist/index.js & worker_pid=$!
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4000/health >/dev/null 2>&1 \
+               && curl -fsS http://127.0.0.1:4100/health >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4000/health
+          curl -fsS http://127.0.0.1:4000/ready
+          curl -fsS http://127.0.0.1:4100/health
+          sleep 3
+          kill -TERM "$api_pid" "$issuer_pid" "$worker_pid"
+          wait "$api_pid"; wait "$issuer_pid"; wait "$worker_pid"
+
+  web-build:
+    name: next build (apps/web, with the Hushh island sync)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=3072
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Set up Compact toolchains (the island bundle needs the compiled Hushh vault + zk assets)
+        uses: ./.github/actions/setup-compact
+        with:
+          cli-release-tag: ${{ env.COMPACT_CLI_RELEASE_TAG }}
+          installer-sha256: ${{ env.COMPACT_INSTALLER_SHA256 }}
+          default-toolchain: ${{ env.COMPACT_TOOLCHAIN_VERSION }}
+          hushh-toolchain: ${{ env.HUSHH_COMPACT_TOOLCHAIN_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      - run: cp .env.example .env
+      - name: Sync the "Pay with Hushh" island into apps/web/public/hushh
+        # Same script `next build` runs as `prebuild`; run explicitly so a failure is attributed here.
+        # Builds packages/payments-hushh dist/island (Vite, WASM as assets) and exports the vault zk
+        # assets; with CI=true a missing toolchain or a failed island build is fatal.
+        run: pnpm --filter @veilcommerce/web hushh:sync
+      - name: Build web
+        run: pnpm turbo run build --filter=@veilcommerce/web
+      - name: Island published with the build
+        run: |
+          set -euo pipefail
+          test -f apps/web/public/hushh/hushh-pay.js
+          test -d apps/web/public/hushh/zk/hushh_vault/keys
+          du -sh apps/web/public/hushh
+
+  contracts:
+    name: compact compile + simulation tests (purchase-entitlement 0.37.0, payments-hushh 0.36.1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          run_install: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Set up Compact toolchains (pinned installer, SHA-256 verified; default 0.37.0 + side-by-side 0.36.1)
+        uses: ./.github/actions/setup-compact
+        with:
+          cli-release-tag: ${{ env.COMPACT_CLI_RELEASE_TAG }}
+          installer-sha256: ${{ env.COMPACT_INSTALLER_SHA256 }}
+          default-toolchain: ${{ env.COMPACT_TOOLCHAIN_VERSION }}
+          hushh-toolchain: ${{ env.HUSHH_COMPACT_TOOLCHAIN_VERSION }}
+
+      - name: Install workspace
+        run: pnpm install --frozen-lockfile
+
+      - name: Compile contracts (purchase-entitlement, default toolchain)
+        run: pnpm contracts:compile
+
+      - name: Contract tests (compact-runtime 0.22.0 simulation; no node, indexer or proofs)
+        run: pnpm contracts:test
+
+      - name: Compile the Hushh contracts (compact compile +0.36.1 --skip-zk)
+        # scripts/compile.mjs selects the toolchain per invocation (+0.36.1) and records the exact
+        # `--version --verbose` report in src/managed/TOOLCHAIN.txt; the default stays 0.37.0.
+        run: |
+          set -euo pipefail
+          pnpm --filter @veilcommerce/payments-hushh compile
+          cat packages/payments-hushh/src/managed/TOOLCHAIN.txt
+          compact compile --version | grep -q "^${COMPACT_TOOLCHAIN_VERSION}"
+
+      - name: Hushh tests (compact-runtime 0.21.0 simulation against the real compiled vault + registry; no Docker, no proofs)
+        # Includes test/compat.test.ts: our 0.36.1 build must reproduce upstream's commitment vectors.
+        run: pnpm --filter @veilcommerce/payments-hushh test
+
+  e2e:
+    name: playwright smoke (optional during M0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The e2e job is informational until M6 makes it a gate (plan §8, §10).
+    continue-on-error: true
+    needs: [checks]
+    env:
+      NODE_OPTIONS: --max-old-space-size=3072
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Set up Compact toolchains (playwright.config.ts runs `pnpm build`, whose prebuild syncs the island)
+        uses: ./.github/actions/setup-compact
+        with:
+          cli-release-tag: ${{ env.COMPACT_CLI_RELEASE_TAG }}
+          installer-sha256: ${{ env.COMPACT_INSTALLER_SHA256 }}
+          default-toolchain: ${{ env.COMPACT_TOOLCHAIN_VERSION }}
+          hushh-toolchain: ${{ env.HUSHH_COMPACT_TOOLCHAIN_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      - run: cp .env.example .env
+      - name: Install Playwright Chromium
+        run: pnpm --filter @veilcommerce/web exec playwright install --with-deps chromium
+      - name: Run e2e
+        # playwright.config.ts builds and starts the production server itself when CI is set
+        # (apps/web/e2e/hushh-pay.spec.ts mounts the island in headless Chromium: WASM runs, no wallet).
+        run: pnpm test:e2e
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7

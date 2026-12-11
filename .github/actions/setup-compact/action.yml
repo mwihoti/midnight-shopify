@@ -1,0 +1,70 @@
+# Installs the Compact developer CLI from a pinned release (installer SHA-256 verified before it is
+# executed; never `curl | sh`, never `releases/latest`), pins the DEFAULT toolchain (ADR-0008) and
+# installs the Hushh toolchain SIDE BY SIDE without changing the default (ADR-0009).
+#
+# Used by every job whose turbo graph reaches packages/payments-hushh (its build/typecheck/test scripts
+# compile the vendored Hushh contracts, and CI=true turns a missing compiler into a hard failure).
+name: Set up Compact toolchains
+description: Pinned Compact CLI (SHA-256 verified) + default toolchain + side-by-side Hushh toolchain
+
+inputs:
+  cli-release-tag:
+    description: Compact devtools CLI release tag the installer is downloaded from (never `latest`)
+    required: true
+  installer-sha256:
+    description: Expected SHA-256 of compact-installer.sh for that release
+    required: true
+  default-toolchain:
+    description: Toolchain version pinned as the default (`compact update <v>`), ADR-0008
+    required: true
+  hushh-toolchain:
+    description: Toolchain installed side by side with `compact update --no-set-default <v>`, ADR-0009
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Cache Compact toolchains
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.local/bin/compact
+          ~/.compact
+        key: compact-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cli-release-tag }}-${{ inputs.default-toolchain }}-hushh-${{ inputs.hushh-toolchain }}
+
+    - name: Install Compact CLI (pinned release, SHA-256 verified) and pin the toolchains
+      shell: bash
+      env:
+        CLI_RELEASE_TAG: ${{ inputs.cli-release-tag }}
+        INSTALLER_SHA256: ${{ inputs.installer-sha256 }}
+        DEFAULT_TOOLCHAIN: ${{ inputs.default-toolchain }}
+        HUSHH_TOOLCHAIN: ${{ inputs.hushh-toolchain }}
+      # Installer URL verified 2026-12-10: the GitHub org is `midnightntwrk` (no hyphen); the
+      # hyphenated `midnight-ntwrk/compact` URL returns 404. The installer is downloaded from the
+      # pinned release tag to a file, its SHA-256 is compared with INSTALLER_SHA256, and only then
+      # executed. It places `compact` in ~/.local/bin.
+      # `compact update <version>` pins and sets the default toolchain; a bare `compact update` is
+      # never used (ADR-0008). `compact update --no-set-default <version>` adds the Hushh toolchain
+      # without touching the default (ADR-0009); the last line asserts the default is still the pin.
+      run: |
+        set -euo pipefail
+        if ! command -v "$HOME/.local/bin/compact" >/dev/null 2>&1; then
+          installer="$(mktemp -d)/compact-installer.sh"
+          curl --proto '=https' --tlsv1.2 -LsSf -o "$installer" \
+            "https://github.com/midnightntwrk/compact/releases/download/${CLI_RELEASE_TAG}/compact-installer.sh"
+          echo "${INSTALLER_SHA256}  ${installer}" | sha256sum --check --strict
+          sh "$installer"
+          rm -f "$installer"
+        fi
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        export PATH="$HOME/.local/bin:$PATH"
+        compact --version
+        compact update "$DEFAULT_TOOLCHAIN"
+        compact update --no-set-default "$HUSHH_TOOLCHAIN"
+        compact compile "+${HUSHH_TOOLCHAIN}" --version
+        default="$(compact compile --version)"
+        echo "default toolchain: ${default}"
+        case "$default" in
+          "${DEFAULT_TOOLCHAIN}"*) ;;
+          *) echo "::error::default Compact toolchain is '${default}', expected ${DEFAULT_TOOLCHAIN}"; exit 1 ;;
+        esac
