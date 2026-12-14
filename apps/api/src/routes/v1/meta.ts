@@ -1,10 +1,10 @@
 /**
- * GET /v1/meta - the only business-agnostic v1 route that exists in M0.
+ * GET /v1/meta - the business-agnostic v1 route that has existed since M0.
  *
  * Lets the web app and operators confirm which build, environment and Midnight network the API
  * is talking to, and whether payments are running on the visibly labelled SIMULATION adapter.
  */
-import type { ServerEnv } from '@veilcommerce/config';
+import type { ApiEnv } from '@veilcommerce/config';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
@@ -20,7 +20,9 @@ export const metaResponseSchema = z.object({
 
 export type MetaResponse = z.infer<typeof metaResponseSchema>;
 
-export function buildMeta(env: ServerEnv): MetaResponse {
+export function buildMeta(
+  env: Pick<ApiEnv, 'APP_ENV' | 'MIDNIGHT_NETWORK_ID' | 'PAYMENT_PROVIDER'>,
+): MetaResponse {
   return {
     version: SERVICE_VERSION,
     environment: env.APP_ENV,
@@ -30,7 +32,7 @@ export function buildMeta(env: ServerEnv): MetaResponse {
 }
 
 export interface MetaRouteOptions {
-  env: ServerEnv;
+  env: ApiEnv;
 }
 
 export const metaRoutes: FastifyPluginAsyncZod<MetaRouteOptions> = async (app, options) => {
