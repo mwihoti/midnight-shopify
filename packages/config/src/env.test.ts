@@ -1,14 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import {
+  API_SERVER_ONLY_KEYS,
+  type ApiEnv,
   EnvValidationError,
   MAINNET_REFUSED_REASON,
   ProductionMoneyGuardError,
+  SERVER_ONLY_KEYS,
+  type ServerEnv,
+  apiEnvSchema,
   assertNoProductionMoney,
   isMainnetNetworkId,
+  loadApiEnv,
   loadPublicEnv,
   loadServerEnv,
   productionMoneyViolations,
+  redactApiEnv,
   redactServerEnv,
 } from './env.js';
 
@@ -186,6 +193,13 @@ describe('loadServerEnv', () => {
     expect(redacted['APP_BASE_URL']).toBe('http://localhost:3000');
   });
 
+  it('types SESSION_TTL_HOURS too, so a ServerEnv is assignable to ApiEnv (M1 design §2)', () => {
+    const env = loadServerEnv(validServer);
+    expect(env.SESSION_TTL_HOURS).toBe(720);
+    expect(loadServerEnv({ ...validServer, SESSION_TTL_HOURS: '24' }).SESSION_TTL_HOURS).toBe(24);
+    expectTypeOf<ServerEnv>().toExtend<ApiEnv>();
+  });
+
   describe('Hushh (Pay with Hushh - NIGHT on Midnight testnet)', () => {
     it('defaults to the local devnet and the compose indexer URLs', () => {
       const env = loadServerEnv(validServer);
@@ -296,6 +310,235 @@ describe('loadServerEnv', () => {
   });
 });
 
+describe('loadApiEnv (M1 design §2)', () => {
+  const validApi: Record<string, string> = {
+    APP_BASE_URL: 'https://shop.example.com',
+    DATABASE_URL:
+      'postgresql://veilcommerce_api:p@ep-pooler.neon.tech/veilcommerce?sslmode=require',
+  };
+
+  it('needs only APP_BASE_URL and DATABASE_URL; everything else defaults', () => {
+    const env = loadApiEnv(validApi);
+    expect(env).toEqual({
+      NODE_ENV: 'development',
+      APP_ENV: 'local',
+      ALLOW_PRODUCTION_PAYMENTS: false,
+      LOG_LEVEL: 'info',
+      APP_BASE_URL: 'https://shop.example.com',
+      TRUST_PROXY: false,
+      DATABASE_URL: validApi['DATABASE_URL'],
+      SESSION_TTL_HOURS: 720,
+      MIDNIGHT_NETWORK_ID: 'undeployed',
+      HUSHH_NETWORK: 'undeployed',
+      PAYMENT_PROVIDER: 'fake',
+    });
+    expect(env.REDIS_URL).toBeUndefined();
+  });
+
+  it('does not require the worker/issuer variables and ignores unknown ones', () => {
+    // A Vercel function has none of the Redis / R2 / email / Midnight node / issuer settings.
+    const env = loadApiEnv({
+      ...validApi,
+      VERCEL: '1',
+      SOME_OTHER_VAR: 'x',
+      ISSUER_SECRET_REF: '',
+    });
+    const schemaKeys = Object.keys(apiEnvSchema.shape);
+    for (const key of Object.keys(env)) expect(schemaKeys, key).toContain(key);
+    expect(env).not.toHaveProperty('VERCEL');
+    expect(env).not.toHaveProperty('ISSUER_SECRET_REF');
+    // Absent optional keys are simply absent (zod 4), never `undefined` placeholders.
+    expect(Object.keys(env)).not.toContain('REDIS_URL');
+    expect(() => loadServerEnv(validApi)).toThrow(EnvValidationError);
+  });
+
+  it('aggregates missing/invalid variables under the "api" scope', () => {
+    let caught: unknown;
+    try {
+      loadApiEnv({ DATABASE_URL: 'mysql://nope', LOG_LEVEL: 'loud' });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EnvValidationError);
+    const err = caught as EnvValidationError;
+    expect(err.scope).toBe('api');
+    expect(err.issues.map((issue) => issue.path).sort()).toEqual([
+      'APP_BASE_URL',
+      'DATABASE_URL',
+      'LOG_LEVEL',
+    ]);
+    expect(err.message).toContain('Invalid api environment (3 problems)');
+    expect(err.message).toContain('APP_BASE_URL: missing required variable');
+  });
+
+  it('requires an absolute http(s) APP_BASE_URL and a postgres(ql):// DATABASE_URL', () => {
+    expect(() => loadApiEnv({ ...validApi, APP_BASE_URL: '/api' })).toThrow(/APP_BASE_URL/);
+    expect(() => loadApiEnv({ ...validApi, APP_BASE_URL: 'ftp://shop.example.com' })).toThrow(
+      /APP_BASE_URL/,
+    );
+    expect(loadApiEnv({ ...validApi, APP_BASE_URL: 'http://localhost:3000' }).APP_BASE_URL).toBe(
+      'http://localhost:3000',
+    );
+    expect(
+      loadApiEnv({ ...validApi, DATABASE_URL: 'postgres://u:p@localhost:5432/db' }).DATABASE_URL,
+    ).toBe('postgres://u:p@localhost:5432/db');
+    expect(() => loadApiEnv({ ...validApi, DATABASE_URL: 'redis://localhost' })).toThrow(
+      /DATABASE_URL/,
+    );
+  });
+
+  it('treats REDIS_URL as optional: absent or empty means not configured, invalid is an error', () => {
+    expect(loadApiEnv(validApi).REDIS_URL).toBeUndefined();
+    expect(loadApiEnv({ ...validApi, REDIS_URL: '' }).REDIS_URL).toBeUndefined();
+    expect(loadApiEnv({ ...validApi, REDIS_URL: 'rediss://cache.example:6380' }).REDIS_URL).toBe(
+      'rediss://cache.example:6380',
+    );
+    expect(() => loadApiEnv({ ...validApi, REDIS_URL: 'http://cache.example' })).toThrow(
+      /REDIS_URL/,
+    );
+  });
+
+  it('bounds SESSION_TTL_HOURS to an integer 1..720 with default 720', () => {
+    expect(loadApiEnv(validApi).SESSION_TTL_HOURS).toBe(720);
+    expect(loadApiEnv({ ...validApi, SESSION_TTL_HOURS: '1' }).SESSION_TTL_HOURS).toBe(1);
+    expect(loadApiEnv({ ...validApi, SESSION_TTL_HOURS: '720' }).SESSION_TTL_HOURS).toBe(720);
+    for (const bad of ['0', '721', '1.5', '-24', 'month']) {
+      expect(() => loadApiEnv({ ...validApi, SESSION_TTL_HOURS: bad }), bad).toThrow(
+        /SESSION_TTL_HOURS/,
+      );
+    }
+  });
+
+  it('parses TRUST_PROXY with the server rules (false by default, boolean or CIDR list)', () => {
+    expect(loadApiEnv(validApi).TRUST_PROXY).toBe(false);
+    expect(loadApiEnv({ ...validApi, TRUST_PROXY: 'true' }).TRUST_PROXY).toBe(true);
+    expect(loadApiEnv({ ...validApi, TRUST_PROXY: '10.0.0.0/8' }).TRUST_PROXY).toEqual([
+      '10.0.0.0/8',
+    ]);
+    expect(() => loadApiEnv({ ...validApi, TRUST_PROXY: 'yes' })).toThrow(/TRUST_PROXY/);
+  });
+
+  it('applies NODE_ENV / APP_ENV / LOG_LEVEL enums', () => {
+    const env = loadApiEnv({
+      ...validApi,
+      NODE_ENV: 'production',
+      APP_ENV: 'sandbox',
+      LOG_LEVEL: 'warn',
+    });
+    expect(env.NODE_ENV).toBe('production');
+    expect(env.APP_ENV).toBe('sandbox');
+    expect(env.LOG_LEVEL).toBe('warn');
+    expect(() => loadApiEnv({ ...validApi, APP_ENV: 'staging' })).toThrow(/APP_ENV/);
+    expect(() => loadApiEnv({ ...validApi, NODE_ENV: 'prod' })).toThrow(/NODE_ENV/);
+  });
+
+  it('refuses a mainnet MIDNIGHT_NETWORK_ID unconditionally, even when production is armed', () => {
+    expect(() => loadApiEnv({ ...validApi, MIDNIGHT_NETWORK_ID: 'mainnet' })).toThrow(
+      ProductionMoneyGuardError,
+    );
+    let caught: unknown;
+    try {
+      loadApiEnv({
+        ...validApi,
+        APP_ENV: 'production',
+        ALLOW_PRODUCTION_PAYMENTS: 'true',
+        PAYMENT_PROVIDER: 'coinbase',
+        MIDNIGHT_NETWORK_ID: 'Midnight-MainNet',
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ProductionMoneyGuardError);
+    expect((caught as ProductionMoneyGuardError).reasons).toEqual([
+      expect.stringContaining(MAINNET_REFUSED_REASON),
+    ]);
+  });
+
+  it('refuses a mainnet or preview HUSHH_NETWORK in the schema itself', () => {
+    for (const value of ['mainnet', 'MainNet', 'hushh-mainnet']) {
+      let caught: unknown;
+      try {
+        loadApiEnv({ ...validApi, HUSHH_NETWORK: value });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, value).toBeInstanceOf(EnvValidationError);
+      const issue = (caught as EnvValidationError).issues.find((i) => i.path === 'HUSHH_NETWORK');
+      expect(issue?.message, value).toContain(MAINNET_REFUSED_REASON);
+    }
+    expect(() => loadApiEnv({ ...validApi, HUSHH_NETWORK: 'preview' })).toThrow(
+      /HUSHH_NETWORK: must be one of undeployed \| preprod/,
+    );
+    expect(loadApiEnv({ ...validApi, HUSHH_NETWORK: ' PrePROD ' }).HUSHH_NETWORK).toBe('preprod');
+  });
+
+  it('applies the money guard: fake refused in production, live providers need the double opt-in', () => {
+    expect(() => loadApiEnv({ ...validApi, ALLOW_PRODUCTION_PAYMENTS: 'true' })).toThrow(
+      /only valid when APP_ENV=production/,
+    );
+    expect(() =>
+      loadApiEnv({ ...validApi, APP_ENV: 'production', ALLOW_PRODUCTION_PAYMENTS: 'true' }),
+    ).toThrow(/PAYMENT_PROVIDER="fake" \(simulation\) is not permitted in APP_ENV=production/);
+    expect(() =>
+      loadApiEnv({ ...validApi, APP_ENV: 'production', PAYMENT_PROVIDER: 'hushh' }),
+    ).toThrow(/requires ALLOW_PRODUCTION_PAYMENTS=true/);
+    const armed = loadApiEnv({
+      ...validApi,
+      APP_ENV: 'production',
+      ALLOW_PRODUCTION_PAYMENTS: 'true',
+      PAYMENT_PROVIDER: 'btcpay',
+      MIDNIGHT_NETWORK_ID: 'preprod',
+    });
+    expect(armed.ALLOW_PRODUCTION_PAYMENTS).toBe(true);
+    expect(armed.PAYMENT_PROVIDER).toBe('btcpay');
+    expect(() => loadApiEnv({ ...validApi, PAYMENT_PROVIDER: 'stripe' })).toThrow(
+      /PAYMENT_PROVIDER/,
+    );
+  });
+
+  it('can skip the money guard explicitly (tests only) but never the schema', () => {
+    expect(
+      loadApiEnv({ ...validApi, MIDNIGHT_NETWORK_ID: 'mainnet' }, { skipMoneyGuard: true })
+        .MIDNIGHT_NETWORK_ID,
+    ).toBe('mainnet');
+    expect(() =>
+      loadApiEnv({ ...validApi, HUSHH_NETWORK: 'mainnet' }, { skipMoneyGuard: true }),
+    ).toThrow(EnvValidationError);
+  });
+
+  it('redacts DATABASE_URL and REDIS_URL (every api key that is server-only) and nothing else', () => {
+    const env = loadApiEnv({
+      ...validApi,
+      REDIS_URL: 'rediss://default:REDISSECRET@cache.example:6380',
+    });
+    const redacted = redactApiEnv(env);
+    expect(redacted['DATABASE_URL']).toBe('[redacted]');
+    expect(redacted['REDIS_URL']).toBe('[redacted]');
+    expect(redacted['APP_BASE_URL']).toBe('https://shop.example.com');
+    expect(redacted['SESSION_TTL_HOURS']).toBe(720);
+    expect(JSON.stringify(redacted)).not.toContain('REDISSECRET');
+    expect(JSON.stringify(redacted)).not.toContain('veilcommerce_api:p@');
+
+    // The api env's secret keys are exactly the server-only keys it shares with the server schema.
+    const apiKeys = Object.keys(apiEnvSchema.shape);
+    const sharedSecretKeys = (SERVER_ONLY_KEYS as readonly string[]).filter((key) =>
+      apiKeys.includes(key),
+    );
+    expect([...API_SERVER_ONLY_KEYS].sort()).toEqual(sharedSecretKeys.sort());
+    for (const key of API_SERVER_ONLY_KEYS) expect(redacted[key]).toBe('[redacted]');
+    // An unset optional secret stays undefined rather than being printed as "[redacted]".
+    expect(redactApiEnv(loadApiEnv(validApi))['REDIS_URL']).toBeUndefined();
+  });
+
+  it('accepts a full server env (ApiEnv is a subset of ServerEnv)', () => {
+    const server = loadServerEnv(validServer);
+    const api = loadApiEnv(validServer);
+    for (const key of Object.keys(apiEnvSchema.shape) as (keyof ApiEnv)[]) {
+      expect(api[key], key).toEqual(server[key]);
+    }
+  });
+});
+
 describe('productionMoneyViolations / assertNoProductionMoney', () => {
   it('returns no violations for a local devnet configuration', () => {
     expect(
@@ -344,10 +587,27 @@ describe('productionMoneyViolations / assertNoProductionMoney', () => {
 describe('loadPublicEnv', () => {
   it('parses valid public env', () => {
     const env = loadPublicEnv(validPublic);
-    expect(env.NEXT_PUBLIC_API_BASE_URL).toBe('http://localhost:4000');
+    expect(env.NEXT_PUBLIC_APP_BASE_URL).toBe('http://localhost:3000');
+    expect(env.NEXT_PUBLIC_APP_ENV).toBe('local');
   });
 
-  it('aggregates missing public vars (base URL required; Supabase optional until M1)', () => {
+  it('NEXT_PUBLIC_API_BASE_URL is optional (absent = same-origin /api) and absolute when set', () => {
+    expect(loadPublicEnv(validPublic).NEXT_PUBLIC_API_BASE_URL).toBeUndefined();
+    expect(
+      loadPublicEnv({ ...validPublic, NEXT_PUBLIC_API_BASE_URL: '' }).NEXT_PUBLIC_API_BASE_URL,
+    ).toBeUndefined();
+    expect(
+      loadPublicEnv({ ...validPublic, NEXT_PUBLIC_API_BASE_URL: 'http://localhost:4000' })
+        .NEXT_PUBLIC_API_BASE_URL,
+    ).toBe('http://localhost:4000');
+    for (const bad of ['/api', 'localhost:4000', 'ws://api.example']) {
+      expect(() => loadPublicEnv({ ...validPublic, NEXT_PUBLIC_API_BASE_URL: bad }), bad).toThrow(
+        /NEXT_PUBLIC_API_BASE_URL/,
+      );
+    }
+  });
+
+  it('aggregates missing public vars (base URL required; Supabase reserved for ADR-0011, optional)', () => {
     expect(() => loadPublicEnv({})).toThrow(EnvValidationError);
     try {
       loadPublicEnv({});
