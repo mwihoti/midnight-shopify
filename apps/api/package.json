@@ -5,6 +5,12 @@
   "description": "VeilCommerce Fastify REST API and webhook ingress",
   "license": "MIT",
   "type": "module",
+  "exports": {
+    "./server": {
+      "types": "./src/server.ts",
+      "default": "./src/server.ts"
+    }
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "node ../../scripts/bundle-node-app.mjs",
@@ -14,6 +20,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fastify/cookie": "11.1.5",
     "@fastify/cors": "11.4.3",
     "@fastify/helmet": "13.2.1",
     "@fastify/rate-limit": "11.3.0",
