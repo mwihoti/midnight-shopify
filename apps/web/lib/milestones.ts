@@ -6,7 +6,7 @@
 export const MILESTONE_IDS = ['M0', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6'] as const;
 export type MilestoneId = (typeof MILESTONE_IDS)[number];
 
-export type MilestoneStatus = 'in-progress' | 'planned';
+export type MilestoneStatus = 'done' | 'in-progress' | 'planned';
 
 export interface Milestone {
   id: MilestoneId;
@@ -21,13 +21,13 @@ export const MILESTONES: readonly Milestone[] = [
     name: 'Foundation & spikes',
     summary:
       'Repo, env schema, database, CI, design system, Compact hello-world, provider research.',
-    status: 'in-progress',
+    status: 'done',
   },
   {
     id: 'M1',
     name: 'Multi-tenancy',
     summary: 'Auth, organizations, stores, slug uniqueness, merchant layout, publishing.',
-    status: 'planned',
+    status: 'in-progress',
   },
   {
     id: 'M2',

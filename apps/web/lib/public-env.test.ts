@@ -30,6 +30,18 @@ describe('public env', () => {
     expect(env.NEXT_PUBLIC_MIDNIGHT_NETWORK_ID).toBe('undeployed');
   });
 
+  it('treats NEXT_PUBLIC_API_BASE_URL as optional (same-origin /api when absent, M1 design §2)', () => {
+    const { NEXT_PUBLIC_API_BASE_URL: _omitted, ...withoutApi } = VALID;
+    const env = parsePublicEnv(withoutApi);
+    expect(env.NEXT_PUBLIC_API_BASE_URL).toBeUndefined();
+    expect(
+      parsePublicEnv({ ...VALID, NEXT_PUBLIC_API_BASE_URL: '' }).NEXT_PUBLIC_API_BASE_URL,
+    ).toBeUndefined();
+    expect(() => parsePublicEnv({ ...VALID, NEXT_PUBLIC_API_BASE_URL: 'not a url' })).toThrowError(
+      /NEXT_PUBLIC_API_BASE_URL/,
+    );
+  });
+
   it('only ever reads NEXT_PUBLIC_* names', () => {
     for (const key of Object.keys(readPublicEnvSource())) {
       expect(key.startsWith('NEXT_PUBLIC_')).toBe(true);
