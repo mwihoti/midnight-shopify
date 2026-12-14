@@ -1,11 +1,13 @@
 import { resolve } from 'node:path';
 
+import { createDb, type DbHandle } from '@veilcommerce/db';
 import { config as loadDotenv } from 'dotenv';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
   createInfraProbes,
   type InfraProbes,
+  NOT_CONFIGURED,
   PROBE_TIMEOUT_MS,
   runProbe,
   runReadiness,
@@ -44,6 +46,22 @@ describe('runProbe / runReadiness (unit, fake probes)', () => {
     expect(report.status).toBe('degraded');
     expect(report.checks.process).toEqual({ status: 'error', underPressure: true });
   });
+
+  it('reports redis as not-configured (and stays ok) when no Redis probe exists', async () => {
+    const report = await runReadiness({ db: okProbes.db }, false);
+    expect(report.status).toBe('ok');
+    expect(report.checks.redis).toBe(NOT_CONFIGURED);
+    expect(report.checks.db.status).toBe('ok');
+  });
+
+  it('still degrades on a failing Redis probe when one is configured', async () => {
+    const report = await runReadiness(
+      { db: okProbes.db, redis: failingProbe('ECONNREFUSED') },
+      false,
+    );
+    expect(report.status).toBe('degraded');
+    expect(report.checks.redis).toMatchObject({ status: 'error' });
+  });
 });
 
 /**
@@ -62,10 +80,18 @@ describe('createInfraProbes (integration, real PostgreSQL + Redis)', () => {
     ...(process.env.DATABASE_URL ? { DATABASE_URL: process.env.DATABASE_URL } : {}),
     ...(process.env.REDIS_URL ? { REDIS_URL: process.env.REDIS_URL } : {}),
   });
+  let handle: DbHandle | undefined;
   let probes: InfraProbes | undefined;
+
+  function infra(): InfraProbes {
+    handle ??= createDb(env.DATABASE_URL, { max: 1 });
+    probes ??= createInfraProbes({ db: handle, redisUrl: env.REDIS_URL });
+    return probes;
+  }
 
   afterAll(async () => {
     await probes?.close();
+    await handle?.close();
   });
 
   function skipOrFail(ctx: { skip: () => void }, dependency: string, error: string | undefined) {
@@ -82,9 +108,8 @@ describe('createInfraProbes (integration, real PostgreSQL + Redis)', () => {
     ctx.skip();
   }
 
-  it('PostgreSQL answers select 1', async (ctx) => {
-    probes ??= createInfraProbes({ databaseUrl: env.DATABASE_URL, redisUrl: env.REDIS_URL });
-    const result = await runProbe(probes.db, 'db');
+  it('PostgreSQL answers select 1 through the shared handle under the app role', async (ctx) => {
+    const result = await runProbe(infra().db, 'db');
     if (result.status !== 'ok') {
       skipOrFail(ctx, 'PostgreSQL', result.error);
       return;
@@ -93,12 +118,20 @@ describe('createInfraProbes (integration, real PostgreSQL + Redis)', () => {
   });
 
   it('Redis answers PING', async (ctx) => {
-    probes ??= createInfraProbes({ databaseUrl: env.DATABASE_URL, redisUrl: env.REDIS_URL });
-    const result = await runProbe(probes.redis, 'redis');
+    const redis = infra().redis;
+    expect(redis).toBeDefined();
+    if (!redis) return;
+    const result = await runProbe(redis, 'redis');
     if (result.status !== 'ok') {
       skipOrFail(ctx, 'Redis', result.error);
       return;
     }
     expect(result.status).toBe('ok');
+  });
+
+  it('omits the Redis probe when no REDIS_URL is given', () => {
+    handle ??= createDb(env.DATABASE_URL, { max: 1 });
+    const without = createInfraProbes({ db: handle });
+    expect(without.redis).toBeUndefined();
   });
 });

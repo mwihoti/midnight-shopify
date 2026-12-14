@@ -1,15 +1,19 @@
 /**
  * Readiness probes for GET /ready.
  *
- * A probe resolves when the dependency answered and rejects otherwise. Probes are injected into
- * `buildServer` so unit tests can use fakes; `createInfraProbes` wires the real PostgreSQL and
- * Redis clients for the running process.
+ * A probe resolves when the dependency answered and rejects otherwise. `buildServer` wires the
+ * real probes from the application `DbHandle` and `REDIS_URL`; unit tests pass fakes through
+ * `BuildServerOptions.probes`.
  *
- * The DB probe goes through @veilcommerce/db `createDb()` (postgres.js pool + Drizzle) with a
- * one-connection pool, so readiness exercises the same driver configuration the application will
- * use. Redis uses ioredis with the offline queue disabled so PING fails fast when disconnected.
+ * - DB: `select 1` through the SHARED application handle under `withPublicScope` (app role, no
+ *   tenant), so readiness exercises exactly the pool and role switch request handlers use. No
+ *   second pool is opened for probing.
+ * - Redis: ioredis with the offline queue disabled so PING fails fast. Redis is optional for the
+ *   HTTP API (M1 design §2): when `REDIS_URL` is unset the probe is skipped and the report says
+ *   `redis: "not-configured"`, which does not degrade readiness.
  */
-import { createDb } from '@veilcommerce/db';
+import { type DbHandle, withPublicScope } from '@veilcommerce/db';
+import { sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { Redis } from 'ioredis';
 
@@ -17,7 +21,8 @@ export type ReadinessProbe = () => Promise<void>;
 
 export interface ReadinessProbes {
   db: ReadinessProbe;
-  redis: ReadinessProbe;
+  /** Absent when Redis is not configured for this deployment. */
+  redis?: ReadinessProbe | undefined;
 }
 
 export interface DependencyStatus {
@@ -27,9 +32,14 @@ export interface DependencyStatus {
   error?: string;
 }
 
+export const NOT_CONFIGURED = 'not-configured' as const;
+export type OptionalDependencyStatus = DependencyStatus | typeof NOT_CONFIGURED;
+
 export interface ReadinessReport {
   status: 'ok' | 'degraded';
-  checks: Record<keyof ReadinessProbes, DependencyStatus> & {
+  checks: {
+    db: DependencyStatus;
+    redis: OptionalDependencyStatus;
     process: { status: 'ok' | 'error'; underPressure: boolean };
   };
 }
@@ -82,33 +92,34 @@ export async function runReadiness(
 ): Promise<ReadinessReport> {
   const [db, redis] = await Promise.all([
     runProbe(probes.db, 'db'),
-    runProbe(probes.redis, 'redis'),
+    probes.redis === undefined ? Promise.resolve(NOT_CONFIGURED) : runProbe(probes.redis, 'redis'),
   ]);
   const processStatus = underPressure ? 'error' : 'ok';
-  const healthy = db.status === 'ok' && redis.status === 'ok' && processStatus === 'ok';
+  const redisHealthy = redis === NOT_CONFIGURED || redis.status === 'ok';
+  const healthy = db.status === 'ok' && redisHealthy && processStatus === 'ok';
   return {
     status: healthy ? 'ok' : 'degraded',
     checks: { db, redis, process: { status: processStatus, underPressure } },
   };
 }
 
-export interface InfraProbes extends ReadinessProbes {
+/** `select 1` as the app role through the shared handle; proves pool, login and SET ROLE all work. */
+export function createDbProbe(handle: DbHandle): ReadinessProbe {
+  return async () => {
+    await withPublicScope(handle, async ({ tx }) => {
+      await tx.execute(sql`select 1`);
+    });
+  };
+}
+
+export interface RedisProbe {
+  probe: ReadinessProbe;
   close: () => Promise<void>;
 }
 
-export interface InfraProbeOptions {
-  databaseUrl: string;
-  redisUrl: string;
-  logger?: FastifyBaseLogger | undefined;
-}
-
-/** Real PostgreSQL + Redis probes with one tiny connection each; closed via `close()`. */
-export function createInfraProbes(options: InfraProbeOptions): InfraProbes {
-  // One-connection pool; the probe never assumes a tenant or service role, it only runs
-  // `select 1` through the underlying postgres.js client.
-  const dbHandle = createDb(options.databaseUrl, { max: 1 });
-
-  const redis = new Redis(options.redisUrl, {
+/** One lazy ioredis connection; PING must answer PONG. `close()` quits (or disconnects) it. */
+export function createRedisProbe(url: string, logger?: FastifyBaseLogger | undefined): RedisProbe {
+  const redis = new Redis(url, {
     lazyConnect: true,
     enableOfflineQueue: false,
     maxRetriesPerRequest: 0,
@@ -116,14 +127,10 @@ export function createInfraProbes(options: InfraProbeOptions): InfraProbes {
     retryStrategy: (attempt) => Math.min(attempt * 500, 5_000),
   });
   redis.on('error', (error: Error) => {
-    options.logger?.warn({ err: { code: (error as { code?: string }).code } }, 'redis error');
+    logger?.warn({ err: { code: (error as { code?: string }).code } }, 'redis error');
   });
-
   return {
-    async db() {
-      await dbHandle.db.$client`select 1`;
-    },
-    async redis() {
+    async probe() {
       if (redis.status === 'wait') {
         await redis.connect();
       }
@@ -131,7 +138,33 @@ export function createInfraProbes(options: InfraProbeOptions): InfraProbes {
       if (pong !== 'PONG') throw new Error(`unexpected PING reply: ${pong}`);
     },
     async close() {
-      await Promise.allSettled([dbHandle.close(), redis.quit().catch(() => redis.disconnect())]);
+      await redis.quit().catch(() => redis.disconnect());
+    },
+  };
+}
+
+export interface InfraProbes extends ReadinessProbes {
+  /** Closes the Redis connection. The `DbHandle` belongs to the caller and is not closed here. */
+  close: () => Promise<void>;
+}
+
+export interface InfraProbeOptions {
+  /** The application handle (shared with request handlers). */
+  db: DbHandle;
+  /** Omit to skip the Redis probe (`redis: "not-configured"`). */
+  redisUrl?: string | undefined;
+  logger?: FastifyBaseLogger | undefined;
+}
+
+/** Real PostgreSQL (+ optional Redis) probes; closed via `close()`. */
+export function createInfraProbes(options: InfraProbeOptions): InfraProbes {
+  const redis =
+    options.redisUrl === undefined ? undefined : createRedisProbe(options.redisUrl, options.logger);
+  return {
+    db: createDbProbe(options.db),
+    redis: redis?.probe,
+    async close() {
+      await redis?.close();
     },
   };
 }

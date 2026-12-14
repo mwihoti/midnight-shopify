@@ -3,14 +3,15 @@
  *
  * - GET /health : liveness only. Answers 200 as long as the event loop serves requests; it never
  *                touches dependencies so orchestrators do not restart a pod because Postgres is slow.
- * - GET /ready  : readiness. Probes PostgreSQL + Redis (with a timeout each) and reports the
- *                @fastify/under-pressure state. 200 when everything is ok, 503 otherwise, always
- *                with per-dependency detail.
+ * - GET /ready  : readiness. Probes PostgreSQL (shared handle, app role) and Redis when configured
+ *                (with a timeout each) and reports the @fastify/under-pressure state. 200 when
+ *                everything is ok, 503 otherwise, always with per-dependency detail. Without
+ *                REDIS_URL the Redis check reads `"not-configured"` and does not degrade the result.
  */
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
-import { type ReadinessProbes, runReadiness } from '../readiness.js';
+import { NOT_CONFIGURED, type ReadinessProbes, runReadiness } from '../readiness.js';
 import { SERVICE_NAME, SERVICE_VERSION } from '../version.js';
 
 const dependencyStatusSchema = z.object({
@@ -30,7 +31,7 @@ export const readinessResponseSchema = z.object({
   status: z.enum(['ok', 'degraded']),
   checks: z.object({
     db: dependencyStatusSchema,
-    redis: dependencyStatusSchema,
+    redis: z.union([dependencyStatusSchema, z.literal(NOT_CONFIGURED)]),
     process: z.object({ status: z.enum(['ok', 'error']), underPressure: z.boolean() }),
   }),
 });
