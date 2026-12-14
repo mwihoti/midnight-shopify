@@ -13,7 +13,8 @@ sections are placeholders that M6 must fill before any pilot.
 - **No paid infrastructure without explicit authorisation** (plan §13): no Vercel paid plans,
   managed databases, hosts, provider accounts or domains unless the owner says so in writing.
 - **Never commit secrets**, wallet seeds or provider tokens. `.env` is gitignored; `.env.example`
-  holds placeholders only.
+  holds placeholders only. Database connection strings live only in the gitignored `.env` and in the
+  Vercel project environment; the Neon **owner** URL never goes into Vercel (§10.2).
 - **Memory budget.** Development machines may have ~4 GB free; run one heavy build at a time and
   stop containers you are not using.
 
@@ -117,8 +118,12 @@ which is **not** a privilege boundary: whatever login user opened the connection
 there except in the tests that assume the app role on purpose. Any shared/sandbox/production
 deployment must create two non-superuser, non-owner LOGIN users: one for the API granted only
 `veilcommerce_app`, one for the worker/webhook/reconciliation processes granted
-`veilcommerce_service`. The M1 API gains a startup check refusing superuser/owner connections
-outside `APP_ENV=local`.
+`veilcommerce_service`. `pnpm db:provision-roles` creates both (§10.2). The API runs
+`assertRestrictedLogin` (`packages/db/src/client.ts`) in `buildServer()` before `/ready` goes green:
+outside `APP_ENV=local` it refuses to start when the `DATABASE_URL` login is a superuser, has
+BYPASSRLS, owns a table in `public`, inherits table ownership through role membership
+(`pg_has_role`) or is a member of a superuser/BYPASSRLS role; locally it logs one warning instead
+(the compose superuser trips every check).
 
 ## 5. Contracts (Compact)
 
@@ -146,6 +151,16 @@ Node apps load the repo-root `.env`; Next.js reads `NEXT_PUBLIC_*` mirrors. Serv
 
 Validation runs at boot and reports all problems at once. If an app exits with an env error, fix
 `.env`; do not weaken the schema.
+
+**Turbo filters the shell environment.** `pnpm dev/build/lint/typecheck/test` go through
+`turbo run`, which hands a task only the variables declared in `turbo.json` (strict env mode) and
+hashes them into the cache key. Declared today: `globalEnv` = `NODE_ENV`, `APP_ENV`, `CI`,
+`DATABASE_URL`, `REDIS_URL`, `APP_BASE_URL`, `TRUST_PROXY`, `SESSION_TTL_HOURS`, `LOG_LEVEL`;
+`globalPassThroughEnv` (reaches the task, not part of the hash) = `VERCEL`, `VERCEL_*`,
+`HUSHH_SYNC`, `VEIL_REQUIRE_COMPACT`. A variable set in the shell but missing from both lists is
+invisible to the task (the repo-root `.env` is read by the apps themselves and is unaffected). Add
+the name to `turbo.json` when a new variable must come from the shell; a `pnpm --filter <pkg> run
+<script>` call bypasses turbo and sees the whole shell environment.
 
 ## 7. Rotating development credentials
 
@@ -196,65 +211,229 @@ Local quick backup: `docker compose -f infra/docker-compose.yml exec postgres pg
 Communication: owner is the single decision maker for merchant/buyer notifications. Keep a
 timeline in the incident record from the first alert.
 
-## 10. Deployment (placeholder, M6)
+## 10. Deployment (M1 topology; M6 fills in the rest)
 
-- Web: Vercel project `midnight-shopify` (team `mwihotis-projects`, free tier, created
-  2026-12-11, production URL `https://midnight-shopify.vercel.app`). The web app builds there with
-  exactly one project setting, Root Directory = `apps/web`; see 10.1.
-- API/worker/issuer: Docker images, persistent host, internal network for the issuer; health
-  endpoints `/health`.
-- Secrets: environment per service from a secret manager; never from the repo.
-- Observability: pino JSON logs shipped to an aggregator; metrics from plan §9 (reconciliation
-  lag, webhook failures, queue age, failed credential jobs, checkout completion, delivery time).
+Decided 2026-12-12 (ADR-0010, ADR-0011): the pilot runs on exactly two managed services, both on
+free tiers, and nothing else.
 
-### 10.1 Web app on Vercel (storefront pages only)
+- **Web + API: Vercel project `midnight-shopify`** (team scope `mwihotis-projects`, Hobby (free)
+  plan, created 2026-12-11, Root Directory `apps/web`, Node.js 22.x, production URL
+  `https://midnight-shopify.vercel.app`). The Next.js pages and the Fastify API (as the route
+  handler `apps/web/app/api/[[...path]]/route.ts`) deploy together; see §10.1.
+- **Database: Neon Postgres** (owner-provided project, Postgres 18.7); pooled endpoint for the
+  application, direct endpoint for migrations and role provisioning; see §10.2.
+- **Not deployed:** `apps/worker`, `apps/privacy-issuer`, the Hushh settlement watcher and the
+  "Pay with Hushh" browser island. They remain persistent local processes (`pnpm dev`, Docker) until
+  M3 decides a host (ADR-0010 follow-ups). Nothing that proves, submits or polls runs on Vercel.
+- Secrets: Vercel project environment (production + preview) and the gitignored `.env`; never the
+  repository.
+- Observability (M6): pino JSON logs (Vercel function logs today); metrics from plan §9.
 
-Vercel is a static/serverless host for `apps/web`; the API, worker and issuer are not deployed there.
-Plan §13 applies: free tier only unless the owner authorises more.
+### 10.1 Web app and API on Vercel
 
-1. Import `mwihoti/midnight-shopify` in Vercel and set **Root Directory = `apps/web`**. This is
-   the one setting that cannot live in the repository. Without it Vercel builds from the repository
-   root: it auto-detects "Vite" (from the root dev dependencies), runs the root `turbo run build`
-   over all 13 packages, and fails in `contracts/purchase-entitlement` because Vercel has no Compact
-   compiler; the production URL then shows Vercel's dark "This page doesn't exist /
-   404 DEPLOYMENT_NOT_FOUND" page. That is exactly what happened on 2026-12-11 (first deployment of
-   35d6e03), after which the setting was applied with the CLI:
+Plan §13 applies: free tier only unless the owner authorises more. Vercel Hobby limits that shape
+the API (Vercel documentation, checked 2026-12-12): 300 s maximum function duration (the handler sets
+`maxDuration = 30`), 2 GB memory / 1 vCPU, 4.5 MB request and response body limit, 250 MB bundle,
+1 M invocations / 4 CPU-hours / 360 GB-hours per month; **exceeding the included usage pauses all
+deployments (`503 DEPLOYMENT_PAUSED`) and nothing resumes them automatically**; cron at most once per
+day with +/-59 min precision; Fluid compute by default (instances are reused between requests, so
+the cached Fastify instance and the in-memory rate-limit counters survive across warm requests).
+
+**What is deployed.** One Next.js build containing the pages (`/`, `/pricing`, `/register`,
+`/login`, `/dashboard/*`, `/s/[slug]`) and the API function: every `/api/*` request is forwarded to
+the Fastify `buildServer()` instance with `app.inject()` (path without the `/api` prefix), so
+`https://midnight-shopify.vercel.app/api/health`, `/api/ready`, `/api/v1/meta` and `/api/v1/*` are
+the same routes `apps/api` serves on `:4000` locally (`apps/api/routes.md`), with two bridge-level
+exceptions: `GET`/`HEAD /api/health` is answered statically by the route handler (liveness without
+Postgres) and a request whose `content-length` exceeds 1 MiB is refused with `413` before the body
+is read. Server components and actions call the same instance in-process, passing the browser's
+trusted IP and its `origin` / `sec-fetch-site` headers through; nothing fetches its own deployment
+URL (preview deployments sit behind Vercel Authentication).
+
+**What is not deployed.** The worker, the privacy issuer, the Hushh watcher and the Hushh island
+(see §10, and item 4 below for the island). `/ready` on Vercel reports `redis: "not-configured"`,
+which is expected.
+
+1. **Project settings.** Import `mwihoti/midnight-shopify` in Vercel and set **Root Directory =
+   `apps/web`**; set **Node.js version = 22.x** (pinned on 2026-12-12; it was 26.x). The root
+   directory is the one setting that cannot live in the repository. Without it Vercel builds from
+   the repository root: it auto-detects "Vite" (from the root dev dependencies), runs the root
+   `turbo run build` over all packages, and fails in `contracts/purchase-entitlement` because Vercel
+   has no Compact compiler; the production URL then shows Vercel's "404 DEPLOYMENT_NOT_FOUND" page.
+   That is what happened on 2026-12-11 (first deployment of 35d6e03), after which the setting was
+   applied with the CLI:
 
    ```bash
    npx -y vercel@latest project update midnight-shopify --root-directory apps/web --framework nextjs --scope mwihotis-projects
    ```
 
    The root `vercel.json` is a guard for this mistake: it makes a root-directory build fail at once
-   with a message naming this section instead of the confusing Compact error. `apps/web/vercel.json`
-   only sets the framework and `pnpm run build` (so `prebuild` runs). Vercel detects `pnpm@12.4.2`
-   from `packageManager` and installs the whole workspace itself; leave Install Command on automatic.
+   with a message naming this section. `apps/web/vercel.json` only sets the framework and
+   `pnpm run build` (so `prebuild` runs). Vercel detects `pnpm@12.4.2` from `packageManager` and
+   installs the whole workspace itself; leave Install Command on automatic. The deployment of
+   2c16dea succeeded with these settings.
 
-2. **No environment variables are required.** `next.config.ts` (lib/vercel-env.ts) derives
-   `NEXT_PUBLIC_APP_BASE_URL` from the deployment URL and defaults `NEXT_PUBLIC_APP_ENV` /
-   `APP_ENV` to `sandbox`, so `/dev/*` routes answer 404 on the public URL. Anything you set in the
-   project settings wins over these defaults. The Supabase public variables are optional until M1
-   wires the browser client; the Midnight / Hushh variables default to `undeployed` and are refused
-   if they name mainnet, on Vercel like everywhere else.
-3. **The "Pay with Hushh" island is not built on Vercel.** Vercel has no Compact compiler and the
+2. **Environment variables the project needs** (production and preview, set in the Vercel project,
+   never in the repository):
+
+   | Variable                                   | Value                                                                                                                                                                    |
+   | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | `DATABASE_URL`                             | **Required.** The restricted login's **pooled** Neon URL (`veilcommerce_api`, host ending in `-pooler`; `.env` key `DATABASE_URL_NEON_API`). Never the owner URL (§10.2) |
+   | `SESSION_TTL_HOURS`                        | Optional, 1..720, default 720 (30 days)                                                                                                                                  |
+   | `APP_ENV`, `NEXT_PUBLIC_APP_ENV`           | Optional; default `sandbox` on Vercel (`lib/vercel-env.ts`), so `/dev/*` answers 404 and `assertRestrictedLogin` is enforced                                             |
+   | `APP_BASE_URL`, `NEXT_PUBLIC_APP_BASE_URL` | Optional; derived from the deployment URL. Set `APP_BASE_URL` explicitly if a custom production hostname is ever added (CORS, CSRF origin, cookie `Secure`)              |
+   | `REDIS_URL`                                | Not set. The API treats it as optional (`/ready`: `not-configured`)                                                                                                      |
+   | `NEXT_PUBLIC_API_BASE_URL`                 | Not set: the browser uses the same-origin `/api`                                                                                                                         |
+   | `TRUST_PROXY`                              | Not set on Vercel: the bridge and the in-process calls supply the client IP from the platform `x-forwarded-for` only when `VERCEL=1` (THREAT_MODEL T16). **Self-hosted** behind a proxy: set it to the proxy's address/CIDR, otherwise every browser shares one rate-limit bucket (T19) |
+   | Midnight / Hushh / Supabase variables      | Not set; defaults (`undeployed`) apply, mainnet is refused everywhere, Supabase keys are reserved for a future provider (ADR-0011)                                       |
+
+   `buildServer()` refuses to start outside `APP_ENV=local` when `DATABASE_URL` logs in as a
+   superuser, BYPASSRLS role or table owner (`assertRestrictedLogin`, THREAT_MODEL T1). The
+   production build itself needs no variables at all (`lib/vercel-env.ts`).
+
+3. **Deploy and check.** Push to `main` (production) or any branch (preview). After the deployment,
+   in this order:
+
+   ```bash
+   curl -s https://midnight-shopify.vercel.app/api/health     # static liveness: answered by the route handler itself, no Postgres
+   curl -s https://midnight-shopify.vercel.app/api/ready      # reaches Fastify; needs the database: db ok, redis not-configured
+   curl -s https://midnight-shopify.vercel.app/api/v1/meta
+   ```
+
+   `GET`/`HEAD /api/health` is answered statically by the bridge so it proves the function is
+   deployed even when Neon is unreachable; `/api/ready` is the real check and the first call after a
+   Neon suspend may take several seconds (or report `db` unavailable once, §10.2). A request with
+   `content-length` above 1 MiB gets `413` from the bridge before the body is read. Expect roughly
+   1.3-1.8 s for the first `/api/ready` after a cold start and 300-800 ms for the first real request;
+   warm requests are under 20 ms. Then the M1 gate check on the live URL: register account A, sign
+   in, create a store, publish it, open `/s/<slug>`; register account B in another browser context,
+   confirm the dashboard is empty, A's settings URL answers 404 and a draft slug answers 404
+   (`docs/M1_REPORT.md`).
+
+4. **The "Pay with Hushh" island is not built on Vercel.** Vercel has no Compact compiler and the
    compiled contract output is gitignored, so `prebuild` (`scripts/hushh-sync.mjs`) prints a loud
    warning and continues instead of failing (it fails only when `VEIL_REQUIRE_COMPACT=1`, or in
    GitHub Actions where the compiler is installed). The storefront pages do not need the island.
    To ship it from Vercel later: install the Compact toolchain in the build command (same pinned
    installer as `.github/actions/setup-compact`), set `NEXT_PUBLIC_APP_ENV=local` **and**
    `APP_ENV=local` to expose `/dev/hushh-pay`, and expect +25 MiB of static assets. Preview-only.
-4. Reproduce the Vercel build locally (no `.env`, Vercel's variables, no compiler, no compiled
-   output):
+
+5. **Reproduce the Vercel build locally** (no `.env`, Vercel's variables, no compiler, no compiled
+   output). `apps/web/.env.local` is created by `vercel link` and holds only `VERCEL_OIDC_TOKEN`;
+   Next would still load it, so move it aside too (both files are gitignored, as is
+   `apps/web/.vercel`):
 
    ```bash
-   mv .env .env.bak && mv packages/payments-hushh/src/managed /tmp/managed.bak
+   mv .env .env.bak && mv apps/web/.env.local /tmp/web-env-local.bak 2>/dev/null
+   mv packages/payments-hushh/src/managed /tmp/managed.bak
    PATH="$(dirname "$(command -v node)"):$(dirname "$(command -v pnpm)"):/usr/bin:/bin" \
      VERCEL=1 VERCEL_ENV=preview VERCEL_URL=example.vercel.app CI=1 \
      pnpm --filter @veilcommerce/web build
    rm -rf packages/payments-hushh/src/managed   # the build may have recreated it
    mv /tmp/managed.bak packages/payments-hushh/src/managed && mv .env.bak .env
+   mv /tmp/web-env-local.bak apps/web/.env.local 2>/dev/null
    ```
 
    Expected: one `hushh-sync` warning banner, `next.config: Vercel build, defaulted ...`, build OK.
+   The 2026-12-12 spike confirmed this build passes with the API route handler included, that
+   `/api/*` responses are byte-identical to a direct `inject()`, and that the route chunk is about
+   1.43 MB minified (Turbopack bundles `fastify`, `pino` and `postgres`).
+
+6. **If deployments are paused** (`503 DEPLOYMENT_PAUSED`): the Hobby included usage was exceeded.
+   There is no automatic resume; the owner must act in the Vercel dashboard. Check the function
+   invocation count for an abuse loop before resuming. Budget alerting is an M6 item.
+
+### 10.2 Neon Postgres
+
+The owner supplied a Neon project (Postgres 18.7) on 2026-12-12. Neon exposes two hostnames for the
+same database; which one you use matters:
+
+| Endpoint   | Hostname                     | Used for                                                                     | `.env` key (gitignored)                                        |
+| ---------- | ---------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| **Direct** | without the `-pooler` suffix | Migrations, role provisioning, operator `psql`. Owner login (`neondb_owner`) | `DATABASE_URL_NEON_DIRECT` (owner URL)                         |
+| **Pooled** | host ends in `-pooler`       | The application (Vercel function). Restricted login `veilcommerce_api`       | `DATABASE_URL_NEON_API` (what goes into Vercel `DATABASE_URL`) |
+| Pooled     | host ends in `-pooler`       | Owner URL over the pooler; kept for reference only, not used by any process  | `DATABASE_URL_NEON`                                            |
+
+Never write a real URL or password into a document, a commit, a ticket or a chat. Connection
+strings live only in the gitignored `.env` and in the Vercel project environment.
+
+**Roles.** `neondb_owner` is not a superuser but has CREATEROLE and inherits BYPASSRLS through
+`neon_superuser`, so it bypasses RLS like the local compose superuser does: it is for migrations and
+provisioning only. The application connects as `veilcommerce_api` (LOGIN NOINHERIT, granted
+`veilcommerce_app` only, no BYPASSRLS); persistent processes will connect as `veilcommerce_worker`
+(LOGIN NOINHERIT, granted `veilcommerce_service`) once they are deployed. Migration 0001 creates the
+two NOLOGIN roles; the login roles are created by the provisioning script below.
+
+**State at 2026-12-12.** Migrations 0000-0004 applied over the direct endpoint in the morning (5
+recorded, 16 tables, 24 policies); `veilcommerce_api` created and verified over the pooled endpoint
+(see the checks below). Migration 0005 (`accounts_sessions`, ADR-0011) was applied the same day
+over the direct endpoint: 6 recorded, 18 tables (`user_credentials`, `sessions` added), the two
+SECURITY DEFINER functions `veilcommerce_login_lookup` / `veilcommerce_session_user_id` created with
+`SET search_path = public, pg_temp` and EXECUTE granted to `veilcommerce_app`. The API login
+(`veilcommerce_api` over the pooled endpoint) was then verified to execute both functions, which is
+what register, login and cookie resolution need. Figures and the live gate check go into
+`docs/M1_REPORT.md`.
+
+**Run migrations** (direct endpoint, owner URL, from a developer shell; never from Vercel):
+
+```bash
+DATABASE_URL=<direct owner url> pnpm db:migrate
+```
+
+**Provision the login roles** (idempotent; prints the resulting URLs with the password redacted):
+
+```bash
+VEIL_API_DB_PASSWORD=... VEIL_WORKER_DB_PASSWORD=... DATABASE_URL=<direct owner url> \
+  pnpm db:provision-roles            # root alias of: pnpm --filter @veilcommerce/db provision-roles
+```
+
+Generate each password with `openssl rand -base64 32`. Put the `veilcommerce_api` **pooled** URL
+into `.env` as `DATABASE_URL_NEON_API` and into the Vercel project as `DATABASE_URL`. The
+`veilcommerce_worker` URL is not needed anywhere until the worker is deployed. The script
+(`packages/db/scripts/provision-login-roles.ts`) replaces the one-off commands used on 2026-12-12
+and is safe to re-run: an existing role gets its password updated, not recreated.
+
+**RLS boundary checks to repeat after every provisioning or password change**, connected over the
+**pooled** endpoint as `veilcommerce_api` (psql or any client):
+
+| Step                                                                                       | Expected                                                                                      |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `SELECT count(*) FROM stores;` (no role switch)                                            | `permission denied` (SQLSTATE 42501)                                                          |
+| `BEGIN; SET LOCAL ROLE veilcommerce_app; SELECT count(*) FROM stores; COMMIT;`             | Succeeds (only published rows are visible without a scope: public-read policy)                |
+| `BEGIN; SET LOCAL ROLE veilcommerce_app; RESET ROLE; SELECT count(*) FROM stores; COMMIT;` | `permission denied` (42501) again: resetting returns to the restricted login, not to an owner |
+| `SET ROLE veilcommerce_service;`                                                           | `permission denied` (the login is not a member)                                               |
+| `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user;`                | `f`, `f`                                                                                      |
+
+The first four checks were run on Neon over the pooled endpoint on 2026-12-12 with the results
+shown; the fifth is the attribute set the role was created with and is what `assertRestrictedLogin`
+re-checks at API startup. The `packages/db` integration tests assert the same boundaries.
+
+**Scale to zero.** Neon's free compute suspends after a period of inactivity and resumes on the next
+connection; the first query after a suspend takes noticeably longer than a warm query (TODO: measure
+on the live deployment and record the figure in `docs/M1_REPORT.md`) and `/api/ready` (2 s probe
+timeout) may report the database unavailable for that one probe. This is expected on the free tier; do not "fix" it by adding keep-alive pings from Vercel (they count
+against the invocation budget, §10.1 item 6). Pool size is `max: 3` per function instance on Vercel
+and 5 elsewhere.
+
+**Rotate the owner password** (required: the owner connection string, with the owner password, was
+pasted into a chat on 2026-12-12; rotate once M1 wiring is finished):
+
+1. In the Neon console, reset the password of `neondb_owner` (the role, not the project).
+2. Update `DATABASE_URL_NEON_DIRECT` and `DATABASE_URL_NEON` in the gitignored `.env`. Nothing on
+   Vercel changes: the owner URL must never be there (if it is, replace it with the
+   `veilcommerce_api` pooled URL and redeploy).
+3. Re-run the RLS boundary checks above with the `veilcommerce_api` URL to confirm the application
+   login was not affected.
+4. Record the rotation (what, when, why) in the change log, as §7 requires.
+
+To rotate the **application** login instead, re-run `provision-roles` with a new
+`VEIL_API_DB_PASSWORD` (it updates the existing role), update `DATABASE_URL_NEON_API` in `.env` and
+`DATABASE_URL` in Vercel, redeploy, and repeat the boundary checks.
+
+**Rules.** The owner URL never goes into Vercel or any deployed process. Migrations run from a
+developer shell over the direct endpoint, never from a function. `drizzle-kit push` is not used. The
+local compose database (`postgres:17`, §3) remains the default for development and CI; Neon is the
+deployed database only.
 
 ## 11. Hushh (Pay with Hushh — NIGHT on Midnight testnet)
 
