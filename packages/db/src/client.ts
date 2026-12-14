@@ -21,14 +21,17 @@
  * transaction (e.g. an injected `RESET ROLE` / `SET ROLE veilcommerce_service`) returns to the login
  * user's own privileges. Two consequences for deployments (see drizzle/0001_rls_tenant_roles.sql):
  *   1. The API must connect as a dedicated LOGIN user that is NOT a superuser and does NOT own the
- *      tables, with only `veilcommerce_app` granted (`GRANT veilcommerce_app TO api_user`). The
- *      worker/webhook/reconciliation processes use a separate login user granted
- *      `veilcommerce_service`. The dev/CI superuser in .env.example bypasses RLS entirely, so RLS
- *      only "works" there because the tests assume the app role explicitly.
+ *      tables, with only `veilcommerce_app` granted (`veilcommerce_api`, created by
+ *      `scripts/provision-login-roles.ts`). The worker/webhook/reconciliation processes use a
+ *      separate login user granted `veilcommerce_service` (`veilcommerce_worker`). The dev/CI
+ *      superuser in .env.example bypasses RLS entirely, so RLS only "works" there because the tests
+ *      assume the app role explicitly.
  *   2. RLS is defence in depth. Repository methods must still filter by the server-derived tenant id
  *      and must never interpolate untrusted SQL; parameterised queries only.
- * A startup check that refuses a superuser/table-owner connection outside APP_ENV=local is an M1
- * task (tracked in docs/THREAT_MODEL.md T1).
+ * `assertRestrictedLogin(handle, { appEnv })` enforces (1) at process start: outside APP_ENV=local a
+ * superuser / BYPASSRLS / table-owning login is refused (docs/THREAT_MODEL.md T1), and so is one
+ * that merely INHERITs table ownership or is a member of (can `SET ROLE` to) a superuser/BYPASSRLS
+ * role; locally it warns.
  */
 import { sql } from 'drizzle-orm';
 import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
@@ -200,6 +203,132 @@ export async function withPublicScope<T>(
     await assumeAppRole(handle, tx);
     return fn({ tx, public: true });
   });
+}
+
+/** Minimal pino-compatible logger surface (`logger.warn(obj, msg)`); a Fastify/pino logger satisfies it. */
+export interface RestrictedLoginLogger {
+  warn(obj: Record<string, unknown>, msg: string): void;
+}
+
+export interface AssertRestrictedLoginOptions {
+  /** `APP_ENV`: `local` warns, anything else (`sandbox`, `production`) throws. */
+  appEnv: string;
+  /** Receives the warning in local mode. Optional so CLI tools can call this without a logger. */
+  logger?: RestrictedLoginLogger | undefined;
+  /**
+   * Superuser / BYPASSRLS roles this login is ALLOWED to be a member of. Empty by default (the API
+   * login may only hold `veilcommerce_app`). The worker / issuer, whose job is to `SET ROLE
+   * veilcommerce_service`, passes `[SERVICE_ROLE]`; nothing that handles client input ever should.
+   */
+  allowMembershipOf?: readonly string[] | undefined;
+}
+
+export interface RestrictedLoginReport {
+  /** `current_user` of the connection. */
+  user: string;
+  superuser: boolean;
+  bypassRls: boolean;
+  /**
+   * Tables in schema `public` whose owner's privileges the login holds, directly or through an
+   * INHERIT membership (`pg_has_role(current_user, tableowner, 'USAGE')`). An owner bypasses RLS.
+   */
+  ownedTables: string[];
+  /** True when at least one of `ownedTables` is owned by another role the login inherits from. */
+  inheritedOwner: boolean;
+  /**
+   * Superuser or BYPASSRLS roles (other than the login itself) the login is a member of, i.e. could
+   * reach with `SET ROLE` (`pg_has_role(current_user, role, 'MEMBER')`), minus `allowMembershipOf`.
+   */
+  privilegedMemberships: string[];
+  /** True when nothing above is set: the login only has what `SET ROLE veilcommerce_app` hands it. */
+  restricted: boolean;
+}
+
+export const UNRESTRICTED_LOGIN_MESSAGE =
+  'DATABASE_URL login must not be superuser, BYPASSRLS or table owner outside APP_ENV=local';
+
+/**
+ * Verify that the `DATABASE_URL` login cannot bypass RLS on its own (THREAT_MODEL T1). Checks, for
+ * `current_user`:
+ *   - `pg_roles.rolsuper` / `rolbypassrls`;
+ *   - tables in schema `public` whose owner it is or whose owner it INHERITs from
+ *     (`pg_has_role(current_user, tableowner, 'USAGE')`) - an INHERIT member of the migrating role
+ *     owns the tables for RLS purposes without `tableowner = current_user` ever being true;
+ *   - membership of any other superuser / BYPASSRLS role (`pg_has_role(..., 'MEMBER')`): a NOINHERIT
+ *     login granted `veilcommerce_service` passes the two checks above yet can `SET ROLE` out of RLS,
+ *     so it is refused unless the caller lists that role in `allowMembershipOf` (worker / issuer).
+ * Outside `APP_ENV=local` any hit throws `UNRESTRICTED_LOGIN_MESSAGE` followed by the reasons; locally
+ * (dev superuser from .env.example) it logs one warning. Call once at startup, before readiness goes
+ * green. Runs as the login itself - deliberately no scope helper.
+ */
+export async function assertRestrictedLogin(
+  handle: DbHandle,
+  options: AssertRestrictedLoginOptions,
+): Promise<RestrictedLoginReport> {
+  const allowed = new Set(options.allowMembershipOf ?? []);
+  const [role] = await handle.db.execute<{
+    rolname: string;
+    rolsuper: boolean;
+    rolbypassrls: boolean;
+  }>(sql`SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`);
+  if (!role) throw new Error('assertRestrictedLogin: current_user not found in pg_roles');
+  const owned = await handle.db.execute<{ tablename: string; tableowner: string }>(
+    sql`SELECT tablename, tableowner FROM pg_tables
+        WHERE schemaname = 'public' AND pg_has_role(current_user, tableowner, 'USAGE')
+        ORDER BY 1`,
+  );
+  const memberships = await handle.db.execute<{ rolname: string }>(
+    sql`SELECT r.rolname FROM pg_roles r
+        WHERE (r.rolsuper OR r.rolbypassrls)
+          AND r.rolname <> current_user
+          AND pg_has_role(current_user, r.oid, 'MEMBER')
+        ORDER BY 1`,
+  );
+  const report: RestrictedLoginReport = {
+    user: role.rolname,
+    superuser: role.rolsuper,
+    bypassRls: role.rolbypassrls,
+    ownedTables: owned.map((row) => row.tablename),
+    inheritedOwner: owned.some((row) => row.tableowner !== role.rolname),
+    privilegedMemberships: memberships
+      .map((row) => row.rolname)
+      .filter((name) => !allowed.has(name)),
+    restricted: false,
+  };
+  report.restricted =
+    !report.superuser &&
+    !report.bypassRls &&
+    report.ownedTables.length === 0 &&
+    report.privilegedMemberships.length === 0;
+  if (report.restricted) return report;
+
+  const reasons: string[] = [];
+  if (report.superuser) reasons.push('superuser');
+  if (report.bypassRls) reasons.push('BYPASSRLS');
+  if (report.ownedTables.length > 0) {
+    reasons.push(
+      `${report.inheritedOwner ? 'inherits ownership of' : 'owns'} ${report.ownedTables.length} table(s) in public`,
+    );
+  }
+  for (const name of report.privilegedMemberships) {
+    reasons.push(`member of superuser/BYPASSRLS role ${JSON.stringify(name)}`);
+  }
+  if (options.appEnv !== 'local') {
+    throw new Error(`${UNRESTRICTED_LOGIN_MESSAGE} (${report.user}: ${reasons.join('; ')})`);
+  }
+  options.logger?.warn(
+    {
+      user: report.user,
+      superuser: report.superuser,
+      bypassRls: report.bypassRls,
+      ownedTables: report.ownedTables.length,
+      inheritedOwner: report.inheritedOwner,
+      privilegedMemberships: report.privilegedMemberships,
+      appEnv: options.appEnv,
+    },
+    'DATABASE_URL login bypasses RLS (superuser / BYPASSRLS / table owner / privileged membership); tolerated only because APP_ENV=local',
+  );
+  return report;
 }
 
 /**
