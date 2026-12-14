@@ -23,6 +23,7 @@
     "generate": "drizzle-kit generate",
     "migrate": "tsx src/migrate.ts",
     "seed": "tsx src/seed.ts",
+    "provision-roles": "tsx scripts/provision-login-roles.ts",
     "studio": "drizzle-kit studio"
   },
   "dependencies": {
