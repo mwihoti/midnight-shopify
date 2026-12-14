@@ -1,17 +1,19 @@
 /**
- * Postgres enums. The four state machines come straight from `@veilcommerce/shared` (plan section
- * 6) so the database and the transition guards can never disagree about the allowed states.
+ * Postgres enums. The four state machines, the membership roles and the store statuses come
+ * straight from `@veilcommerce/shared` (plan section 6; M1 request schemas) so the database, the
+ * transition guards and the API validators can never disagree about the allowed values.
  */
 import {
   CREDENTIAL_STATES,
+  MEMBERSHIP_ROLES,
   ORDER_STATES,
   PAYMENT_STATES,
   REFUND_STATES,
+  STORE_STATUSES,
 } from '@veilcommerce/shared';
 import { pgEnum } from 'drizzle-orm/pg-core';
 
-export const MEMBERSHIP_ROLES = ['owner', 'admin', 'member'] as const;
-export const STORE_STATUSES = ['draft', 'published', 'archived'] as const;
+export { MEMBERSHIP_ROLES, STORE_STATUSES };
 export const PRODUCT_STATUSES = ['draft', 'published', 'archived'] as const;
 /**
  * `fake` is the visibly labelled SIMULATION adapter (M3); never enabled in production.
