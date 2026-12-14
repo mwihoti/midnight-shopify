@@ -101,6 +101,30 @@ export class AppError extends Error {
   }
 }
 
+/** `details` shape of a 409 raised by a uniqueness rule on one field (`email`, `slug`, ...). */
+export interface ConflictDetails extends Record<string, unknown> {
+  field: string;
+}
+
+/**
+ * 409 CONFLICT for a unique field that is already taken (M1 design §3.4 / §4.2:
+ * `users_email_unique` -> `conflictError('email')`, store slug -> `conflictError('slug')`). The
+ * message names the field only; clients key on `details.field` to show the error next to the input.
+ */
+export function conflictError(field: string, message?: string, cause?: unknown): AppError {
+  return new AppError('CONFLICT', message ?? `${field} is already taken`, {
+    details: { field } satisfies ConflictDetails,
+    cause,
+  });
+}
+
+/** Narrow an unknown error to a field conflict, optionally for one specific field. */
+export function isConflictOnField(error: unknown, field?: string): error is AppError {
+  if (!isAppError(error) || error.code !== 'CONFLICT') return false;
+  const actual = error.details?.['field'];
+  return typeof actual === 'string' && (field === undefined || actual === field);
+}
+
 export function isAppError(value: unknown): value is AppError {
   return (
     value instanceof AppError ||

@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   AppError,
   ERROR_CODES,
+  conflictError,
   httpStatusFor,
   isAppError,
+  isConflictOnField,
   isErrorCode,
   toHttpResponse,
 } from './errors.js';
@@ -83,6 +85,33 @@ describe('AppError', () => {
       if (!isErrorCode(code)) throw new Error(`unexpected key ${code}`);
       expect(new AppError(code).message.length, code).toBeGreaterThan(0);
     }
+  });
+
+  it('conflictError builds a 409 with details.field (email / slug uniqueness)', () => {
+    const pgError = new Error(
+      'duplicate key value violates unique constraint "users_email_unique"',
+    );
+    const error = conflictError('email', undefined, pgError);
+    expect(error.code).toBe('CONFLICT');
+    expect(error.httpStatus).toBe(409);
+    expect(error.cause).toBe(pgError);
+    expect(toHttpResponse(error)).toEqual({
+      statusCode: 409,
+      body: {
+        error: { code: 'CONFLICT', message: 'email is already taken', details: { field: 'email' } },
+      },
+    });
+    expect(JSON.stringify(toHttpResponse(error).body)).not.toContain('users_email_unique');
+    expect(conflictError('slug', 'that slug is in use').message).toBe('that slug is in use');
+
+    expect(isConflictOnField(error)).toBe(true);
+    expect(isConflictOnField(error, 'email')).toBe(true);
+    expect(isConflictOnField(error, 'slug')).toBe(false);
+    expect(isConflictOnField(new AppError('CONFLICT'))).toBe(false);
+    expect(
+      isConflictOnField(new AppError('NOT_FOUND', undefined, { details: { field: 'x' } })),
+    ).toBe(false);
+    expect(isConflictOnField(new Error('CONFLICT'))).toBe(false);
   });
 
   it('notImplemented names the milestone honestly', () => {
