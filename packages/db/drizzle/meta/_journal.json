@@ -36,6 +36,13 @@
       "when": 1796956199715,
       "tag": "0004_hushh_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797093108359,
+      "tag": "0005_accounts_sessions",
+      "breakpoints": true
     }
   ]
 }
