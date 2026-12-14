@@ -104,16 +104,35 @@ their owner until the M4 deletion flow decides otherwise.
 - **The owner must rotate the Neon `neondb_owner` password.** It was pasted into a chat message, which
   makes it exposed by definition. The deployment does not use it; only migrations do. RUNBOOK §10.2.
 
-## 7. Live deployment check
+## 7. Push and deployment
 
-Recorded after the M1 push, against https://midnight-shopify.vercel.app.
+M1 was pushed to `github.com/mwihoti/midnight-shopify` on 2026-12-14 as 70 granular commits
+(`2c16dea..84eb564`, 132 files, +15498 / -694). The split tool asserts that the final commit's tree is
+byte-identical to the working tree that produced the verification results in §4, so no commit contains
+anything that was not tested.
+
+| Check                                        | Result                                                                                                                                      |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub Actions `ci.yml` on the pushed `main` | VERIFIED: run 49224414948 succeeded in 3 m 25 s — all four jobs green, including the advisory Playwright job (its first green run on CI)    |
+| Vercel production deployment                 | VERIFIED: built in 27 s, "Deployment completed", status **Ready**; all 12 routes present, including `ƒ /api/[[...path]]`; no build warnings |
+| Live HTTP checks on the production URL       | **NOT DONE** — see below                                                                                                                    |
+
+The live HTTP checks (`/api/health`, `/api/ready`, register, create store, publish, `/s/<slug>`, and a
+second account seeing none of the first account's data) **could not be run from the development
+machine**: every `*.vercel.app` host times out at TCP connect from this network, including unrelated
+deployments such as `example.vercel.app`, while `vercel.com`, `nextjs.org` and the Vercel API are
+reachable. This is an egress restriction on that domain here, not a fault in the deployment, but it
+means **no part of M1 has been exercised against the production deployment**. The owner should run the
+RUNBOOK §10.1 post-deploy list from an unrestricted network and record the results here; until then the
+gate evidence in §3 rests on the local suites only.
 
 ## 8. Open items for M2
 
-1. Rotate the Neon owner password (above).
-2. ADR-0011 is **Proposed**, not Accepted: the owner's choice of identity provider was never recorded, so
+1. Run the §7 live checks from an unrestricted network and record them.
+2. Rotate the Neon owner password (above).
+3. ADR-0011 is **Proposed**, not Accepted: the owner's choice of identity provider was never recorded, so
    built-in accounts are an assumption, not a decision. Supabase Auth can still replace the credential
    store because authorisation never depended on it.
-3. The Playwright job in CI is still advisory (`continue-on-error: true`) until M6.
-4. `audit_events` rows for store lifecycle changes (M1 logs them through pino only).
-5. A shared rate-limit store, which needs Redis and therefore paid infrastructure.
+4. The Playwright job in CI is still advisory (`continue-on-error: true`) until M6.
+5. `audit_events` rows for store lifecycle changes (M1 logs them through pino only).
+6. A shared rate-limit store, which needs Redis and therefore paid infrastructure.
