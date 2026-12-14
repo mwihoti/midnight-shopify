@@ -1,7 +1,15 @@
 # ADR-0006: Application stack and deployment topology
 
-- Status: Accepted (proposed in plan, pending explicit confirmation)
+- Status: Accepted (proposed in plan, pending explicit confirmation). Deployment topology of
+  `apps/api` superseded by ADR-0010; identity provider superseded by ADR-0011; stack choices
+  otherwise unchanged
 - Date: 2026-12-10
+
+> Superseded in part (2026-12-12): the HTTP API runs as a Vercel function inside `apps/web`
+> ([ADR-0010](./0010-api-as-vercel-functions-in-web.md)) and accounts are built-in email + password
+> records with server-side sessions ([ADR-0011](./0011-built-in-accounts-and-sessions.md)). The body
+> below is kept as written on 2026-12-10; ADR-0010 lists which lines it replaces.
+
 - Deciders: project owner (human); drafted by the M0 docs agent from BUILD_MVP_PLAN.md and the
   M0 scaffold report
 - Related: plan §2 (Architecture and stack), §3 (Repository layout), §7 (issuer isolation), §14
