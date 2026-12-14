@@ -45,7 +45,17 @@ const nextConfig: NextConfig = {
     '@veilcommerce/config',
     '@veilcommerce/commerce',
     '@veilcommerce/payments',
+    // The Fastify API served from app/api/[[...path]]/route.ts (ADR-0010). @veilcommerce/db comes
+    // with it (pool, repositories, login check) and is TS source too.
+    '@veilcommerce/api',
+    '@veilcommerce/db',
   ],
+  // apps/api/src/version.ts reads its package.json at runtime through createRequire, which file
+  // tracing cannot see; include it so the serverless function has it. The key is a picomatch glob
+  // matched against the route path, so the literal `[[...path]]` would be a bracket class.
+  outputFileTracingIncludes: {
+    '/api/**': ['../api/package.json'],
+  },
   typescript: {
     // Turbopack reads this tsconfig to resolve modules. It only applies TypeScript's `.js` -> `.ts`
     // extension rewrite (which every @veilcommerce/* library relies on) under moduleResolution
@@ -57,8 +67,10 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: true,
   },
   async headers() {
+    // NEXT_PUBLIC_API_BASE_URL is optional (M1 design §2): absent means the browser uses the
+    // same-origin `/api`, which `connect-src 'self'` already covers, so nothing is added here.
     const connectSources = [process.env.NEXT_PUBLIC_API_BASE_URL].filter(
-      (v): v is string => typeof v === 'string' && v.length > 0,
+      (v): v is string => typeof v === 'string' && v.trim().length > 0,
     );
     // The Hushh island talks to the buyer's wallet-reported indexer and (fallback prover) a local proof
     // server; on a localnet those are the compose ports. Preprod endpoints come from the wallet at runtime

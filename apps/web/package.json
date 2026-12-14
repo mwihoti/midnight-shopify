@@ -18,6 +18,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@veilcommerce/api": "workspace:*",
     "@veilcommerce/commerce": "workspace:*",
     "@veilcommerce/config": "workspace:*",
     "@veilcommerce/payments": "workspace:*",
