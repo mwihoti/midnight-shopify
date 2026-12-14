@@ -4,17 +4,17 @@ Small shadcn/ui-style design system for VeilCommerce: Tailwind CSS v4 tokens plu
 React 19 primitives built with `class-variance-authority`, `clsx`, `tailwind-merge` and
 `@radix-ui/react-slot`. It is consumed as TypeScript source (no build step required by consumers).
 
-Status: M0 foundation. Components are deliberately few and boring; add more only when a feature
-(M1+) needs them.
+Status: M0 foundation plus the M1 form helpers (`Select`, `FormField`, `FieldError`). Components
+are deliberately few and boring; add more only when a feature needs them.
 
 ## Contents
 
-| Area       | Exports                                                                                                                                                |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Tokens     | `src/styles/theme.css` (exported as `@veilcommerce/ui/styles/theme.css`; `@veilcommerce/ui/styles.css` is an alias)                                    |
-| Utility    | `cn(...classes)` - `clsx` + `tailwind-merge`                                                                                                           |
-| Components | `Button`, `Input`, `Label`, `Textarea`, `Card*`, `Badge`, `Alert*`, `Table*`, `Skeleton`, `Separator`, `StatusPill`                                    |
-| Helpers    | `buttonVariants`, `badgeVariants`, `alertVariants`, `statusPillVariants`, `statusTone`, `humanizeStatus`, `*_STATUS_TONES`, `LABELLING_BADGE_VARIANTS` |
+| Area       | Exports                                                                                                                                                                      |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tokens     | `src/styles/theme.css` (exported as `@veilcommerce/ui/styles/theme.css`; `@veilcommerce/ui/styles.css` is an alias)                                                          |
+| Utility    | `cn(...classes)` - `clsx` + `tailwind-merge`                                                                                                                                 |
+| Components | `Button`, `Input`, `Label`, `Textarea`, `Select`, `FormField`, `FieldError`, `FieldDescription`, `Card*`, `Badge`, `Alert*`, `Table*`, `Skeleton`, `Separator`, `StatusPill` |
+| Helpers    | `buttonVariants`, `badgeVariants`, `alertVariants`, `statusPillVariants`, `statusTone`, `humanizeStatus`, `*_STATUS_TONES`, `LABELLING_BADGE_VARIANTS`, `formFieldIds`       |
 
 All components forward refs, accept `className` (merged with `cn`, so caller utilities win
 conflicts) and set a `data-slot` attribute for styling/testing hooks.
@@ -50,6 +50,33 @@ labelled visibly. Use:
 
 These variants are intentionally loud (amber, dashed border, uppercase mono). The badge text must
 still say what it is; colour alone is not a label.
+
+## Forms (M1)
+
+Server-rendered forms (register, login, store settings) compose three primitives; none of them
+needs client state, so they work in server components and with server actions.
+
+- `Select`: a native `<select>` styled like `Input` (same height, border, focus ring,
+  `aria-invalid` colours) with a decorative chevron. Pass `<option>` children; no Radix.
+- `FormField`: `label` + one control + optional `description` and `error`. It renders a `Label`
+  with `htmlFor`, clones the single child control with `id`, `aria-describedby` (description and
+  error ids, appended to any value the caller set) and `aria-invalid="true"` while `error` is set.
+  Alternatively pass a render function `(control) => <input {...control} />`.
+- `FieldError`: the message itself, `role="alert"`, `text-destructive`; renders nothing when empty.
+  `FieldDescription` is the muted helper text. `formFieldIds(id)` returns the derived
+  `{ descriptionId, errorId }` when you wire things by hand.
+
+```tsx
+<FormField label="Email" htmlFor="email" error={fieldErrors.email}>
+  <Input name="email" type="email" autoComplete="email" required />
+</FormField>
+<FormField label="Currency" htmlFor="currency" description="ISO 4217 code">
+  <Select name="currency" defaultValue="USD">
+    <option value="USD">USD</option>
+    <option value="EUR">EUR</option>
+  </Select>
+</FormField>
+```
 
 ## Using from Next.js (apps/web)
 

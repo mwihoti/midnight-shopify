@@ -7,6 +7,17 @@ export { Button, buttonVariants, type ButtonProps } from './components/button.js
 export { Input, type InputProps } from './components/input.js';
 export { Label, type LabelProps } from './components/label.js';
 export { Textarea, type TextareaProps } from './components/textarea.js';
+export { Select, type SelectProps } from './components/select.js';
+export {
+  FormField,
+  FieldError,
+  FieldDescription,
+  formFieldIds,
+  type FormFieldProps,
+  type FormFieldControlProps,
+  type FieldErrorProps,
+  type FieldDescriptionProps,
+} from './components/form-field.js';
 export {
   Card,
   CardHeader,
