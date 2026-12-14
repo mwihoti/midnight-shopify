@@ -1,42 +1,129 @@
 # @veilcommerce/api route contract
 
-Source of truth: BUILD_MVP_PLAN.md section 5 ("API surface (versioned `/v1`)"). This file lists
-what the API **will** expose and what it exposes **today**. Anything not marked "M0 (live)"
-currently answers with the standard `404 NOT_FOUND` envelope; no route pretends to work.
+Source of truth: BUILD_MVP_PLAN.md section 5 ("API surface (versioned `/v1`)") plus the M1 design
+(`docs/M1_DESIGN.md` §4, normative for the auth and store routes). This file lists what the API
+**will** expose and what it exposes **today**. Anything not marked live or implemented currently
+answers with the standard `404 NOT_FOUND` envelope; no route pretends to work.
+
+## Where the API runs (ADR-0010)
+
+The same Fastify `buildServer()` instance is served in two ways:
+
+- **Standalone** on `${API_BIND_HOST}:${API_PORT}` (`pnpm dev`, `:4000` locally; the esbuild bundle
+  for a container). Paths are as written below (`/health`, `/v1/...`).
+- **Inside `apps/web`** as the Next.js route handler `app/api/[[...path]]/route.ts`, which forwards
+  every `/api/*` request with `app.inject()` after removing the `/api` prefix. On Vercel this is the
+  only deployment: `https://midnight-shopify.vercel.app/api/v1/meta` is `GET /v1/meta`. Responses
+  are byte-identical to the standalone server except that Next's security headers win over helmet's
+  same-named headers (`X-Frame-Options`, HSTS), and except for the two answers below.
+
+Two requests never reach Fastify on the bridge:
+
+- **`GET` / `HEAD /api/health`** is answered by the Next route handler itself, before the instance is
+  built, as a static liveness response: `200 { status: 'ok', service: 'api', hosted: 'vercel-function' }`
+  (`HEAD`: headers only), so a probe succeeds even while Postgres is suspended or the instance
+  cannot be built. `GET /api/ready` **does** reach Fastify and needs the database (503 when it is
+  unreachable). The standalone `GET /health` is always the Fastify route.
+- A request whose `content-length` declares a body larger than **1 MiB** (`MAX_BODY_BYTES`, Fastify's
+  `bodyLimit`) is refused with `413 PAYLOAD_TOO_LARGE` **before the stream is read**. A missing or
+  malformed `content-length` leaves the limit to Fastify, which enforces it on the bytes received.
+
+When the instance cannot be built at all (bad env, unreachable Postgres, a refused database login)
+the handler answers `503 { error: { code: 'UPSTREAM_UNAVAILABLE', ... } }` and the next request
+retries.
+
+Next.js server components and server actions do **not** call this API over HTTP. They call the same
+cached instance in-process (`apps/web/lib/api/server.ts` → `inject`), forwarding the incoming
+`cookie` header and applying `set-cookie` from the reply. Browser code (none in M1) uses the
+same-origin path `/api` (`NEXT_PUBLIC_API_BASE_URL ?? '/api'`).
 
 ## Conventions (apply to every route, including the ones below)
 
-- Base path `/v1`. Breaking changes get a new prefix; `/v1` stays frozen once M1 ships.
-- Request/response bodies are validated at runtime with Zod schemas (fastify-type-provider-zod).
-  Invalid input yields `400 VALIDATION_FAILED` with `details.issues[]`.
+- Base path `/v1`. Breaking changes get a new prefix; `/v1` stays frozen once M1 ships. The auth
+  routes below were added in M1, before the freeze.
+- Request/response bodies are validated at runtime with Zod schemas (fastify-type-provider-zod);
+  the M1 request schemas are exported from `@veilcommerce/shared` (`schemas/accounts.ts`,
+  `schemas/stores.ts`) so the web forms reuse them. Invalid input yields `400 VALIDATION_FAILED`
+  with `details.issues[]`. Dates are ISO-8601 UTC strings.
 - Error envelope: `{ "error": { "code", "message", "requestId", "details"? } }`. Codes are the
   `ERROR_CODES` table in `@veilcommerce/shared`; each code maps to exactly one HTTP status.
 - Every response carries `x-request-id`; send one upstream (`[A-Za-z0-9._-]{1,128}`) to correlate.
-- Rate limits: global 120 req/min per client IP with `x-ratelimit-*` headers; webhooks use the
-  stricter per-route policy in `src/routes/v1/webhooks.ts`. 429 => `RATE_LIMITED` + `retry-after`.
+- Rate limits: global 120 req/min per client IP with `x-ratelimit-*` headers; `POST /v1/auth/register`
+  and `POST /v1/auth/login` 10 req/min per IP; webhooks use the stricter per-route policy in
+  `src/routes/v1/webhooks.ts`. 429 => `RATE_LIMITED` + `retry-after`. On Vercel the counters are
+  per function instance (ADR-0010, THREAT_MODEL T34). The client IP is the socket peer unless
+  `TRUST_PROXY` names the proxy; on Vercel the route handler supplies it from the platform headers.
 - Mutations that create money-relevant state (`POST /checkout`, payment accounts) require an
-  `Idempotency-Key` header; replays with a different payload => `409 IDEMPOTENCY_CONFLICT`.
-- List endpoints paginate with `?cursor=&limit=` (max 100) and return `{ items, nextCursor }`.
-- Tenant scope is derived from the verified Supabase identity server-side. `storeId` in a body is
-  never trusted; mismatches => `403 TENANT_SCOPE_VIOLATION`.
+  `Idempotency-Key` header; replays with a different payload => `409 IDEMPOTENCY_CONFLICT` (M3).
+- List endpoints paginate with `?cursor=&limit=` (max 100) and return `{ items, nextCursor }`
+  (M1's `GET /v1/stores` returns `{ items }` without a cursor; a merchant has few stores).
+- **Identity and tenant scope** are derived server-side from the session cookie
+  (`request.user = { id } | null`, ADR-0011) and then from `withUserScope(userId)` /
+  `withStoreScope(storeId)` in `packages/db`. A user id, org id or `storeId` in a header or body is
+  never trusted as authority; `orgId` in `POST /v1/stores` is a selector that is re-checked against
+  the caller's memberships. Mismatches on store-scoped routes (M2+) => `403 TENANT_SCOPE_VIOLATION`.
+- **404, not 403, for invisible tenants.** A store that exists but belongs to another organisation
+  is `404 NOT_FOUND` on `GET`/`PATCH /v1/stores/:id` and `404` on `GET /v1/public/stores/:slug`
+  while it is `draft` or `archived`: RLS hides the row and the API does not distinguish "missing"
+  from "not yours". `403 FORBIDDEN` is reserved for a user who **can** see the resource but lacks
+  the role (a `member` patching a store, a non-manager creating a store in an org they belong to).
 - CORS allows exactly `APP_BASE_URL`. Webhooks are server-to-server and ignore CORS.
+
+### Session cookie and CSRF (M1, ADR-0011)
+
+- Cookie `vc_session=<32 random bytes>`; `HttpOnly; Path=/; SameSite=Lax; Max-Age=<SESSION_TTL>`
+  (`SESSION_TTL_HOURS`, default 720 h); `Secure` when `APP_BASE_URL` is https or
+  `APP_ENV !== 'local'`. Set by register and login (201/200), cleared with `Max-Age=0` by logout.
+  Only a SHA-256 hash of the token is stored (`sessions.token_hash`).
+- Routes marked "cookie" below answer `401 UNAUTHENTICATED` without a valid, unexpired, unrevoked
+  session. There is no bearer-token alternative in M1.
+- **CSRF rule** (decision matrix: `src/plugins/csrf.ts` header). `POST`, `PUT`, `PATCH` and
+  `DELETE` are guarded; `GET`, `HEAD` and `OPTIONS` never are. A refusal is `403 FORBIDDEN` with
+  `details.reason = "csrf"`.
+  - **With the cookie:** send `Sec-Fetch-Site: same-origin` or `none`, **or** an `Origin` header
+    (fallback: the `Referer`'s origin) equal to `APP_BASE_URL`'s origin. Neither header present =
+    refused.
+  - **Without the cookie** (register, login): still guarded against login CSRF. The request is
+    refused when `Sec-Fetch-Site` is present and is **not** `same-origin`/`none`, **or** when
+    `Origin` is present and differs from `APP_BASE_URL`'s origin. A client that sends **neither**
+    header (`curl`, server-to-server) is allowed through — a cookie-less request carries no ambient
+    authority — and register/login stay rate limited at 10/min per IP. The cookie-less rows never
+    consult `Referer`.
+  - Browsers send `Sec-Fetch-Site` automatically. Server-side callers must forward the browser's
+    `Origin` / `Sec-Fetch-Site`; `curl` with a cookie needs `-H 'Origin: <APP_BASE_URL>'`.
 
 ## Infrastructure routes (M0, live)
 
-| Method/path    | Purpose                                                                   |
-| -------------- | ------------------------------------------------------------------------- |
-| `GET /health`  | Liveness. Never touches dependencies.                                     |
-| `GET /ready`   | Readiness: PostgreSQL + Redis probes (2 s timeout each) + under-pressure. |
-| `GET /v1/meta` | `{ version, environment, midnightNetworkId, simulation }`.                |
+| Method/path    | Purpose                                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`  | Liveness. Never touches dependencies.                                                                                                                                           |
+| `GET /ready`   | Readiness: PostgreSQL probe (`select 1` under `withPublicScope`, shared handle), Redis probe only when `REDIS_URL` is set (`not-configured` otherwise), under-pressure. 200/503 |
+| `GET /v1/meta` | `{ version, environment, midnightNetworkId, simulation }`.                                                                                                                      |
+
+## Authentication (M1, implemented; added before the `/v1` freeze)
+
+| Method | Path                | Auth   | Body                                                                          | Success                                                              | Errors                                                                                         |
+| ------ | ------------------- | ------ | ----------------------------------------------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| POST   | `/v1/auth/register` | none   | `{ email, password (10..256), orgName? (1..120, default: email local part) }` | 201 `{ user: { id, email }, org: { id, name } }` + cookie            | 400 VALIDATION_FAILED; 409 CONFLICT `details.field = 'email'`; 429                             |
+| POST   | `/v1/auth/login`    | none   | `{ email, password }`                                                         | 200 `{ user }` + cookie                                              | 401 UNAUTHENTICATED (same body for unknown email and wrong password; a dummy scrypt runs); 429 |
+| POST   | `/v1/auth/logout`   | cookie | none                                                                          | 204 + cleared cookie                                                 | 401                                                                                            |
+| GET    | `/v1/auth/me`       | cookie | none                                                                          | 200 `{ user: { id, email, createdAt }, orgs: [{ id, name, role }] }` | 401                                                                                            |
+
+Registration creates the user, the credential row, one organisation (`owner_id` = the user) and
+an `owner` membership in one transaction (ADR-0011). Passwords are scrypt hashes
+(`scrypt$<N>$<r>$<p>$<salt>$<hash>`, N = 32768, r = 8, p = 1). No email verification or password
+reset until M4.
 
 ## Versioned surface (plan section 5) and the milestone that delivers it
 
 | Method/path                                    | Purpose                                             | Milestone | Status                 |
 | ---------------------------------------------- | --------------------------------------------------- | --------- | ---------------------- |
 | `GET /v1/meta`                                 | Build / environment / simulation flag               | M0        | live                   |
-| `POST /v1/stores`                              | Create tenant-scoped store                          | M1        | not implemented (404)  |
-| `PATCH /v1/stores/:id`                         | Branding and publish settings                       | M1        | not implemented (404)  |
-| `GET /v1/public/stores/:slug`                  | Public catalogue (published stores/products only)   | M1        | not implemented (404)  |
+| `GET /v1/stores`                               | Caller's stores with their role per item            | M1        | implemented (M1)       |
+| `POST /v1/stores`                              | Create tenant-scoped store                          | M1        | implemented (M1)       |
+| `GET /v1/stores/:id`                           | One store the caller can see                        | M1        | implemented (M1)       |
+| `PATCH /v1/stores/:id`                         | Branding and publish settings                       | M1        | implemented (M1)       |
+| `GET /v1/public/stores/:slug`                  | Public storefront shell (published stores only)     | M1        | implemented (M1)       |
 | `POST /v1/stores/:id/products`                 | Create product                                      | M2        | not implemented (404)  |
 | `PATCH /v1/stores/:id/products/:productId`     | Update product (draft/published/archived)           | M2        | not implemented (404)  |
 | `POST /v1/stores/:id/assets/upload-intent`     | Authorized private upload (size/type limits)        | M2        | not implemented (404)  |
@@ -51,6 +138,35 @@ currently answers with the standard `404 NOT_FOUND` envelope; no route pretends 
 | `POST /v1/credentials/challenge`               | One-time verification nonce                         | M5        | not implemented (404)  |
 | `POST /v1/credentials/verify`                  | Validate proof against the current challenge        | M5        | not implemented (404)  |
 
+### M1 store routes (implemented; `docs/M1_DESIGN.md` §4.2)
+
+| Method | Path                      | Auth   | Body / params                                                                                                                                                                            | Success                                             | Errors                                                                                                                                                                                                                                   |
+| ------ | ------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/stores`              | cookie | none                                                                                                                                                                                     | 200 `{ items: StoreDto[] }` (`role` per item)       | 401                                                                                                                                                                                                                                      |
+| POST   | `/v1/stores`              | cookie | `{ name (1..120), slug (storeSlugSchema, reserved slugs refused), currency? (ISO-4217, default 'USD'), orgId? }`                                                                         | 201 `StoreDto`                                      | 400 VALIDATION_FAILED (also `details.issues[].path = '/orgId'` when `orgId` was omitted and the caller owns no organisation); 403 FORBIDDEN (not a manager of `orgId`); 404 (`orgId` not visible); 409 CONFLICT `details.field = 'slug'` |
+| GET    | `/v1/stores/:id`          | cookie |                                                                                                                                                                                          | 200 `StoreDto`                                      | 401; 404 NOT_FOUND (also for other tenants' stores)                                                                                                                                                                                      |
+| PATCH  | `/v1/stores/:id`          | cookie | `{ name?, description? (<= 500), supportEmail? (email or null), themeJson? ({ accentColor?: '#rrggbb' }), slug? (never published yet), status? ('draft' \| 'published' \| 'archived') }` | 200 `StoreDto` (`publishedAt` set on first publish) | 400; 401; 403 FORBIDDEN (`member` role); 404; 409 INVALID_STATE_TRANSITION (slug after first publish, or a status arc that is not allowed); 409 CONFLICT slug                                                                            |
+| GET    | `/v1/public/stores/:slug` | none   |                                                                                                                                                                                          | 200 `PublicStoreDto`                                | 404 for missing, draft and archived alike                                                                                                                                                                                                |
+
+`StoreDto = { id, orgId, slug, name, status, currency, description, supportEmail, themeJson, publishedAt, createdAt, updatedAt, role }`.
+`PublicStoreDto = { slug, name, description, currency, themeJson, supportEmail }` (no ids, no org).
+
+#### Slug and status rules (`packages/db/src/repositories/stores.ts`, enforced in the repository)
+
+- **Slug.** Editable until the store is published for the **first** time; afterwards it is fixed for
+  good, even if the store is later unpublished back to `draft` or archived. The key is
+  `published_at IS NULL` (`canChangeSlug`), not the current `status`, so a slug that has been public
+  can never be freed for another tenant. A change attempt afterwards answers
+  **409 `INVALID_STATE_TRANSITION`** with `details = { field: 'slug', reason: 'published_before', status }`.
+  A slug taken by another store is `409 CONFLICT` with `details.field = 'slug'`. A `slug` equal to
+  the current one is a no-op.
+- **Status.** `ALLOWED_STORE_TRANSITIONS`: `draft -> published | archived`; `published -> draft |
+archived`; `archived -> draft` only (an archived store is restored to draft, reviewed, then
+  published again). Sending the current status again is a **no-op**. Anything else answers
+  **409 `INVALID_STATE_TRANSITION`** with `details = { field: 'status', from, to }`
+  (`INVALID_STATE_TRANSITION` maps to HTTP 409 in `ERROR_CODES`). `publishedAt` is set on the first
+  transition to `published` and is never rewritten or cleared.
+
 ### `/v1/webhooks/*` scope (registered in M0, handlers in M3)
 
 The scope already replaces Fastify's JSON parser with a Buffer parser (`request.rawBody`, 512 KiB
@@ -58,9 +174,12 @@ limit) so signatures are verified on the exact bytes the provider sent (plan sec
 The M3 handler must: resolve `(provider, accountRef)` to a payment account; call
 `adapter.verifyWebhook(rawBody, headers, accountRef)`; insert the event id into `webhook_events`
 (unique `provider, account, event_id`) before acknowledging; treat duplicates as no-ops; never
-fulfil from a redirect or an unverified event.
+fulfil from a redirect or an unverified event. Where the webhook ingress is hosted (the Vercel
+function, which preserves the raw body, or next to the worker) is an M3 decision (ADR-0010).
 
 ## Not an API concern
 
-Public/merchant pages (`/`, `/dashboard/...`, `/s/[slug]/...`, `/orders/[opaqueToken]`,
-`/account/credentials`, `/admin`) are Next.js routes in `apps/web`; they call this API.
+Public/merchant pages (`/`, `/register`, `/login`, `/dashboard/...`, `/s/[slug]/...`,
+`/orders/[opaqueToken]`, `/account/credentials`, `/admin`) are Next.js routes in `apps/web`. On the
+server they call this API in-process through `inject` (never over HTTP to their own deployment
+URL); from the browser they would use the same-origin `/api` path served by the route handler.
