@@ -2,7 +2,18 @@
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
   "globalDependencies": [".env", "tsconfig.json", "eslint.config.js", ".prettierrc", "scripts/**"],
-  "globalEnv": ["NODE_ENV", "APP_ENV", "CI"],
+  "globalEnv": [
+    "NODE_ENV",
+    "APP_ENV",
+    "CI",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "APP_BASE_URL",
+    "TRUST_PROXY",
+    "SESSION_TTL_HOURS",
+    "LOG_LEVEL"
+  ],
+  "globalPassThroughEnv": ["VERCEL", "VERCEL_*", "HUSHH_SYNC", "VEIL_REQUIRE_COMPACT"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

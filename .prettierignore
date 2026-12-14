@@ -2,6 +2,8 @@ node_modules
 dist
 .next
 .turbo
+# Vercel CLI link directory (apps/web/.vercel, gitignored): project.json is written by `vercel link`.
+.vercel
 coverage
 pnpm-lock.yaml
 playwright-report
