@@ -1,7 +1,10 @@
 /**
  * Environment schema and startup validation for VeilCommerce (plan section 11).
  *
- * - `serverEnvSchema` / `loadServerEnv()`  : everything an API/worker/issuer process needs.
+ * - `serverEnvSchema` / `loadServerEnv()`  : everything a worker/issuer process needs (the full set).
+ * - `apiEnvSchema` / `loadApiEnv()`        : the narrow subset the HTTP API needs (M1 design §2); it
+ *                                            also runs as a Vercel function, where Redis, R2, email
+ *                                            and Midnight node settings do not exist.
  * - `publicEnvSchema` / `loadPublicEnv()`  : the NEXT_PUBLIC_* subset safe for browser bundles.
  * - `assertNoProductionMoney()`            : explicit guard. Any Midnight network id containing
  *                                            "mainnet" is refused UNCONDITIONALLY (plan section 7:
@@ -123,6 +126,19 @@ const optionalString = z
 
 const logLevel = z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
+const postgresUrl = z.url({ protocol: /^postgres(ql)?$/ });
+const redisUrl = z.url({ protocol: /^rediss?$/ });
+
+/** Server-side session lifetime (M1 design §2): 1 hour .. 30 days, default 30 days. */
+export const SESSION_TTL_HOURS_MIN = 1;
+export const SESSION_TTL_HOURS_MAX = 720;
+const sessionTtlHours = z.coerce
+  .number()
+  .int()
+  .min(SESSION_TTL_HOURS_MIN)
+  .max(SESSION_TTL_HOURS_MAX)
+  .default(SESSION_TTL_HOURS_MAX);
+
 /**
  * Reverse-proxy trust for `X-Forwarded-*` headers (Fastify `trustProxy`).
  *   - unset / "" / "false"  -> false: `request.ip` is the socket peer; forwarded headers are ignored.
@@ -178,8 +194,10 @@ export const serverEnvSchema = z.object({
   PRIVACY_ISSUER_PORT: port.default(4100),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
 
-  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
-  REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+  DATABASE_URL: postgresUrl,
+  REDIS_URL: redisUrl,
+  /** Session lifetime; typed here too so `ServerEnv` stays a superset of `ApiEnv`. */
+  SESSION_TTL_HOURS: sessionTtlHours,
 
   SUPABASE_URL: httpUrl,
   SUPABASE_ANON_KEY: requiredString,
@@ -254,16 +272,61 @@ export const SERVER_ONLY_KEYS = [
 ] as const satisfies readonly (keyof ServerEnv)[];
 
 // ---------------------------------------------------------------------------
+// API schema (apps/api, also hosted as a Vercel function inside apps/web). M1 design §2.
+// ---------------------------------------------------------------------------
+
+/**
+ * The narrow environment the HTTP API needs. Every key here exists in `serverEnvSchema` with the
+ * same rule, so a validated `ServerEnv` is assignable to `ApiEnv` (the worker/issuer keep the full
+ * schema). Unknown variables are ignored, so `process.env` can be passed directly.
+ */
+export const apiEnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  APP_ENV: appEnvironmentSchema.default('local'),
+  ALLOW_PRODUCTION_PAYMENTS: booleanString.default(false),
+  LOG_LEVEL: logLevel.default('info'),
+
+  /** CORS origin; the session cookie is `Secure` whenever this is https. */
+  APP_BASE_URL: httpUrl,
+  /** Fastify `trustProxy`; same rules as the server schema (default false; THREAT_MODEL T16/T19). */
+  TRUST_PROXY: trustProxy.default(false),
+
+  /** Restricted login (`veilcommerce_api`) outside APP_ENV=local; see RUNBOOK §10.2. */
+  DATABASE_URL: postgresUrl,
+  /** Optional: when unset `/ready` reports `redis: "not-configured"` and skips the Redis probe. */
+  REDIS_URL: optionalString.pipe(redisUrl.optional()),
+  /** Server-side session lifetime in hours (1..720, default 720 = 30 days). */
+  SESSION_TTL_HOURS: sessionTtlHours,
+
+  MIDNIGHT_NETWORK_ID: midnightNetworkIdSchema.default('undeployed'),
+  HUSHH_NETWORK: hushhNetworkSchema.default('undeployed'),
+  PAYMENT_PROVIDER: paymentProviderSchema.default('fake'),
+});
+
+export type ApiEnv = z.infer<typeof apiEnvSchema>;
+
+/** The subset of {@link SERVER_ONLY_KEYS} that appears in the API env; redacted by `redactApiEnv`. */
+export const API_SERVER_ONLY_KEYS = [
+  'DATABASE_URL',
+  'REDIS_URL',
+] as const satisfies readonly Extract<keyof ApiEnv, (typeof SERVER_ONLY_KEYS)[number]>[];
+
+// ---------------------------------------------------------------------------
 // Public schema (Next.js browser bundle). Only NEXT_PUBLIC_* names, no secrets.
 // ---------------------------------------------------------------------------
 
 export const publicEnvSchema = z.object({
   NEXT_PUBLIC_APP_ENV: appEnvironmentSchema.default('local'),
   NEXT_PUBLIC_APP_BASE_URL: httpUrl,
-  NEXT_PUBLIC_API_BASE_URL: httpUrl.default('http://localhost:4000'),
   /**
-   * Optional until M1 creates the browser Supabase client (nothing in apps/web reads them before that;
-   * M1 must make both required again). Keeping them mandatory only broke env-less builds such as Vercel.
+   * Absolute http(s) URL of a separately hosted API. Optional (an empty string counts as unset):
+   * when absent the web app calls the same-origin `/api` path, where apps/web hosts the Fastify
+   * instance as a Vercel function (M1 design §1, ADR-0010).
+   */
+  NEXT_PUBLIC_API_BASE_URL: optionalString.pipe(httpUrl.optional()),
+  /**
+   * Reserved for a future Supabase identity provider (ADR-0011). M1 ships built-in accounts, so
+   * nothing in apps/web reads them; they stay optional so env-less builds such as Vercel keep working.
    */
   NEXT_PUBLIC_SUPABASE_URL: httpUrl.optional(),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: optionalString,
@@ -285,10 +348,12 @@ export type PublicEnv = z.infer<typeof publicEnvSchema>;
 // Errors
 // ---------------------------------------------------------------------------
 
+export type EnvScope = 'server' | 'api' | 'public';
+
 export class EnvValidationError extends Error {
   override readonly name = 'EnvValidationError';
   constructor(
-    readonly scope: 'server' | 'public',
+    readonly scope: EnvScope,
     readonly issues: ReadonlyArray<{ path: string; message: string }>,
   ) {
     super(formatIssues(scope, issues));
@@ -309,7 +374,7 @@ export class ProductionMoneyGuardError extends Error {
 }
 
 function formatIssues(
-  scope: 'server' | 'public',
+  scope: EnvScope,
   issues: ReadonlyArray<{ path: string; message: string }>,
 ): string {
   const lines = issues.map((issue) => `  - ${issue.path}: ${issue.message}`);
@@ -424,6 +489,23 @@ export function loadServerEnv(
 }
 
 /**
+ * Parse and validate the narrow HTTP API environment (M1 design §2). Same failure modes as
+ * {@link loadServerEnv}: {@link EnvValidationError} (scope `api`) listing every problem, then
+ * {@link ProductionMoneyGuardError} for mainnet / live-payment settings. Unlike the server schema
+ * it does not require Redis, R2, email, Midnight node or issuer settings.
+ */
+export function loadApiEnv(source: EnvSource = process.env, options: LoadOptions = {}): ApiEnv {
+  const parsed = apiEnvSchema.safeParse(source);
+  if (!parsed.success) {
+    throw new EnvValidationError('api', toIssues(parsed.error));
+  }
+  if (!options.skipMoneyGuard) {
+    assertNoProductionMoney(parsed.data);
+  }
+  return parsed.data;
+}
+
+/**
  * Parse and validate the public (browser-safe) environment. Refuses a mainnet network id
  * unconditionally, mirroring the server guard without needing secrets.
  */
@@ -452,18 +534,30 @@ export function loadPublicEnv(
   return parsed.data;
 }
 
+export type RedactedEnv = Record<string, string | number | boolean | string[] | undefined>;
+
+function redactKeys(env: Record<string, unknown>, keys: readonly string[]): RedactedEnv {
+  const out: RedactedEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    out[key] =
+      keys.includes(key) && value !== undefined
+        ? '[redacted]'
+        : (value as string | number | boolean | string[] | undefined);
+  }
+  return out;
+}
+
 /**
  * Redact server-only values for safe logging of the effective configuration.
  */
-export function redactServerEnv(
-  env: ServerEnv,
-): Record<string, string | number | boolean | string[] | undefined> {
-  const out: Record<string, string | number | boolean | string[] | undefined> = {};
-  for (const [key, value] of Object.entries(env)) {
-    out[key] =
-      (SERVER_ONLY_KEYS as readonly string[]).includes(key) && value !== undefined
-        ? '[redacted]'
-        : value;
-  }
-  return out;
+export function redactServerEnv(env: ServerEnv): RedactedEnv {
+  return redactKeys(env, SERVER_ONLY_KEYS);
+}
+
+/**
+ * Redact the API environment for logging. Uses the full {@link SERVER_ONLY_KEYS} list so a key that
+ * is secret for the server can never be printed by the API, whichever schema produced it.
+ */
+export function redactApiEnv(env: ApiEnv): RedactedEnv {
+  return redactKeys(env, SERVER_ONLY_KEYS);
 }
