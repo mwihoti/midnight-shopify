@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  MERCHANT_NAV,
   PRE_ALPHA_LABEL,
   PRIMARY_NAV,
   SITE_DESCRIPTION,
@@ -35,9 +36,20 @@ describe('site copy (plan sections 1 and 7 trust boundary)', () => {
     expect(SITE_TAGLINE).toMatch(/Midnight testnet/);
   });
 
-  it('marks auth and dashboard navigation as pending M1', () => {
-    const pending = PRIMARY_NAV.filter((l) => l.pending).map((l) => l.href);
-    expect(pending).toEqual(['/dashboard', '/login', '/register']);
-    expect(PRIMARY_NAV.find((l) => l.href === '/pricing')?.pending).toBeUndefined();
+  it('no longer marks auth and dashboard navigation as pending (M1 delivered them)', () => {
+    expect(PRIMARY_NAV.map((l) => l.href)).toEqual([
+      '/pricing',
+      '/dashboard',
+      '/login',
+      '/register',
+    ]);
+    expect(PRIMARY_NAV.filter((l) => l.pending)).toEqual([]);
+  });
+
+  it('lists the merchant shell navigation', () => {
+    expect(MERCHANT_NAV.map((l) => [l.href, l.label])).toEqual([
+      ['/dashboard', 'Stores'],
+      ['/dashboard/stores/new', 'New store'],
+    ]);
   });
 });

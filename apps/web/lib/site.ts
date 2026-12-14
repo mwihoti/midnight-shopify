@@ -1,3 +1,5 @@
+import type { MilestoneId } from './milestones';
+
 export const SITE_NAME = 'VeilCommerce';
 
 /**
@@ -16,14 +18,21 @@ export interface NavLink {
   href: string;
   label: string;
   /** Milestone that makes the route functional; undefined when it works today. */
-  pending?: 'M1';
+  pending?: MilestoneId;
 }
 
+/** Site header. Since M1 every entry works; `pending` stays for routes added ahead of their milestone. */
 export const PRIMARY_NAV: readonly NavLink[] = [
   { href: '/pricing', label: 'Pricing' },
-  { href: '/dashboard', label: 'Dashboard', pending: 'M1' },
-  { href: '/login', label: 'Log in', pending: 'M1' },
-  { href: '/register', label: 'Register', pending: 'M1' },
+  { href: '/dashboard', label: 'Dashboard' },
+  { href: '/login', label: 'Log in' },
+  { href: '/register', label: 'Register' },
+];
+
+/** Secondary nav inside the merchant shell (`components/merchant-shell.tsx`, M1 design §5.2). */
+export const MERCHANT_NAV: readonly NavLink[] = [
+  { href: '/dashboard', label: 'Stores' },
+  { href: '/dashboard/stores/new', label: 'New store' },
 ];
 
 export const EXTERNAL_LINKS = {

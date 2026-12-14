@@ -10,8 +10,18 @@ import {
 import Link from 'next/link';
 
 import { PreAlphaBadge } from '@/components/labels';
-import { MILESTONES } from '@/lib/milestones';
+import { MILESTONES, type MilestoneStatus } from '@/lib/milestones';
 import { EXTERNAL_LINKS, SITE_NAME, SITE_TAGLINE } from '@/lib/site';
+
+/** Roadmap card badge per status; the text carries the meaning, the colour only reinforces it. */
+const MILESTONE_BADGE: Record<
+  MilestoneStatus,
+  { variant: 'success' | 'info' | 'outline'; label: string }
+> = {
+  done: { variant: 'success', label: 'done' },
+  'in-progress': { variant: 'info', label: 'in progress' },
+  planned: { variant: 'outline', label: 'planned' },
+};
 
 const WHAT_IT_DOES: ReadonlyArray<{ title: string; body: string }> = [
   {
@@ -44,15 +54,15 @@ export default function HomePage() {
         <p className="max-w-2xl text-lg text-muted-foreground sm:text-xl">{SITE_TAGLINE}</p>
         <p className="max-w-2xl text-muted-foreground">
           A Shopify-inspired, independent commerce SaaS for digital creators, independent developers
-          and Web3 merchants. This deployment is the M0 foundation: nothing here takes payments,
-          stores customer data or issues credentials yet.
+          and Web3 merchants. This deployment is the M1 build: merchant accounts, organisations and
+          stores exist; nothing here takes payments, sells products or issues credentials yet.
         </p>
         <div className="flex flex-wrap gap-3">
           <Button asChild>
             <Link href="/pricing">See the pricing hypothesis</Link>
           </Button>
           <Button asChild variant="outline">
-            <Link href="/register">Register (arrives in M1)</Link>
+            <Link href="/register">Register as a merchant</Link>
           </Button>
           <Button asChild variant="ghost">
             <a href={EXTERNAL_LINKS.midnightDocs} rel="noreferrer" target="_blank">
@@ -110,7 +120,7 @@ export default function HomePage() {
             <h2 id="roadmap" className="text-2xl font-semibold tracking-tight">
               Build status
             </h2>
-            <Badge variant="secondary">M0 in progress</Badge>
+            <Badge variant="secondary">M1 in progress</Badge>
           </div>
           <p className="mt-2 max-w-2xl text-muted-foreground">
             Milestones from the build plan. Planning estimates, not delivery promises. Each gate
@@ -124,8 +134,8 @@ export default function HomePage() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-xs text-muted-foreground">{m.id}</span>
-                  <Badge variant={m.status === 'in-progress' ? 'info' : 'outline'}>
-                    {m.status === 'in-progress' ? 'in progress' : 'planned'}
+                  <Badge variant={MILESTONE_BADGE[m.status].variant}>
+                    {MILESTONE_BADGE[m.status].label}
                   </Badge>
                 </div>
                 <h3 className="font-medium">{m.name}</h3>
