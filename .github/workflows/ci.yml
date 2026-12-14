@@ -4,7 +4,8 @@
 #   web-build `next build` on its own (memory-heavy); its prebuild (`hushh:sync`) builds the Hushh island
 #   contracts Compact CLI + pinned toolchains: purchase-entitlement (0.37.0) and payments-hushh (0.36.1
 #             side by side) compile + runtime-simulation tests (no Docker, no proofs)
-#   e2e       Playwright smoke test; continue-on-error during M0
+#   e2e       Playwright smoke + M1 tenancy flow (PostgreSQL 17 service, migrated first); advisory
+#             (continue-on-error) until M6 makes it a gate
 # Every job that reaches packages/payments-hushh in the turbo graph installs the Compact CLI through
 # .github/actions/setup-compact (pinned release, SHA-256 verified): that package compiles the vendored
 # Hushh contracts in its build/typecheck/test scripts and CI=true makes a missing compiler fatal.
@@ -249,14 +250,34 @@ jobs:
         run: pnpm --filter @veilcommerce/payments-hushh test
 
   e2e:
-    name: playwright smoke (optional during M0)
+    name: playwright e2e (smoke + M1 tenancy; advisory until M6)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The e2e job is informational until M6 makes it a gate (plan §8, §10).
     continue-on-error: true
     needs: [checks]
+    services:
+      # e2e/m1-tenancy.spec.ts registers merchants and creates stores through the real UI; the API runs
+      # in-process behind /api (M1 design §5.4) and needs a migrated database. Same service block as
+      # `checks`. Redis is not needed: the API only opens it lazily for /ready.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: veilcommerce
+          POSTGRES_PASSWORD: veilcommerce
+          POSTGRES_DB: veilcommerce
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U veilcommerce -d veilcommerce"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       NODE_OPTIONS: --max-old-space-size=3072
+      # Same values as .env.example (copied to .env below, which next.config.ts loads); set here too
+      # so `pnpm db:migrate` and the production server agree on the database without a .env lookup.
+      APP_ENV: local
+      DATABASE_URL: postgres://veilcommerce:veilcommerce@localhost:5432/veilcommerce
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -278,9 +299,12 @@ jobs:
       - run: cp .env.example .env
       - name: Install Playwright Chromium
         run: pnpm --filter @veilcommerce/web exec playwright install --with-deps chromium
+      - name: Database migrations (schema + RLS roles; the service user is the image's superuser, tolerated with APP_ENV=local)
+        run: pnpm db:migrate
       - name: Run e2e
         # playwright.config.ts builds and starts the production server itself when CI is set
-        # (apps/web/e2e/hushh-pay.spec.ts mounts the island in headless Chromium: WASM runs, no wallet).
+        # (apps/web/e2e/hushh-pay.spec.ts mounts the island in headless Chromium: WASM runs, no wallet;
+        # apps/web/e2e/m1-tenancy.spec.ts registers two merchants through the UI against the Postgres service).
         run: pnpm test:e2e
       - name: Upload Playwright report
         if: always()
