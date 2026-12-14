@@ -6,17 +6,21 @@
  * (`loadDatabaseUrl`). Skips loudly when Postgres is unreachable on a developer machine and FAILS
  * when CI=true: CI provides the service, so a skip there is a configuration bug.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
+import { isAppError } from '@veilcommerce/shared';
 import { sql } from 'drizzle-orm';
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   APP_ROLE,
+  assertRestrictedLogin,
   createDb,
   type DbHandle,
+  SERVICE_ROLE,
   type Tx,
+  UNRESTRICTED_LOGIN_MESSAGE,
   withPublicScope,
   withServiceScope,
   withStoreScope,
@@ -25,8 +29,16 @@ import {
 import { loadDatabaseUrl } from './env.js';
 import { RLS_TABLES, TABLE_NAMES } from './index.js';
 import { runMigrations } from './migrator.js';
+import { loginUrl, provisionLoginRoles } from './provisioning.js';
+import { accountsRepository } from './repositories/accounts.js';
+import { organizationsRepository } from './repositories/organizations.js';
 import { productsRepository } from './repositories/products.js';
-import { storesRepository } from './repositories/stores.js';
+import { sessionsRepository } from './repositories/sessions.js';
+import {
+  ALLOWED_STORE_TRANSITIONS,
+  canChangeSlug,
+  storesRepository,
+} from './repositories/stores.js';
 import * as schema from './schema/index.js';
 import { runSeed, SEED, SEED_UUIDS } from './seeding.js';
 
@@ -92,29 +104,53 @@ const B = SEED_UUIDS.storeDraft;
 const SHA256_EMPTY = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const FAR_FUTURE = new Date('2099-01-01T00:00:00Z');
 
+/** `AppError` with the given code (and, optionally, matching `details`). */
+function appError(code: string, details?: Record<string, unknown>) {
+  return (e: unknown) =>
+    isAppError(e) &&
+    e.code === code &&
+    (details === undefined || Object.entries(details).every(([k, v]) => e.details?.[k] === v));
+}
+
+const tokenHashOf = (token: string) => createHash('sha256').update(token).digest('hex');
+
 describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
   let admin: ReturnType<typeof postgres>;
   let handle: DbHandle;
+  let testDbUrl: string;
+  // Throw-away LOGIN roles created by the provisioning test (roles are cluster-wide, so they get
+  // unique names and are dropped in afterAll).
+  const suffix = testDbName.slice(-8);
+  const apiLoginRole = `vc_test_api_${suffix}`;
+  const workerLoginRole = `vc_test_worker_${suffix}`;
+  // INHERIT login granted the migrating (table-owning) role: owns the tables for RLS purposes.
+  const inheritLoginRole = `vc_test_inherit_${suffix}`;
+  const loginHandles: DbHandle[] = [];
 
   beforeAll(async () => {
     admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
     await admin.unsafe(`CREATE DATABASE "${testDbName}"`);
     const url = new URL(adminUrl);
     url.pathname = `/${testDbName}`;
-    handle = createDb(url.toString(), { max: 3 });
+    testDbUrl = url.toString();
+    handle = createDb(testDbUrl, { max: 3 });
   });
 
   afterAll(async () => {
+    for (const login of loginHandles) await login.close();
     await handle?.close();
     if (admin) {
       await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
+      await admin.unsafe(`DROP ROLE IF EXISTS "${apiLoginRole}"`);
+      await admin.unsafe(`DROP ROLE IF EXISTS "${workerLoginRole}"`);
+      await admin.unsafe(`DROP ROLE IF EXISTS "${inheritLoginRole}"`);
       await admin.end({ timeout: 2 });
     }
   });
 
   it('applies every migration from scratch and creates the plan s4 tables', async () => {
     const result = await runMigrations(handle);
-    expect(result.applied).toBe(5);
+    expect(result.applied).toBe(6);
 
     const rows = await handle.db.execute<{ table_name: string }>(
       sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`,
@@ -124,7 +160,73 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
 
   it('is idempotent: re-running migrations is a no-op', async () => {
     const result = await runMigrations(handle);
-    expect(result.applied).toBe(5);
+    expect(result.applied).toBe(6);
+  });
+
+  // -------------------------------------------------------------------------
+  // drizzle/0005: built-in accounts and sessions (ADR-0011).
+  // -------------------------------------------------------------------------
+  it('0005: account tables, store copy columns, policies and the two SECURITY DEFINER lookups exist', async () => {
+    const columns = await handle.db.execute<{
+      table_name: string;
+      column_name: string;
+      data_type: string;
+      is_nullable: string;
+      comment: string | null;
+    }>(
+      sql`SELECT c.table_name, c.column_name, c.data_type, c.is_nullable,
+                 col_description(format('%I.%I', c.table_schema, c.table_name)::regclass, c.ordinal_position) AS comment
+          FROM information_schema.columns c
+          WHERE c.table_schema = 'public'
+            AND (c.table_name, c.column_name) IN (('stores', 'description'), ('stores', 'support_email'), ('users', 'auth_user_id'), ('sessions', 'token_hash'), ('user_credentials', 'password_hash'))
+          ORDER BY c.table_name, c.column_name`,
+    );
+    expect(columns.map((c) => [c.table_name, c.column_name, c.data_type, c.is_nullable])).toEqual([
+      ['sessions', 'token_hash', 'text', 'NO'],
+      ['stores', 'description', 'text', 'YES'],
+      ['stores', 'support_email', 'text', 'YES'],
+      ['user_credentials', 'password_hash', 'text', 'NO'],
+      ['users', 'auth_user_id', 'uuid', 'NO'],
+    ]);
+    expect(columns.find((c) => c.column_name === 'auth_user_id')?.comment).toMatch(
+      /Identity-provider subject/,
+    );
+
+    const policies = await handle.db.execute<{
+      tablename: string;
+      policyname: string;
+      cmd: string;
+    }>(
+      sql`SELECT tablename, policyname, cmd FROM pg_policies WHERE tablename IN ('user_credentials', 'sessions') ORDER BY tablename`,
+    );
+    expect(policies).toEqual([
+      { tablename: 'sessions', policyname: 'sessions_self', cmd: 'ALL' },
+      { tablename: 'user_credentials', policyname: 'user_credentials_self', cmd: 'ALL' },
+    ]);
+
+    const fns = await handle.db.execute<{
+      proname: string;
+      prosecdef: boolean;
+      provolatile: string;
+      proconfig: string[] | null;
+      app_exec: boolean;
+      comment: string | null;
+    }>(
+      sql`SELECT p.proname, p.prosecdef, p.provolatile, p.proconfig,
+                 has_function_privilege('veilcommerce_app', p.oid, 'EXECUTE') AS app_exec,
+                 obj_description(p.oid, 'pg_proc') AS comment
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname IN ('veilcommerce_login_lookup', 'veilcommerce_session_user_id')
+          ORDER BY p.proname`,
+    );
+    expect(fns.map((f) => [f.proname, f.prosecdef, f.provolatile, f.app_exec])).toEqual([
+      ['veilcommerce_login_lookup', true, 's', true],
+      ['veilcommerce_session_user_id', true, 'v', true],
+    ]);
+    for (const fn of fns) {
+      expect(fn.proconfig).toEqual(['search_path=public, pg_temp']);
+      expect(fn.comment).toMatch(/SECURITY DEFINER/);
+    }
   });
 
   // -------------------------------------------------------------------------
@@ -803,5 +905,643 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
       { policyname: 'stores_published_public_read', cmd: 'SELECT' },
       { policyname: 'stores_tenant_isolation', cmd: 'ALL' },
     ]);
+  });
+
+  // -------------------------------------------------------------------------
+  // M1 (drizzle/0005 + repositories): built-in accounts, sessions, store management.
+  // A fresh merchant "alice" registers through the repository under her own user scope.
+  // -------------------------------------------------------------------------
+  const ALICE = randomUUID();
+  const ALICE_EMAIL = 'alice@example.com';
+  const ALICE_HASH = 'scrypt$32768$8$1$c2FsdA$aGFzaA';
+  const ALICE_TOKEN = randomBytes(32).toString('hex');
+  let aliceOrgId = '';
+
+  it('accounts: registration under withUserScope with a pre-generated id creates user, credentials, org, owner membership and a session', async () => {
+    const registered = await withUserScope(handle, ALICE, async (scope) => {
+      const account = await accountsRepository.registerAccount(scope, {
+        userId: ALICE,
+        email: 'Alice@Example.com', // lower-cased defensively
+        passwordHash: ALICE_HASH,
+        orgName: "Alice's Prints",
+      });
+      const session = await sessionsRepository.createSession(scope, {
+        tokenHash: tokenHashOf(ALICE_TOKEN),
+        expiresAt: FAR_FUTURE,
+        userAgent: 'x'.repeat(300),
+      });
+      return { account, session, me: await accountsRepository.getUser(scope) };
+    });
+    expect(registered.account.user).toMatchObject({ id: ALICE, email: ALICE_EMAIL });
+    expect(registered.account.org.name).toBe("Alice's Prints");
+    expect(registered.me).toEqual(registered.account.user);
+    aliceOrgId = registered.account.org.id;
+
+    await withServiceScope(handle, async ({ tx }) => {
+      const [user] = await tx
+        .select()
+        .from(schema.users)
+        .where(sql`id = ${ALICE}`);
+      expect(user?.authUserId).toMatch(/^[0-9a-f-]{36}$/);
+      const [cred] = await tx
+        .select()
+        .from(schema.userCredentials)
+        .where(sql`user_id = ${ALICE}`);
+      expect(cred?.passwordHash).toBe(ALICE_HASH);
+      const [member] = await tx
+        .select()
+        .from(schema.memberships)
+        .where(sql`user_id = ${ALICE}`);
+      expect(member).toMatchObject({ orgId: aliceOrgId, role: 'owner' });
+      const [session] = await tx
+        .select()
+        .from(schema.sessions)
+        .where(sql`id = ${registered.session.id}`);
+      expect(session?.userId).toBe(ALICE);
+      expect(session?.userAgent).toHaveLength(256);
+    });
+
+    // Organisation role derivation.
+    const orgs = await withUserScope(handle, ALICE, async (scope) => ({
+      list: await organizationsRepository.listForUser(scope),
+      manager: await organizationsRepository.managerRole(scope, aliceOrgId),
+      foreign: await organizationsRepository.managerRole(scope, ORG2),
+    }));
+    expect(orgs.list).toEqual([
+      { id: aliceOrgId, name: "Alice's Prints", role: 'owner', isOwner: true },
+    ]);
+    expect(orgs.manager).toBe('owner');
+    expect(orgs.foreign).toBeNull();
+
+    // Registering with an id that is NOT the scope's user is refused by RLS (users_self WITH CHECK).
+    await expect(
+      withUserScope(handle, USER2, (scope) =>
+        accountsRepository.registerAccount(scope, {
+          userId: randomUUID(),
+          email: 'mallory@example.com',
+          passwordHash: ALICE_HASH,
+          orgName: 'Mallory',
+        }),
+      ),
+    ).rejects.toSatisfy((e: unknown) => pgCode(e) === '42501');
+
+    // Duplicate e-mail is a client conflict on the email field.
+    const bob = randomUUID();
+    await expect(
+      withUserScope(handle, bob, (scope) =>
+        accountsRepository.registerAccount(scope, {
+          userId: bob,
+          email: ALICE_EMAIL,
+          passwordHash: ALICE_HASH,
+          orgName: 'Bob',
+        }),
+      ),
+    ).rejects.toSatisfy(appError('CONFLICT', { field: 'email' }));
+  });
+
+  it('accounts: another user cannot read or write alice credentials or sessions', async () => {
+    const seen = await withUserScope(handle, USER2, async (scope) => ({
+      credentials: await scope.tx.select().from(schema.userCredentials),
+      sessions: await scope.tx.select().from(schema.sessions),
+      revoked: await sessionsRepository.revokeSession(scope, tokenHashOf(ALICE_TOKEN)),
+      rawRevoke: await scope.tx
+        .update(schema.sessions)
+        .set({ revokedAt: new Date() })
+        .where(sql`user_id = ${ALICE}`)
+        .returning(),
+    }));
+    expect(seen.credentials).toEqual([]);
+    expect(seen.sessions).toEqual([]);
+    expect(seen.revoked).toBe(false);
+    expect(seen.rawRevoke).toEqual([]);
+    await expect(
+      withUserScope(handle, USER2, (scope) =>
+        scope.tx.insert(schema.sessions).values({
+          userId: ALICE,
+          tokenHash: tokenHashOf('forged'),
+          expiresAt: FAR_FUTURE,
+        }),
+      ),
+    ).rejects.toSatisfy((e: unknown) => pgCode(e) === '42501');
+    // The public scope sees neither table at all.
+    const anon = await withPublicScope(handle, async (scope) => ({
+      credentials: await scope.tx.select().from(schema.userCredentials),
+      sessions: await scope.tx.select().from(schema.sessions),
+    }));
+    expect(anon).toEqual({ credentials: [], sessions: [] });
+  });
+
+  it('veilcommerce_login_lookup: works from the public scope; null for unknown and deleted users', async () => {
+    const found = await withPublicScope(handle, (scope) =>
+      accountsRepository.lookupLogin(scope, '  ALICE@example.com '),
+    );
+    expect(found).toEqual({ userId: ALICE, passwordHash: ALICE_HASH });
+    const unknown = await withPublicScope(handle, (scope) =>
+      accountsRepository.lookupLogin(scope, 'nobody@example.com'),
+    );
+    expect(unknown).toBeNull();
+
+    await withServiceScope(handle, ({ tx }) =>
+      tx
+        .update(schema.users)
+        .set({ deletedAt: new Date() })
+        .where(sql`id = ${ALICE}`),
+    );
+    try {
+      const deleted = await withPublicScope(handle, (scope) =>
+        accountsRepository.lookupLogin(scope, ALICE_EMAIL),
+      );
+      expect(deleted).toBeNull();
+      const deletedSession = await withPublicScope(handle, (scope) =>
+        sessionsRepository.resolveSession(scope, tokenHashOf(ALICE_TOKEN)),
+      );
+      expect(deletedSession).toBeNull();
+    } finally {
+      await withServiceScope(handle, ({ tx }) =>
+        tx
+          .update(schema.users)
+          .set({ deletedAt: null })
+          .where(sql`id = ${ALICE}`),
+      );
+    }
+  });
+
+  it('veilcommerce_session_user_id: resolves live sessions, touches last_seen_at, null when revoked or expired', async () => {
+    const hash = tokenHashOf(ALICE_TOKEN);
+    const resolved = await withPublicScope(handle, (scope) =>
+      sessionsRepository.resolveSession(scope, hash),
+    );
+    expect(resolved).toBe(ALICE);
+    expect(
+      await withPublicScope(handle, (scope) => sessionsRepository.resolveSession(scope, 'nope')),
+    ).toBeNull();
+
+    // last_seen_at is touched only when older than 5 minutes.
+    const lastSeen = () =>
+      withServiceScope(handle, async ({ tx }) => {
+        const [row] = await tx
+          .select({ lastSeenAt: schema.sessions.lastSeenAt })
+          .from(schema.sessions)
+          .where(sql`token_hash = ${hash}`);
+        return row?.lastSeenAt ?? null;
+      });
+    const setLastSeen = (minutesAgo: number) =>
+      withServiceScope(handle, ({ tx }) =>
+        tx.execute(
+          sql`UPDATE sessions SET last_seen_at = now() - make_interval(mins => ${minutesAgo}) WHERE token_hash = ${hash}`,
+        ),
+      );
+    await setLastSeen(10);
+    await withPublicScope(handle, (scope) => sessionsRepository.resolveSession(scope, hash));
+    const touched = await lastSeen();
+    expect(touched && Date.now() - touched.getTime()).toBeLessThan(60_000);
+    await setLastSeen(1);
+    const before = await lastSeen();
+    await withPublicScope(handle, (scope) => sessionsRepository.resolveSession(scope, hash));
+    expect(await lastSeen()).toEqual(before);
+
+    // Expired session: null.
+    const expiredToken = randomBytes(32).toString('hex');
+    await withUserScope(handle, ALICE, (scope) =>
+      sessionsRepository.createSession(scope, {
+        tokenHash: tokenHashOf(expiredToken),
+        expiresAt: new Date(Date.now() - 1000),
+      }),
+    );
+    expect(
+      await withPublicScope(handle, (scope) =>
+        sessionsRepository.resolveSession(scope, tokenHashOf(expiredToken)),
+      ),
+    ).toBeNull();
+
+    // Revoked session: null; revoking twice is a no-op; revokeAll clears the rest.
+    const second = randomBytes(32).toString('hex');
+    await withUserScope(handle, ALICE, (scope) =>
+      sessionsRepository.createSession(scope, {
+        tokenHash: tokenHashOf(second),
+        expiresAt: FAR_FUTURE,
+      }),
+    );
+    expect(
+      await withUserScope(handle, ALICE, (scope) =>
+        sessionsRepository.revokeSession(scope, tokenHashOf(second)),
+      ),
+    ).toBe(true);
+    expect(
+      await withUserScope(handle, ALICE, (scope) =>
+        sessionsRepository.revokeSession(scope, tokenHashOf(second)),
+      ),
+    ).toBe(false);
+    expect(
+      await withPublicScope(handle, (scope) =>
+        sessionsRepository.resolveSession(scope, tokenHashOf(second)),
+      ),
+    ).toBeNull();
+    expect(
+      await withPublicScope(handle, (scope) => sessionsRepository.resolveSession(scope, hash)),
+    ).toBe(ALICE);
+    const revokedAll = await withUserScope(handle, ALICE, (scope) =>
+      sessionsRepository.revokeAllSessions(scope),
+    );
+    expect(revokedAll).toBe(2); // the original + the expired one; `second` was already revoked
+    expect(
+      await withPublicScope(handle, (scope) => sessionsRepository.resolveSession(scope, hash)),
+    ).toBeNull();
+  });
+
+  it('stores repository: owner creates; member is FORBIDDEN (RLS 42501 underneath); admin and owner update', async () => {
+    const created = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.create(scope, { orgId: aliceOrgId, slug: 'alice-prints', name: 'Alice' }),
+    );
+    expect(created).toMatchObject({
+      slug: 'alice-prints',
+      status: 'draft',
+      currency: 'USD',
+      role: 'owner',
+      publishedAt: null,
+      description: null,
+      supportEmail: null,
+    });
+
+    // Slug collision is a client conflict on the slug field.
+    await expect(
+      withUserScope(handle, USER2, (scope) =>
+        storesRepository.create(scope, { orgId: ORG2, slug: 'alice-prints', name: 'dup' }),
+      ),
+    ).rejects.toSatisfy(appError('CONFLICT', { field: 'slug' }));
+
+    // Plain member of ORG2: create -> FORBIDDEN (RLS refused the insert), update -> FORBIDDEN.
+    await expect(
+      withUserScope(handle, MEMBER3, (scope) =>
+        storesRepository.create(scope, { orgId: ORG2, slug: 'member-made', name: 'nope' }),
+      ),
+    ).rejects.toSatisfy(
+      // The AppError keeps the driver error as `cause` (server-side only; never serialised).
+      (e: unknown) =>
+        appError('FORBIDDEN', { reason: 'rls' })(e) && pgCode((e as Error).cause) === '42501',
+    );
+    await expect(
+      withUserScope(handle, MEMBER3, (scope) =>
+        storesRepository.update(scope, STORE2, { name: 'renamed by member' }),
+      ),
+    ).rejects.toSatisfy(appError('FORBIDDEN', { reason: 'manager_role_required', role: 'member' }));
+    // ...but can read it with their role.
+    const memberView = await withUserScope(handle, MEMBER3, (scope) =>
+      storesRepository.getForUser(scope, STORE2),
+    );
+    expect(memberView?.role).toBe('member');
+
+    // Admin and owner update; the list carries the role.
+    const byAdmin = await withUserScope(handle, ADMIN4, (scope) =>
+      storesRepository.update(scope, STORE2, { name: 'renamed by admin (repo)' }),
+    );
+    expect(byAdmin).toMatchObject({ name: 'renamed by admin (repo)', role: 'admin' });
+    const byOwner = await withUserScope(handle, USER2, (scope) =>
+      storesRepository.update(scope, STORE2, { name: 'Other (draft)' }),
+    );
+    expect(byOwner).toMatchObject({ name: 'Other (draft)', role: 'owner' });
+    const list = await withUserScope(handle, USER2, (scope) => storesRepository.listForUser(scope));
+    expect(list.every((s) => s.role === 'owner' && s.orgId === ORG2)).toBe(true);
+
+    // Other tenants' stores are null (no existence leak), including alice's draft for USER2.
+    expect(
+      await withUserScope(handle, USER2, (scope) => storesRepository.getForUser(scope, created.id)),
+    ).toBeNull();
+    expect(
+      await withUserScope(handle, USER2, (scope) =>
+        storesRepository.update(scope, created.id, { name: 'hijack' }),
+      ),
+    ).toBeNull();
+    expect(
+      await withUserScope(handle, ALICE, (scope) => storesRepository.getForUser(scope, STORE2)),
+    ).toBeNull();
+  });
+
+  it('stores repository: description/support_email round-trip, slug fixed once ever published, published_at set once, public projection has no org_id', async () => {
+    const [store] = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.listForUser(scope),
+    );
+    if (!store) throw new Error('alice has no store');
+
+    const edited = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.update(scope, store.id, {
+        description: 'Prints and planners.',
+        supportEmail: 'help@alice.example',
+        themeJson: { accentColor: '#112233' },
+        slug: 'alice-shop',
+      }),
+    );
+    expect(edited).toMatchObject({
+      slug: 'alice-shop',
+      description: 'Prints and planners.',
+      supportEmail: 'help@alice.example',
+      themeJson: { accentColor: '#112233' },
+      status: 'draft',
+    });
+
+    // Hidden while draft.
+    expect(
+      await withPublicScope(handle, (scope) =>
+        storesRepository.findPublishedBySlug(scope, 'alice-shop'),
+      ),
+    ).toBeNull();
+
+    const published = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.update(scope, store.id, { status: 'published' }),
+    );
+    expect(published?.status).toBe('published');
+    expect(published?.publishedAt).toBeInstanceOf(Date);
+    const firstPublishedAt = published?.publishedAt;
+
+    const publicRow = await withPublicScope(handle, (scope) =>
+      storesRepository.findPublishedBySlug(scope, 'alice-shop'),
+    );
+    expect(publicRow).toEqual({
+      id: store.id,
+      slug: 'alice-shop',
+      name: 'Alice',
+      status: 'published',
+      currency: 'USD',
+      description: 'Prints and planners.',
+      supportEmail: 'help@alice.example',
+      themeJson: { accentColor: '#112233' },
+      publishedAt: firstPublishedAt,
+    });
+    expect(publicRow).not.toHaveProperty('orgId');
+
+    // Slug is fixed once the store has been published.
+    await expect(
+      withUserScope(handle, ALICE, (scope) =>
+        storesRepository.update(scope, store.id, { slug: 'alice-renamed' }),
+      ),
+    ).rejects.toSatisfy(
+      appError('INVALID_STATE_TRANSITION', {
+        field: 'slug',
+        reason: 'published_before',
+        status: 'published',
+      }),
+    );
+    // Same slug is not a change, so it is fine.
+    const same = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.update(scope, store.id, { slug: 'alice-shop', description: null }),
+    );
+    expect(same).toMatchObject({ slug: 'alice-shop', description: null });
+
+    // Unpublish -> hidden again, published_at kept; republish -> published_at NOT rewritten.
+    const unpublished = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.update(scope, store.id, { status: 'draft' }),
+    );
+    expect(unpublished?.publishedAt).toEqual(firstPublishedAt);
+    expect(
+      await withPublicScope(handle, (scope) =>
+        storesRepository.findPublishedBySlug(scope, 'alice-shop'),
+      ),
+    ).toBeNull();
+    // ...and the slug stays fixed while unpublished: publish -> unpublish -> rename would otherwise
+    // free a slug that has been public for another tenant to take.
+    await expect(
+      withUserScope(handle, ALICE, (scope) =>
+        storesRepository.update(scope, store.id, { slug: 'alice-renamed' }),
+      ),
+    ).rejects.toSatisfy(
+      appError('INVALID_STATE_TRANSITION', {
+        field: 'slug',
+        reason: 'published_before',
+        status: 'draft',
+      }),
+    );
+    expect(canChangeSlug(unpublished?.publishedAt ?? null)).toBe(false);
+    expect(canChangeSlug(null)).toBe(true);
+
+    const republished = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.update(scope, store.id, { status: 'published' }),
+    );
+    expect(republished?.publishedAt).toEqual(firstPublishedAt);
+    const archived = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.update(scope, store.id, { status: 'archived' }),
+    );
+    expect(archived?.status).toBe('archived');
+    expect(
+      await withPublicScope(handle, (scope) =>
+        storesRepository.findPublishedBySlug(scope, 'alice-shop'),
+      ),
+    ).toBeNull();
+  });
+
+  it('stores repository: status transitions follow ALLOWED_STORE_TRANSITIONS (archived restores to draft only)', async () => {
+    expect(ALLOWED_STORE_TRANSITIONS).toEqual({
+      draft: ['published', 'archived'],
+      published: ['draft', 'archived'],
+      archived: ['draft'],
+    });
+    const [store] = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.listForUser(scope),
+    );
+    if (!store) throw new Error('alice has no store');
+    expect(store.status).toBe('archived'); // left there by the previous test
+    const setStatus = (status: 'draft' | 'published' | 'archived') =>
+      withUserScope(handle, ALICE, (scope) => storesRepository.update(scope, store.id, { status }));
+
+    // archived -> published is not a direct arc.
+    await expect(setStatus('published')).rejects.toSatisfy(
+      appError('INVALID_STATE_TRANSITION', { field: 'status', from: 'archived', to: 'published' }),
+    );
+    // Same status again is a no-op, not an error.
+    expect((await setStatus('archived'))?.status).toBe('archived');
+    // archived -> draft -> archived -> draft -> published -> draft -> published -> archived.
+    expect((await setStatus('draft'))?.status).toBe('draft');
+    expect((await setStatus('archived'))?.status).toBe('archived');
+    expect((await setStatus('draft'))?.status).toBe('draft');
+    expect((await setStatus('published'))?.status).toBe('published');
+    expect((await setStatus('draft'))?.status).toBe('draft');
+    expect((await setStatus('published'))?.status).toBe('published');
+    expect((await setStatus('archived'))?.status).toBe('archived');
+    // A refused transition leaves the row untouched (and other fields in the same patch unapplied).
+    await expect(
+      withUserScope(handle, ALICE, (scope) =>
+        storesRepository.update(scope, store.id, { status: 'published', name: 'not applied' }),
+      ),
+    ).rejects.toSatisfy(appError('INVALID_STATE_TRANSITION', { field: 'status' }));
+    const after = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.getForUser(scope, store.id),
+    );
+    expect(after).toMatchObject({ status: 'archived', name: 'Alice' });
+  });
+
+  it('assertRestrictedLogin: the owner connection throws outside local and warns locally', async () => {
+    await expect(assertRestrictedLogin(handle, { appEnv: 'sandbox' })).rejects.toThrow(
+      UNRESTRICTED_LOGIN_MESSAGE,
+    );
+    await expect(assertRestrictedLogin(handle, { appEnv: 'production' })).rejects.toThrow(
+      UNRESTRICTED_LOGIN_MESSAGE,
+    );
+    const logger = { warn: vi.fn() };
+    const report = await assertRestrictedLogin(handle, { appEnv: 'local', logger });
+    expect(report.restricted).toBe(false);
+    // The migrating user owns every table directly, whatever its superuser status.
+    expect(report.ownedTables).toEqual(expect.arrayContaining(['stores', 'users']));
+    expect(report.inheritedOwner).toBe(false);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[1]).toMatch(/APP_ENV=local/);
+  });
+
+  it('assertRestrictedLogin: an INHERIT login granted the owner role is refused (inherited table ownership)', async () => {
+    const password = `inherit_${randomBytes(16).toString('hex')}`;
+    const [ownerRow] = await admin<{ owner: string }[]>`SELECT current_user::text AS owner`;
+    const owner = ownerRow?.owner;
+    if (!owner) throw new Error('could not determine the migrating role');
+    // Not a superuser, no BYPASSRLS, owns nothing itself: the two old checks would pass it.
+    await admin.unsafe(
+      `CREATE ROLE "${inheritLoginRole}" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '${password}'`,
+    );
+    await admin.unsafe(`GRANT "${owner}" TO "${inheritLoginRole}"`);
+    const inherit = createDb(loginUrl(testDbUrl, inheritLoginRole, password), { max: 1 });
+    loginHandles.push(inherit);
+
+    await expect(assertRestrictedLogin(inherit, { appEnv: 'sandbox' })).rejects.toThrow(
+      UNRESTRICTED_LOGIN_MESSAGE,
+    );
+    await expect(assertRestrictedLogin(inherit, { appEnv: 'sandbox' })).rejects.toThrow(
+      /inherits ownership/,
+    );
+    const logger = { warn: vi.fn() };
+    const report = await assertRestrictedLogin(inherit, { appEnv: 'local', logger });
+    expect(report).toMatchObject({
+      user: inheritLoginRole,
+      superuser: false,
+      bypassRls: false,
+      inheritedOwner: true,
+      restricted: false,
+    });
+    expect(report.ownedTables).toEqual(expect.arrayContaining(['stores', 'users']));
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    // The login really does bypass RLS on the tables it inherits: it reads every store directly.
+    const all = await inherit.db.select().from(schema.stores);
+    expect(all.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('provisionLoginRoles: idempotent restricted logins that pass assertRestrictedLogin and can only SET ROLE what they were granted', async () => {
+    const apiPassword = `api_${randomBytes(16).toString('hex')}`;
+    const workerPassword = `worker_${randomBytes(16).toString('hex')}`;
+    const options = { apiRole: apiLoginRole, workerRole: workerLoginRole };
+
+    await expect(
+      provisionLoginRoles(adminUrl, { ...options, apiPassword: 'short', workerPassword }),
+    ).rejects.toThrow(/VEIL_API_DB_PASSWORD/);
+    await expect(
+      provisionLoginRoles(adminUrl, {
+        ...options,
+        apiPassword,
+        workerPassword: `${workerPassword}!`,
+      }),
+    ).rejects.toThrow(/VEIL_WORKER_DB_PASSWORD/);
+
+    // Run twice (second run rotates the api password) - both must succeed.
+    const first = await provisionLoginRoles(testDbUrl, {
+      ...options,
+      apiPassword: `${apiPassword}old`,
+      workerPassword,
+    });
+    const result = await provisionLoginRoles(testDbUrl, {
+      ...options,
+      apiPassword,
+      workerPassword,
+    });
+    expect(result.api).toEqual({
+      role: apiLoginRole,
+      grantedRole: APP_ROLE,
+      redactedUrl: loginUrl(testDbUrl, apiLoginRole, '***'),
+    });
+    expect(result.worker.grantedRole).toBe(SERVICE_ROLE);
+    expect(result.api.redactedUrl).toContain(':***@');
+    expect(result.api.redactedUrl).not.toContain(apiPassword);
+    expect(first.drizzleSchemaGranted).toBe(true);
+
+    const roles = await admin<
+      {
+        rolname: string;
+        rolsuper: boolean;
+        rolbypassrls: boolean;
+        rolinherit: boolean;
+        rolcanlogin: boolean;
+        rolcreaterole: boolean;
+        rolcreatedb: boolean;
+      }[]
+    >`SELECT rolname, rolsuper, rolbypassrls, rolinherit, rolcanlogin, rolcreaterole, rolcreatedb
+        FROM pg_roles WHERE rolname IN (${apiLoginRole}, ${workerLoginRole}) ORDER BY rolname`;
+    expect(roles).toEqual([
+      {
+        rolname: apiLoginRole,
+        rolsuper: false,
+        rolbypassrls: false,
+        rolinherit: false,
+        rolcanlogin: true,
+        rolcreaterole: false,
+        rolcreatedb: false,
+      },
+      {
+        rolname: workerLoginRole,
+        rolsuper: false,
+        rolbypassrls: false,
+        rolinherit: false,
+        rolcanlogin: true,
+        rolcreaterole: false,
+        rolcreatedb: false,
+      },
+    ]);
+
+    // API login: restricted, works through the scope helpers, cannot touch tables on its own and
+    // cannot assume the service role.
+    const api = createDb(loginUrl(testDbUrl, apiLoginRole, apiPassword), { max: 1 });
+    loginHandles.push(api);
+    const apiReport = await assertRestrictedLogin(api, { appEnv: 'sandbox' });
+    expect(apiReport).toEqual({
+      user: apiLoginRole,
+      superuser: false,
+      bypassRls: false,
+      ownedTables: [],
+      inheritedOwner: false,
+      privilegedMemberships: [],
+      restricted: true,
+    });
+    const published = await withPublicScope(api, (scope) =>
+      storesRepository.findPublishedBySlug(scope, SEED.storePublishedSlug),
+    );
+    expect(published?.id).toBe(A);
+    const mine = await withUserScope(api, SEED_UUIDS.user, (scope) =>
+      storesRepository.listForUser(scope),
+    );
+    expect(mine.map((s) => s.slug).sort()).toEqual(['demo-drafts', 'demo-prints']);
+    await expect(api.db.select().from(schema.stores)).rejects.toSatisfy(
+      (e: unknown) => pgCode(e) === '42501',
+    );
+    await expect(withServiceScope(api, async () => 1)).rejects.toSatisfy(
+      (e: unknown) => pgCode(e) === '42501',
+    );
+
+    // Worker login: service role only. Membership of a BYPASSRLS role is itself a way out of RLS
+    // (`SET ROLE veilcommerce_service`), so the default check refuses it; only a caller that is the
+    // worker / issuer by design may allow exactly that membership.
+    const worker = createDb(loginUrl(testDbUrl, workerLoginRole, workerPassword), { max: 1 });
+    loginHandles.push(worker);
+    await expect(assertRestrictedLogin(worker, { appEnv: 'sandbox' })).rejects.toThrow(
+      `member of superuser/BYPASSRLS role "${SERVICE_ROLE}"`,
+    );
+    const refused = await assertRestrictedLogin(worker, { appEnv: 'local', logger: { warn() {} } });
+    expect(refused).toMatchObject({
+      restricted: false,
+      privilegedMemberships: [SERVICE_ROLE],
+      ownedTables: [],
+    });
+    const workerReport = await assertRestrictedLogin(worker, {
+      appEnv: 'sandbox',
+      allowMembershipOf: [SERVICE_ROLE],
+    });
+    expect(workerReport).toMatchObject({ restricted: true, privilegedMemberships: [] });
+    const all = await withServiceScope(worker, ({ tx }) => tx.select().from(schema.stores));
+    expect(all.length).toBeGreaterThanOrEqual(3);
+    await expect(withPublicScope(worker, async () => 1)).rejects.toSatisfy(
+      (e: unknown) => pgCode(e) === '42501',
+    );
   });
 });
