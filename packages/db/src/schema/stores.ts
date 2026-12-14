@@ -35,6 +35,10 @@ export const stores = pgTable(
       .default(sql`'{}'::jsonb`),
     /** Store display / settlement currency, ISO-4217 upper-case. */
     currency: char('currency', { length: 3 }).notNull().default('USD'),
+    /** Public storefront blurb, <= 500 characters (validated by the app, M1). */
+    description: text('description'),
+    /** Public support contact (`emailSchema`, lower-cased by the app). Nullable. */
+    supportEmail: text('support_email'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     publishedAt: timestamptz('published_at'),

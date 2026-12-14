@@ -14,7 +14,8 @@
  *   documented service role may bypass RLS, and only for cross-tenant platform work (webhook
  *   ingress, outbox worker, reconciliation, seeding) - see packages/db/README.md.
  *
- * Non-tenant tables: users, organizations, memberships (org level; enforced by the API).
+ * Non-tenant tables: users, organizations, memberships, user_credentials, sessions (identity /
+ * account level; keyed on app.current_user_id, drizzle/0002 + 0005; roles enforced by the API).
  */
 export * from './enums.js';
 export * from './identity.js';
