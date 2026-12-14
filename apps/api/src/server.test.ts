@@ -1,15 +1,30 @@
-import { EnvValidationError, ProductionMoneyGuardError } from '@veilcommerce/config';
+import { EnvValidationError, loadApiEnv, ProductionMoneyGuardError } from '@veilcommerce/config';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { type ApiServer, buildServer } from './server.js';
-import { exampleEnvSource, failingProbe, okProbes, testEnv } from './test-env.js';
+import { SESSION_COOKIE } from './plugins/session.js';
+import { type ApiServer, type BuildServerOptions, buildServer } from './server.js';
+import { failingProbe, okProbes, stubDb, testEnv } from './test-env.js';
 
 const ORIGIN = 'http://localhost:3000';
+
+/** A server with a stub database: these tests never reach Postgres (login check skipped). */
+function unitServer(
+  overrides: Record<string, string> = {},
+  options: Partial<BuildServerOptions> = {},
+): Promise<ApiServer> {
+  return buildServer({
+    env: testEnv({ APP_BASE_URL: ORIGIN, ...overrides }),
+    db: stubDb(),
+    skipLoginCheck: true,
+    probes: okProbes,
+    ...options,
+  });
+}
 
 let app: ApiServer;
 
 beforeAll(async () => {
-  app = await buildServer({ env: testEnv({ APP_BASE_URL: ORIGIN }), probes: okProbes });
+  app = await unitServer();
   await app.ready();
 });
 
@@ -22,32 +37,30 @@ describe('environment validation', () => {
     expect(app.env.APP_ENV).toBe('local');
     expect(app.env.PAYMENT_PROVIDER).toBe('fake');
     expect(app.env.MIDNIGHT_NETWORK_ID).toBe('undeployed');
+    expect(app.env.SESSION_TTL_HOURS).toBe(720);
   });
 
-  it('aggregates every missing/invalid variable into one readable failure', async () => {
-    const attempt = buildServer({
-      source: { NODE_ENV: 'test', APP_BASE_URL: 'not-a-url' },
-      probes: okProbes,
-    });
-    await expect(attempt).rejects.toBeInstanceOf(EnvValidationError);
-    const error = (await attempt.catch((e: unknown) => e)) as EnvValidationError;
-    expect(error.issues.length).toBeGreaterThan(5);
-    const paths = error.issues.map((issue) => issue.path);
-    expect(paths).toEqual(
-      expect.arrayContaining(['APP_BASE_URL', 'DATABASE_URL', 'REDIS_URL', 'PAYMENT_API_KEY']),
-    );
-    expect(error.message).toMatch(/Invalid server environment \(\d+ problems\)/);
-    expect(error.message).toContain('DATABASE_URL: missing required variable');
-    expect(error.message).toContain('REDIS_URL: missing required variable');
+  it('loadApiEnv aggregates every missing/invalid variable into one readable failure', () => {
+    let error: unknown;
+    try {
+      loadApiEnv({ NODE_ENV: 'test', APP_BASE_URL: 'not-a-url' });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(EnvValidationError);
+    const failure = error as EnvValidationError;
+    expect(failure.scope).toBe('api');
+    const paths = failure.issues.map((issue) => issue.path);
+    expect(paths).toEqual(expect.arrayContaining(['APP_BASE_URL', 'DATABASE_URL']));
+    // The API env is deliberately narrow: no Redis, R2, payments or Midnight node settings.
+    expect(paths).not.toContain('REDIS_URL');
+    expect(paths).not.toContain('PAYMENT_API_KEY');
+    expect(failure.message).toMatch(/Invalid api environment \(\d+ problems?\)/);
+    expect(failure.message).toContain('DATABASE_URL: missing required variable');
   });
 
-  it('refuses a mainnet network id outside an armed production deployment', async () => {
-    await expect(
-      buildServer({
-        source: exampleEnvSource({ MIDNIGHT_NETWORK_ID: 'mainnet' }),
-        probes: okProbes,
-      }),
-    ).rejects.toBeInstanceOf(ProductionMoneyGuardError);
+  it('refuses a mainnet network id outside an armed production deployment', () => {
+    expect(() => testEnv({ MIDNIGHT_NETWORK_ID: 'mainnet' })).toThrow(ProductionMoneyGuardError);
   });
 });
 
@@ -105,10 +118,10 @@ describe('GET /ready', () => {
   });
 
   it('returns 503 with the failing dependency named when one probe fails', async () => {
-    const degraded = await buildServer({
-      env: testEnv(),
-      probes: { db: okProbes.db, redis: failingProbe('ECONNREFUSED') },
-    });
+    const degraded = await unitServer(
+      {},
+      { probes: { db: okProbes.db, redis: failingProbe('ECONNREFUSED') } },
+    );
     try {
       const response = await degraded.inject({ method: 'GET', url: '/ready' });
       expect(response.statusCode).toBe(503);
@@ -124,6 +137,20 @@ describe('GET /ready', () => {
       await degraded.close();
     }
   });
+
+  it('reports redis "not-configured" (still 200) when REDIS_URL is unset and no probe is given', async () => {
+    const noRedis = await unitServer({ REDIS_URL: '' }, { probes: { db: okProbes.db } });
+    try {
+      expect(noRedis.env.REDIS_URL).toBeUndefined();
+      const response = await noRedis.inject({ method: 'GET', url: '/ready' });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(body.status).toBe('ok');
+      expect(body.checks.redis).toBe('not-configured');
+    } finally {
+      await noRedis.close();
+    }
+  });
 });
 
 describe('GET /v1/meta', () => {
@@ -136,6 +163,66 @@ describe('GET /v1/meta', () => {
       midnightNetworkId: 'undeployed',
       simulation: true,
     });
+  });
+});
+
+describe('session-protected routes without a session (no database needed)', () => {
+  it.each([
+    ['GET', '/v1/auth/me'],
+    ['POST', '/v1/auth/logout'],
+    ['GET', '/v1/stores'],
+    ['POST', '/v1/stores'],
+    ['GET', '/v1/stores/00000000-0000-4000-8000-000000000000'],
+    ['PATCH', '/v1/stores/00000000-0000-4000-8000-000000000000'],
+  ] as const)('%s %s answers 401 UNAUTHENTICATED', async (method, url) => {
+    const response = await app.inject({
+      method,
+      url,
+      ...(method === 'GET' ? {} : { payload: { name: 'x', slug: 'valid-slug' } }),
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toEqual({
+      error: {
+        code: 'UNAUTHENTICATED',
+        message: 'Authentication required',
+        requestId: response.headers['x-request-id'],
+      },
+    });
+  });
+
+  it('ignores a cookie that does not have the shape of a session token (no lookup, 401)', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      cookies: { [SESSION_COOKIE]: 'definitely-not-a-token' },
+    });
+    // The stub db would turn a lookup into a 500; a 401 proves the garbage cookie never reached it.
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe('UNAUTHENTICATED');
+  });
+
+  it('validates the register body before touching the database', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/register',
+      payload: { email: 'not-an-email', password: 'short' },
+    });
+    expect(response.statusCode).toBe(400);
+    const body = response.json();
+    expect(body.error.code).toBe('VALIDATION_FAILED');
+    expect(body.error.details.issues.map((issue: { path: string }) => issue.path)).toEqual(
+      expect.arrayContaining(['/email', '/password']),
+    );
+  });
+
+  it('rejects a store id that is not a UUID with 400 (never a lookup)', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/v1/stores/not-a-uuid',
+      cookies: { [SESSION_COOKIE]: 'definitely-not-a-token' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('VALIDATION_FAILED');
   });
 });
 
@@ -156,11 +243,7 @@ describe('error envelope', () => {
 
   it('hides the cause of an unexpected 5xx when NODE_ENV=production (no stack, no internals)', async () => {
     const SECRET_DETAIL = 'relation "payment_accounts" does not exist at /srv/app/db.js:42';
-    const production = await buildServer({
-      env: testEnv({ NODE_ENV: 'production' }),
-      probes: okProbes,
-      logLevel: 'silent',
-    });
+    const production = await unitServer({ NODE_ENV: 'production' }, { logLevel: 'silent' });
     production.get('/__boom', async () => {
       throw new Error(SECRET_DETAIL);
     });
@@ -185,7 +268,7 @@ describe('error envelope', () => {
   });
 
   it('adds details.cause (message only) to 5xx envelopes outside production', async () => {
-    const local = await buildServer({ env: testEnv(), probes: okProbes, logLevel: 'silent' });
+    const local = await unitServer({}, { logLevel: 'silent' });
     local.get('/__boom', async () => {
       throw new Error('boom cause');
     });
@@ -212,23 +295,20 @@ describe('error envelope', () => {
   it('maps malformed JSON to BAD_REQUEST', async () => {
     const response = await app.inject({
       method: 'POST',
-      url: '/v1/meta',
+      url: '/v1/auth/login',
       headers: { 'content-type': 'application/json' },
       payload: '{ not json',
     });
-    // /v1/meta only accepts GET, so Fastify answers 404 before parsing. Use a JSON body on an
-    // unknown POST route to prove the parser error path is also enveloped.
-    expect([400, 404]).toContain(response.statusCode);
-    expect(response.json().error.requestId).toBe(response.headers['x-request-id']);
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error).toMatchObject({
+      code: 'BAD_REQUEST',
+      requestId: response.headers['x-request-id'],
+    });
   });
 
   it('ignores X-Forwarded-For by default (TRUST_PROXY=false), so the limiter cannot be dodged', async () => {
     expect(app.env.TRUST_PROXY).toBe(false);
-    const limited = await buildServer({
-      env: testEnv(),
-      probes: okProbes,
-      rateLimit: { max: 2, timeWindow: '1 minute' },
-    });
+    const limited = await unitServer({}, { rateLimit: { max: 2, timeWindow: '1 minute' } });
     try {
       for (let i = 0; i < 2; i += 1) {
         const ok = await limited.inject({
@@ -251,11 +331,10 @@ describe('error envelope', () => {
   });
 
   it('honours X-Forwarded-For only when TRUST_PROXY opts in', async () => {
-    const trusting = await buildServer({
-      env: testEnv({ TRUST_PROXY: 'true' }),
-      probes: okProbes,
-      rateLimit: { max: 1, timeWindow: '1 minute' },
-    });
+    const trusting = await unitServer(
+      { TRUST_PROXY: 'true' },
+      { rateLimit: { max: 1, timeWindow: '1 minute' } },
+    );
     try {
       expect(trusting.env.TRUST_PROXY).toBe(true);
       const first = await trusting.inject({
@@ -278,11 +357,7 @@ describe('error envelope', () => {
   });
 
   it('returns a RATE_LIMITED envelope once the window is exhausted', async () => {
-    const limited = await buildServer({
-      env: testEnv(),
-      probes: okProbes,
-      rateLimit: { max: 2, timeWindow: '1 minute' },
-    });
+    const limited = await unitServer({}, { rateLimit: { max: 2, timeWindow: '1 minute' } });
     try {
       await limited.inject({ method: 'GET', url: '/health' });
       await limited.inject({ method: 'GET', url: '/health' });
@@ -318,5 +393,66 @@ describe('CORS', () => {
     });
     expect(denied.headers['access-control-allow-origin']).toBe(ORIGIN);
     expect(denied.headers['access-control-allow-origin']).not.toBe('https://evil.example');
+  });
+});
+
+describe('CSRF guard (wired into buildServer)', () => {
+  const TOKEN = 'A'.repeat(43);
+
+  it('rejects a cookie-carrying mutation from a foreign origin before any lookup', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/logout',
+      cookies: { [SESSION_COOKIE]: TOKEN },
+      headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+    });
+    // Stub db: had the session hook run first, the response would be a 500.
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toEqual({
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Cross-site request refused',
+        details: { reason: 'csrf' },
+        requestId: response.headers['x-request-id'],
+      },
+    });
+  });
+
+  it('rejects a cookie-carrying mutation with no Origin/Referer/Sec-Fetch-Site at all', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/stores',
+      cookies: { [SESSION_COOKIE]: TOKEN },
+      payload: { name: 'x', slug: 'valid-slug' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.details).toEqual({ reason: 'csrf' });
+  });
+
+  it('refuses a cross-site register/login post (login CSRF) before validation, lets header-less clients through, ignores GET', async () => {
+    for (const url of ['/v1/auth/login', '/v1/auth/register']) {
+      const crossSite = await app.inject({
+        method: 'POST',
+        url,
+        headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+        payload: { email: 'nope' },
+      });
+      expect(crossSite.statusCode, url).toBe(403);
+      expect(crossSite.json().error.details).toEqual({ reason: 'csrf' });
+      expect(crossSite.headers['set-cookie']).toBeUndefined();
+    }
+    const headerless = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/login',
+      payload: { email: 'nope' },
+    });
+    expect(headerless.statusCode).toBe(400); // validation, not csrf: no browser header at all
+    const read = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      cookies: { [SESSION_COOKIE]: 'garbage' },
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(read.statusCode).toBe(401);
   });
 });
