@@ -165,6 +165,9 @@ gate word ("CI green") that this report cannot claim.
    pinned Node 22; Compact installed locally, not via the workflow's SHA-256-checked installer). "Code
    complete" below therefore means "the CI commands pass locally"; the first push must be watched and
    the gate re-read as green only after that run.
+   _Correction 2026-12-12:_ the remote `mwihoti/midnight-shopify` exists; M0 and the Hushh adapter
+   were pushed on 2026-12-11 (102 commits) and `.github/workflows/ci.yml` ran green on 2c16dea. The
+   "CI green" gate word is therefore met for M0.
 1. **Owner decisions pending (plan §14):** ADR-0001–0006 are "Accepted (proposed in plan, pending
    explicit confirmation)"; ADR-0007 (payment provider) is Proposed and lists the confirmations above.
 2. **Kenya VASP classification** (legal) before any mainnet payment; outcome to be recorded in a
