@@ -4,9 +4,10 @@ test.describe('landing', () => {
   test('renders the provisional name with the pre-alpha / testnet badge', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1, name: 'VeilCommerce' })).toBeVisible();
-    await expect(page.getByTestId('pre-alpha-badge')).toHaveText(
+    await expect(page.getByTestId('pre-alpha-badge').first()).toHaveText(
       'provisional name · pre-alpha · testnet only',
     );
+    await expect(page.getByText('M1 in progress')).toBeVisible();
   });
 
   test('states the trust boundary (payments settle with the provider)', async ({ page }) => {
@@ -36,12 +37,41 @@ test.describe('pricing', () => {
   });
 });
 
+test.describe('auth pages (M1)', () => {
+  // Rendering only; the full register -> store -> public page flow lives in e2e/m1-tenancy.spec.ts.
+  test('/register renders the registration form', async ({ page }) => {
+    await page.goto('/register');
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Create a merchant account' }),
+    ).toBeVisible();
+    await expect(page.locator('form[data-slot="register-form"]')).toHaveCount(1);
+    await expect(page.getByLabel('Email')).toBeVisible();
+    await expect(page.getByLabel('Password')).toBeVisible();
+    await expect(page.getByLabel('Organisation name')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create account' })).toBeVisible();
+  });
+
+  test('/login renders the sign-in form', async ({ page }) => {
+    await page.goto('/login');
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+    await expect(page.locator('form[data-slot="login-form"]')).toHaveCount(1);
+    await expect(page.getByLabel('Email')).toBeVisible();
+    await expect(page.getByLabel('Password')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  });
+
+  test('/dashboard without a session redirects to /login with a safe next', async ({ request }) => {
+    const response = await request.get('/dashboard', { maxRedirects: 0 });
+    expect([302, 307]).toContain(response.status());
+    expect(response.headers()['location']).toMatch(/\/login\?next=%2Fdashboard$/);
+  });
+});
+
 test.describe('M1 placeholders', () => {
-  for (const path of ['/register', '/login', '/dashboard', '/admin']) {
-    test(`${path} is an honest placeholder`, async ({ page }) => {
-      await page.goto(path);
-      await expect(page.getByText(/arrives in M1 \(multi-tenancy milestone\)/)).toBeVisible();
-      await expect(page.locator('form')).toHaveCount(0);
-    });
-  }
+  // Only /admin stays a placeholder after M1, and it points at M4: M1 adds no admin role.
+  test('/admin is an honest placeholder', async ({ page }) => {
+    await page.goto('/admin');
+    await expect(page.getByText(/arrives in M4 \(delivery & operations milestone\)/)).toBeVisible();
+    await expect(page.locator('form')).toHaveCount(0);
+  });
 });
