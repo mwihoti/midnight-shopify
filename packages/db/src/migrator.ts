@@ -21,10 +21,89 @@ export interface MigrationResult {
   applied: number;
 }
 
+/**
+ * Advisory-lock key serialising migration runs against ONE database, so two processes pointed at the
+ * same database (two Vercel instances, a CLI run racing a test) cannot interleave.
+ *
+ * It does NOT serialise across databases: PostgreSQL puts the database OID in the advisory lock tag,
+ * so `pg_advisory_lock(k)` from database A and from database B are different locks. Verified
+ * empirically on Postgres 17 - two handles on different databases both acquire the same key at once.
+ * The cross-database collision is handled by {@link isConcurrentCatalogueUpdate} below instead.
+ *
+ * The value is arbitrary but must never change: `veilcommerce.migrate` as a fixed 64-bit key.
+ */
+export const MIGRATION_ADVISORY_LOCK_KEY = 7_265_696_108_109_111n;
+
+/** How long to wait for another process's migration on the same database before giving up (ms). */
+const MIGRATION_LOCK_TIMEOUT_MS = 120_000;
+
+/** Attempts for the cross-database catalogue race; the first attempt is not a retry. */
+const MIGRATION_ATTEMPTS = 8;
+
+/**
+ * Migration 0001 runs `ALTER ROLE veilcommerce_service BYPASSRLS`. Roles live in `pg_authid`, which
+ * is shared by the whole cluster, so two DIFFERENT databases migrating at the same time update the
+ * same catalogue row and the loser fails with SQLSTATE XX000 "tuple concurrently updated". No lock
+ * available to a non-superuser covers it, and migrations 0000-0005 are frozen, so the remedy is to
+ * retry: drizzle runs the whole batch in one transaction, so a failed attempt leaves nothing behind.
+ *
+ * Also retries the ordinary concurrency codes a parallel test run can produce.
+ */
+function isConcurrentCatalogueUpdate(error: unknown): boolean {
+  const codes = new Set(['XX000', '40001', '40P01', '55P03']);
+  for (
+    let cause: unknown = error, depth = 0;
+    cause !== null && cause !== undefined && depth < 8;
+    depth += 1
+  ) {
+    const code = (cause as { code?: unknown }).code;
+    if (typeof code === 'string' && codes.has(code)) {
+      // XX000 is `internal_error`, which is broad. Only the catalogue race is worth retrying.
+      if (code !== 'XX000') return true;
+      const message = String((cause as { message?: unknown }).message ?? '');
+      return message.includes('tuple concurrently updated');
+    }
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+async function migrateOnce(handle: DbHandle): Promise<MigrationResult> {
+  // The lock is held on a reserved connection for the whole run. It is a mutex, so it need not sit
+  // on the same connection as the migration itself; it only has to outlive it.
+  const reserved = await handle.db.$client.reserve();
+  try {
+    // `SET` takes no bind parameters, so the timeout goes through `set_config`, which does.
+    await reserved`SELECT set_config('lock_timeout', ${String(MIGRATION_LOCK_TIMEOUT_MS)}, false)`;
+    await reserved`SELECT pg_advisory_lock(${MIGRATION_ADVISORY_LOCK_KEY})`;
+    try {
+      await migrate(handle.db, { migrationsFolder: MIGRATIONS_FOLDER });
+      const rows = await handle.db.execute<{ count: string }>(
+        sql`SELECT count(*)::text AS count FROM drizzle.__drizzle_migrations`,
+      );
+      return { applied: Number(rows[0]?.count ?? 0) };
+    } finally {
+      await reserved`SELECT pg_advisory_unlock(${MIGRATION_ADVISORY_LOCK_KEY})`;
+    }
+  } finally {
+    reserved.release();
+  }
+}
+
 export async function runMigrations(handle: DbHandle): Promise<MigrationResult> {
-  await migrate(handle.db, { migrationsFolder: MIGRATIONS_FOLDER });
-  const rows = await handle.db.execute<{ count: string }>(
-    sql`SELECT count(*)::text AS count FROM drizzle.__drizzle_migrations`,
-  );
-  return { applied: Number(rows[0]?.count ?? 0) };
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= MIGRATION_ATTEMPTS; attempt += 1) {
+    try {
+      return await migrateOnce(handle);
+    } catch (error) {
+      if (!isConcurrentCatalogueUpdate(error) || attempt === MIGRATION_ATTEMPTS) throw error;
+      lastError = error;
+      // Exponential backoff with jitter, so a burst of parallel test workers spreads out instead of
+      // colliding again in lock-step. Deterministic ceiling: 40+80+160+320+640+1280+2560 = ~5 s.
+      const base = 40 * 2 ** (attempt - 1);
+      await new Promise((resolve) => setTimeout(resolve, base + Math.floor(Math.random() * base)));
+    }
+  }
+  /* c8 ignore next */
+  throw lastError;
 }
