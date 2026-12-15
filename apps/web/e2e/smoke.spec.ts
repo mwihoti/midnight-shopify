@@ -7,7 +7,20 @@ test.describe('landing', () => {
     await expect(page.getByTestId('pre-alpha-badge').first()).toHaveText(
       'provisional name · pre-alpha · testnet only',
     );
-    await expect(page.getByText('M1 in progress')).toBeVisible();
+  });
+
+  test('the roadmap reports the real milestone statuses', async ({ page }) => {
+    // Asserted against the roadmap cards, which render `lib/milestones.ts`, rather than against the
+    // hard-coded badge next to the heading: the badge is copy in `app/page.tsx` and the cards are
+    // the data. M1 is done and M2 is in progress since the M2 catalogue landed.
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 2, name: 'Build status' })).toBeVisible();
+    const roadmap = page.locator('section[aria-labelledby="roadmap"] li');
+    await expect(roadmap).toHaveCount(7);
+    await expect(roadmap.filter({ hasText: 'Foundation & spikes' })).toContainText('done');
+    await expect(roadmap.filter({ hasText: 'Multi-tenancy' })).toContainText('done');
+    await expect(roadmap.filter({ hasText: 'Product & storefront' })).toContainText('in progress');
+    await expect(roadmap.filter({ hasText: 'Checkout' })).toContainText('planned');
   });
 
   test('states the trust boundary (payments settle with the provider)', async ({ page }) => {

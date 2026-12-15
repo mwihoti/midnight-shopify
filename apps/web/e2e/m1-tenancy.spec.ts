@@ -14,6 +14,8 @@ import { type Browser, type BrowserContext, type Page, expect, test } from '@pla
  * (apps/api/src/routes/v1/auth.ts). This spec registers 2 users and logs in twice (one wrong
  * password, one right) per attempt; with the CI retry budget of 2 that is at most 6 registrations
  * and 6 logins in a minute. Do not add more account steps here without checking that budget.
+ * Since M2 the budget is shared with `e2e/m2-catalogue.spec.ts` (1 registration) and
+ * `e2e/m2-tenancy.spec.ts` (2), so a full run spends 5 registrations and 2 logins.
  */
 
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toLowerCase();
@@ -63,7 +65,13 @@ async function expectStorefrontPublished(page: Page, store: { name: string; slug
   const response = await page.goto(`/s/${store.slug}`);
   expect(response?.status()).toBe(200);
   await expect(page.getByRole('heading', { level: 1, name: store.name })).toBeVisible();
-  await expect(page.getByTestId('catalogue-badge')).toHaveText('Catalogue arrives in M2');
+  // M2 replaced the "Catalogue arrives in M2" badge with the real catalogue. The stores in this
+  // spec have no products, so the published storefront shows the empty catalogue and the cart
+  // link; the product flow itself is e2e/m2-catalogue.spec.ts.
+  await expect(page.getByRole('heading', { level: 2, name: 'Catalogue' })).toBeVisible();
+  await expect(page.getByTestId('product-grid-empty')).toBeVisible();
+  await expect(page.getByTestId('product-card')).toHaveCount(0);
+  await expect(page.getByTestId('cart-link')).toHaveAttribute('href', `/s/${store.slug}/cart`);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
     'href',
     new RegExp(`^https?://[^/]+/s/${store.slug}$`),
