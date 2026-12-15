@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { isConcurrentCatalogueUpdate, MIGRATION_ADVISORY_LOCK_KEY } from './migrator.js';
+import type { DbHandle } from './client.js';
+import {
+  isConcurrentCatalogueUpdate,
+  MIGRATION_ADVISORY_LOCK_KEY,
+  MIGRATION_MIN_POOL,
+  runMigrations,
+} from './migrator.js';
 
 /**
  * Error shape postgres.js raises, wrapped the way drizzle wraps it: the SQLSTATE sits on a `cause`
@@ -85,9 +91,59 @@ describe('isConcurrentCatalogueUpdate', () => {
     );
   });
 
+  it('pins the minimum pool, so the deadlock cannot be reintroduced by lowering it', () => {
+    expect(MIGRATION_MIN_POOL).toBe(2);
+  });
+
   it('pins the advisory lock key, which must not drift between releases', () => {
     // Two processes agreeing on the mutex is the entire point; a changed key silently stops
     // serialising anything against an older deployment still holding the old one.
     expect(MIGRATION_ADVISORY_LOCK_KEY).toBe(7_265_696_108_109_111n);
+  });
+});
+
+describe('runMigrations pool guard', () => {
+  /**
+   * Handle whose pool would deadlock. `db` is deliberately a throwing proxy: the guard must reject
+   * before it touches the database at all, so any contact with it is itself the failure.
+   */
+  function handleWithPool(max: number): DbHandle {
+    const unreachable = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('runMigrations touched the database despite an unusable pool');
+        },
+      },
+    );
+    return {
+      db: unreachable,
+      close: () => Promise.reject(new Error('close() should not be reached')),
+      options: { max, appRole: 'veilcommerce_app', serviceRole: 'veilcommerce_service' },
+    } as unknown as DbHandle;
+  }
+
+  it('refuses a single-connection pool instead of hanging on reserve()', async () => {
+    // The M2 regression: `reserve()` takes the only connection, drizzle asks the same pool for
+    // another, and the migration waits on a lock its own run is holding. Nothing is in flight, so no
+    // statement or lock timeout can abort it; `pnpm db:migrate` hung until CI's 30-minute job
+    // timeout. A refusal that names the cause is the difference between a one-line fix and an
+    // afternoon.
+    await expect(runMigrations(handleWithPool(1))).rejects.toThrow(
+      /needs a pool of at least 2 connections \(got 1\)/,
+    );
+  });
+
+  it('refuses an empty pool too', async () => {
+    await expect(runMigrations(handleWithPool(0))).rejects.toThrow(
+      /at least 2 connections \(got 0\)/,
+    );
+  });
+
+  it('lets a pool of exactly the minimum through to the database', async () => {
+    // Not a deadlock: it must get far enough to try, and the throwing proxy is what proves it did.
+    await expect(runMigrations(handleWithPool(MIGRATION_MIN_POOL))).rejects.toThrow(
+      /touched the database/,
+    );
   });
 });
