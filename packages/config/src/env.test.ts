@@ -3,17 +3,33 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   API_SERVER_ONLY_KEYS,
   type ApiEnv,
+  DEFAULT_R2_REGION,
+  DEFAULT_RATE_LIMIT_MAX,
+  DEFAULT_STORAGE_DRIVER,
+  DEFAULT_STORAGE_FS_ROOT,
+  DURABLE_STORAGE_DRIVERS,
   EnvValidationError,
   MAINNET_REFUSED_REASON,
+  MAX_ASSET_BYTES_CEILING,
+  MAX_SINK_UPLOAD_BYTES_CEILING,
+  NON_DURABLE_STORAGE_REFUSED_REASON,
+  NonDurableStorageError,
   ProductionMoneyGuardError,
+  S3_CREDENTIAL_REQUIRED_REASON,
+  S3_REQUIRED_KEYS,
   SERVER_ONLY_KEYS,
+  STORAGE_DRIVERS,
+  STORAGE_SINK_SECRET_MIN_LENGTH,
   type ServerEnv,
   apiEnvSchema,
+  assertDurableStorage,
   assertNoProductionMoney,
+  isDurableStorageDriver,
   isMainnetNetworkId,
   loadApiEnv,
   loadPublicEnv,
   loadServerEnv,
+  nonDurableStorageViolations,
   productionMoneyViolations,
   redactApiEnv,
   redactServerEnv,
@@ -43,6 +59,31 @@ const validServer: Record<string, string> = {
   MIDNIGHT_PROOF_SERVER_URL: 'http://localhost:6300',
   ISSUER_SECRET_REF: 'local-dev://issuer',
 };
+
+/**
+ * A `STORAGE_DRIVER=s3` storage group (ADR-0012). The four R2 credentials are required ONLY in this
+ * mode; `fs` / `memory` need none of them. Placeholder values only - this file is public.
+ */
+const validS3Storage: Record<string, string> = {
+  STORAGE_DRIVER: 's3',
+  STORAGE_SINK_SECRET: `PLACEHOLDER_SINK_SECRET_${'0'.repeat(STORAGE_SINK_SECRET_MIN_LENGTH)}`,
+  MAX_ASSET_BYTES: String(MAX_ASSET_BYTES_CEILING),
+  MAX_SINK_UPLOAD_BYTES: String(MAX_SINK_UPLOAD_BYTES_CEILING),
+  R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
+  R2_BUCKET: 'veilcommerce-assets',
+  R2_ACCESS_KEY_ID: 'PLACEHOLDER_R2_ACCESS_KEY_ID',
+  R2_SECRET_ACCESS_KEY: 'PLACEHOLDER_R2_SECRET_ACCESS_KEY',
+  R2_REGION: 'auto',
+};
+
+/** `validServer` minus the four R2 credentials, i.e. the no-cloud-account default shape. */
+function serverWithoutR2(overrides: Record<string, string> = {}): Record<string, string> {
+  const source = { ...validServer, ...overrides };
+  for (const key of S3_REQUIRED_KEYS) {
+    if (!(key in overrides)) delete source[key];
+  }
+  return source;
+}
 
 const validPublic: Record<string, string> = {
   NEXT_PUBLIC_APP_ENV: 'local',
@@ -326,8 +367,15 @@ describe('loadApiEnv (M1 design §2)', () => {
       LOG_LEVEL: 'info',
       APP_BASE_URL: 'https://shop.example.com',
       TRUST_PROXY: false,
+      RATE_LIMIT_MAX: 120,
       DATABASE_URL: validApi['DATABASE_URL'],
       SESSION_TTL_HOURS: 720,
+      // Storage defaults to the no-cloud-account shape (ADR-0012): a clone gets working uploads.
+      STORAGE_DRIVER: 'fs',
+      STORAGE_FS_ROOT: '.veilcommerce/assets',
+      MAX_ASSET_BYTES: 52_428_800,
+      MAX_SINK_UPLOAD_BYTES: 1_048_576,
+      R2_REGION: 'auto',
       MIDNIGHT_NETWORK_ID: 'undeployed',
       HUSHH_NETWORK: 'undeployed',
       PAYMENT_PROVIDER: 'fake',
@@ -407,6 +455,21 @@ describe('loadApiEnv (M1 design §2)', () => {
         /SESSION_TTL_HOURS/,
       );
     }
+  });
+
+  it('bounds RATE_LIMIT_MAX to an integer 1..1000000 with default 120', () => {
+    expect(loadApiEnv(validApi).RATE_LIMIT_MAX).toBe(DEFAULT_RATE_LIMIT_MAX);
+    // An empty value means "unset" (a `.env` that lists the key but leaves it blank).
+    expect(loadApiEnv({ ...validApi, RATE_LIMIT_MAX: '' }).RATE_LIMIT_MAX).toBe(
+      DEFAULT_RATE_LIMIT_MAX,
+    );
+    expect(loadApiEnv({ ...validApi, RATE_LIMIT_MAX: '1' }).RATE_LIMIT_MAX).toBe(1);
+    expect(loadApiEnv({ ...validApi, RATE_LIMIT_MAX: '1000000' }).RATE_LIMIT_MAX).toBe(1_000_000);
+    for (const bad of ['0', '-1', '1.5', '1000001', 'none']) {
+      expect(() => loadApiEnv({ ...validApi, RATE_LIMIT_MAX: bad }), bad).toThrow(/RATE_LIMIT_MAX/);
+    }
+    // The server schema carries it too, so a ServerEnv stays assignable to an ApiEnv.
+    expect(loadServerEnv({ ...validServer, RATE_LIMIT_MAX: '7' }).RATE_LIMIT_MAX).toBe(7);
   });
 
   it('parses TRUST_PROXY with the server rules (false by default, boolean or CIDR list)', () => {
@@ -509,6 +572,7 @@ describe('loadApiEnv (M1 design §2)', () => {
   it('redacts DATABASE_URL and REDIS_URL (every api key that is server-only) and nothing else', () => {
     const env = loadApiEnv({
       ...validApi,
+      ...validS3Storage,
       REDIS_URL: 'rediss://default:REDISSECRET@cache.example:6380',
     });
     const redacted = redactApiEnv(env);
@@ -519,15 +583,34 @@ describe('loadApiEnv (M1 design §2)', () => {
     expect(JSON.stringify(redacted)).not.toContain('REDISSECRET');
     expect(JSON.stringify(redacted)).not.toContain('veilcommerce_api:p@');
 
-    // The api env's secret keys are exactly the server-only keys it shares with the server schema.
+    // Every API server-only key is set in this fixture, so each must come back as "[redacted]".
+    for (const key of API_SERVER_ONLY_KEYS) expect(redacted[key], key).toBe('[redacted]');
+    // The non-secret storage knobs stay readable; a log line must still show the driver in use.
+    expect(redacted['STORAGE_DRIVER']).toBe('s3');
+    expect(redacted['R2_REGION']).toBe('auto');
+    expect(redacted['MAX_ASSET_BYTES']).toBe(MAX_ASSET_BYTES_CEILING);
+    // An unset optional secret stays undefined rather than being printed as "[redacted]".
+    expect(redactApiEnv(loadApiEnv(validApi))['REDIS_URL']).toBeUndefined();
+    expect(redactApiEnv(loadApiEnv(validApi))['STORAGE_SINK_SECRET']).toBeUndefined();
+  });
+
+  it('API_SERVER_ONLY_KEYS equals exactly SERVER_ONLY_KEYS intersected with the api schema keys', () => {
+    // Adding a secret to only one of the two lists must fail here: `redactApiEnv` uses the full
+    // SERVER_ONLY_KEYS list, but API_SERVER_ONLY_KEYS is what callers iterate.
     const apiKeys = Object.keys(apiEnvSchema.shape);
     const sharedSecretKeys = (SERVER_ONLY_KEYS as readonly string[]).filter((key) =>
       apiKeys.includes(key),
     );
-    expect([...API_SERVER_ONLY_KEYS].sort()).toEqual(sharedSecretKeys.sort());
-    for (const key of API_SERVER_ONLY_KEYS) expect(redacted[key]).toBe('[redacted]');
-    // An unset optional secret stays undefined rather than being printed as "[redacted]".
-    expect(redactApiEnv(loadApiEnv(validApi))['REDIS_URL']).toBeUndefined();
+    expect([...API_SERVER_ONLY_KEYS].sort()).toEqual([...sharedSecretKeys].sort());
+    expect([...API_SERVER_ONLY_KEYS].sort()).toEqual([
+      'DATABASE_URL',
+      'R2_ACCESS_KEY_ID',
+      'R2_BUCKET',
+      'R2_ENDPOINT',
+      'R2_SECRET_ACCESS_KEY',
+      'REDIS_URL',
+      'STORAGE_SINK_SECRET',
+    ]);
   });
 
   it('accepts a full server env (ApiEnv is a subset of ServerEnv)', () => {
@@ -536,6 +619,346 @@ describe('loadApiEnv (M1 design §2)', () => {
     for (const key of Object.keys(apiEnvSchema.shape) as (keyof ApiEnv)[]) {
       expect(api[key], key).toEqual(server[key]);
     }
+  });
+
+  it('parses every shared key identically, including the storage group in both fs and s3 mode', () => {
+    // Invariant 1 (M2 design §4): a key in apiEnvSchema must exist in serverEnvSchema with an
+    // IDENTICAL parser. Defaults alone would hide a drift, so compare real values too.
+    for (const source of [
+      serverWithoutR2(),
+      { ...validServer, ...validS3Storage },
+      { ...validServer, STORAGE_DRIVER: 'memory', STORAGE_FS_ROOT: ' /tmp/veil-assets ' },
+      { ...validServer, MAX_ASSET_BYTES: '4096', MAX_SINK_UPLOAD_BYTES: '2048', R2_REGION: 'enam' },
+    ] as Record<string, string>[]) {
+      const server = loadServerEnv(source);
+      const api = loadApiEnv(source);
+      for (const key of Object.keys(apiEnvSchema.shape) as (keyof ApiEnv)[]) {
+        expect(api[key], key).toEqual(server[key]);
+      }
+      // zod 4 omits absent optional keys entirely, so key PRESENCE must agree between the two
+      // schemas as well: an optional key that one schema defaults and the other omits is a drift.
+      expect(Object.keys(api).sort()).toEqual(
+        Object.keys(apiEnvSchema.shape)
+          .filter((key) => key in server)
+          .sort(),
+      );
+    }
+  });
+});
+
+describe('private asset storage (ADR-0012, M2 design §4)', () => {
+  const validApi: Record<string, string> = {
+    APP_BASE_URL: 'https://shop.example.com',
+    DATABASE_URL: 'postgres://u:p@localhost:5432/db',
+  };
+
+  it('mirrors the driver list and marks only s3 durable', () => {
+    expect(STORAGE_DRIVERS).toEqual(['memory', 'fs', 's3']);
+    expect(DURABLE_STORAGE_DRIVERS).toEqual(['s3']);
+    expect(isDurableStorageDriver('s3')).toBe(true);
+    for (const driver of ['fs', 'memory', 'blob', '']) {
+      expect(isDurableStorageDriver(driver), driver).toBe(false);
+    }
+    expect(DEFAULT_STORAGE_DRIVER).toBe('fs');
+  });
+
+  it('defaults to the no-cloud-account shape so a fresh clone can upload', () => {
+    const env = loadServerEnv(serverWithoutR2());
+    expect(env.STORAGE_DRIVER).toBe(DEFAULT_STORAGE_DRIVER);
+    expect(env.STORAGE_FS_ROOT).toBe(DEFAULT_STORAGE_FS_ROOT);
+    expect(env.MAX_ASSET_BYTES).toBe(MAX_ASSET_BYTES_CEILING);
+    expect(env.MAX_SINK_UPLOAD_BYTES).toBe(MAX_SINK_UPLOAD_BYTES_CEILING);
+    expect(env.R2_REGION).toBe(DEFAULT_R2_REGION);
+    expect(env.STORAGE_SINK_SECRET).toBeUndefined();
+    // zod 4 omits absent optional keys entirely rather than setting them to undefined.
+    for (const key of [...S3_REQUIRED_KEYS, 'STORAGE_SINK_SECRET']) {
+      expect(Object.keys(env), key).not.toContain(key);
+    }
+  });
+
+  it('rejects an unknown driver by name', () => {
+    for (const bad of ['blob', 'r2', 'S3', 'fs ', '']) {
+      expect(() => loadServerEnv({ ...validServer, STORAGE_DRIVER: bad }), bad).toThrow(
+        /STORAGE_DRIVER/,
+      );
+    }
+  });
+
+  describe('the s3 credential requirement is a schema superRefine, not a driver check', () => {
+    it('accepts a complete s3 configuration in both schemas', () => {
+      const server = loadServerEnv({ ...validServer, ...validS3Storage });
+      expect(server.STORAGE_DRIVER).toBe('s3');
+      expect(server.R2_ENDPOINT).toBe('https://acct.r2.cloudflarestorage.com');
+      expect(server.R2_BUCKET).toBe('veilcommerce-assets');
+      expect(server.R2_REGION).toBe('auto');
+
+      const api = loadApiEnv({ ...validApi, ...validS3Storage });
+      expect(api.STORAGE_DRIVER).toBe('s3');
+      expect(api.R2_ACCESS_KEY_ID).toBe('PLACEHOLDER_R2_ACCESS_KEY_ID');
+    });
+
+    it('names each missing R2_* variable, one issue per variable', () => {
+      for (const missing of S3_REQUIRED_KEYS) {
+        const source = { ...validApi, ...validS3Storage };
+        delete source[missing];
+        let caught: unknown;
+        try {
+          loadApiEnv(source);
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught, missing).toBeInstanceOf(EnvValidationError);
+        const err = caught as EnvValidationError;
+        expect(err.scope, missing).toBe('api');
+        expect(
+          err.issues.map((issue) => issue.path),
+          missing,
+        ).toEqual([missing]);
+        expect(err.issues[0]?.message, missing).toBe(S3_CREDENTIAL_REQUIRED_REASON);
+        expect(err.message, missing).toContain(`${missing}: ${S3_CREDENTIAL_REQUIRED_REASON}`);
+      }
+    });
+
+    it('aggregates all four when none are configured, in both schemas', () => {
+      for (const [scope, load, base] of [
+        ['server', loadServerEnv, serverWithoutR2({ STORAGE_DRIVER: 's3' })],
+        ['api', loadApiEnv, { ...validApi, STORAGE_DRIVER: 's3' }],
+      ] as const) {
+        let caught: unknown;
+        try {
+          load(base);
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught, scope).toBeInstanceOf(EnvValidationError);
+        const err = caught as EnvValidationError;
+        expect(err.scope, scope).toBe(scope);
+        expect(err.issues.map((issue) => issue.path).sort(), scope).toEqual(
+          [...S3_REQUIRED_KEYS].sort(),
+        );
+        expect(err.message, scope).toContain('4 problems');
+      }
+    });
+
+    it('treats an EMPTY R2_* value as missing rather than as a satisfied requirement', () => {
+      // This is the trap `optionalString` creates: '' becomes undefined, so a .env with
+      // `R2_BUCKET=` must still be refused under s3 instead of signing with an empty bucket.
+      for (const blank of ['', '   ']) {
+        const source = { ...validApi, ...validS3Storage, R2_BUCKET: blank };
+        expect(() => loadApiEnv(source), JSON.stringify(blank)).toThrow(
+          `R2_BUCKET: ${S3_CREDENTIAL_REQUIRED_REASON}`,
+        );
+      }
+    });
+
+    it('does NOT require any R2_* variable for the fs and memory drivers', () => {
+      for (const driver of ['fs', 'memory'] as const) {
+        const server = loadServerEnv(serverWithoutR2({ STORAGE_DRIVER: driver }));
+        expect(server.STORAGE_DRIVER, driver).toBe(driver);
+        expect(server.R2_ENDPOINT, driver).toBeUndefined();
+        const api = loadApiEnv({ ...validApi, STORAGE_DRIVER: driver });
+        expect(api.STORAGE_DRIVER, driver).toBe(driver);
+        expect(api.R2_BUCKET, driver).toBeUndefined();
+      }
+    });
+
+    it('still validates the SHAPE of an R2_* value even when the driver does not need it', () => {
+      // Making the keys optional must not make them lax: a malformed endpoint is an error whether
+      // or not s3 is selected, so switching the driver later cannot surface a new failure.
+      expect(() =>
+        loadApiEnv({ ...validApi, R2_ENDPOINT: 'acct.r2.cloudflarestorage.com' }),
+      ).toThrow(/R2_ENDPOINT/);
+      expect(() => loadApiEnv({ ...validApi, R2_ENDPOINT: 'ftp://acct.example' })).toThrow(
+        /R2_ENDPOINT/,
+      );
+      expect(() =>
+        loadApiEnv({ ...validApi, ...validS3Storage, R2_ENDPOINT: 'not a url' }),
+      ).toThrow(/R2_ENDPOINT/);
+    });
+  });
+
+  describe('empty string means unset', () => {
+    it('falls back to the default for STORAGE_FS_ROOT, R2_REGION and the byte ceilings', () => {
+      const env = loadApiEnv({
+        ...validApi,
+        STORAGE_FS_ROOT: '',
+        R2_REGION: '   ',
+        MAX_ASSET_BYTES: '',
+        MAX_SINK_UPLOAD_BYTES: '',
+      });
+      expect(env.STORAGE_FS_ROOT).toBe(DEFAULT_STORAGE_FS_ROOT);
+      expect(env.R2_REGION).toBe(DEFAULT_R2_REGION);
+      expect(env.MAX_ASSET_BYTES).toBe(MAX_ASSET_BYTES_CEILING);
+      expect(env.MAX_SINK_UPLOAD_BYTES).toBe(MAX_SINK_UPLOAD_BYTES_CEILING);
+    });
+
+    it('reads as unset for the optional secrets, exactly like the REDIS_URL precedent', () => {
+      const blank = {
+        STORAGE_SINK_SECRET: '',
+        R2_ENDPOINT: '',
+        R2_BUCKET: '  ',
+        R2_ACCESS_KEY_ID: '',
+        R2_SECRET_ACCESS_KEY: '',
+        REDIS_URL: '',
+      };
+      const env = loadApiEnv({ ...validApi, ...blank }) as Record<string, unknown>;
+      for (const key of Object.keys(blank)) {
+        expect(env[key], key).toBeUndefined();
+      }
+      // Precedent detail worth pinning: zod 4 omits a key that is ABSENT from the source, but a key
+      // that is PRESENT and empty survives as an own property holding `undefined`. Consumers must
+      // therefore test the value, not `in` / `Object.keys`, and the s3 refinement does exactly that.
+      expect(Object.keys(loadApiEnv({ ...validApi, ...blank }))).toEqual(
+        expect.arrayContaining(['REDIS_URL', 'R2_ENDPOINT']),
+      );
+      expect(Object.keys(loadApiEnv(validApi))).not.toEqual(
+        expect.arrayContaining(['REDIS_URL', 'R2_ENDPOINT']),
+      );
+    });
+
+    it('trims surrounding whitespace on the values it does keep', () => {
+      const env = loadApiEnv({
+        ...validApi,
+        STORAGE_FS_ROOT: ' /srv/veil/assets ',
+        R2_BUCKET: ' veilcommerce-assets ',
+        R2_REGION: ' enam ',
+      });
+      expect(env.STORAGE_FS_ROOT).toBe('/srv/veil/assets');
+      expect(env.R2_BUCKET).toBe('veilcommerce-assets');
+      expect(env.R2_REGION).toBe('enam');
+    });
+  });
+
+  describe('STORAGE_SINK_SECRET', () => {
+    it(`requires at least ${STORAGE_SINK_SECRET_MIN_LENGTH} characters when it is set at all`, () => {
+      const short = 'a'.repeat(STORAGE_SINK_SECRET_MIN_LENGTH - 1);
+      expect(() => loadApiEnv({ ...validApi, STORAGE_SINK_SECRET: short })).toThrow(
+        new RegExp(`STORAGE_SINK_SECRET: must be at least ${STORAGE_SINK_SECRET_MIN_LENGTH}`),
+      );
+      const exact = 'a'.repeat(STORAGE_SINK_SECRET_MIN_LENGTH);
+      expect(loadApiEnv({ ...validApi, STORAGE_SINK_SECRET: exact }).STORAGE_SINK_SECRET).toBe(
+        exact,
+      );
+      // Whitespace is trimmed BEFORE the length check, so padding cannot buy length.
+      expect(() => loadApiEnv({ ...validApi, STORAGE_SINK_SECRET: `  ${short}  ` })).toThrow(
+        /STORAGE_SINK_SECRET/,
+      );
+    });
+
+    it('is server-only in both lists, so neither logger can print it', () => {
+      expect(SERVER_ONLY_KEYS).toContain('STORAGE_SINK_SECRET');
+      expect(API_SERVER_ONLY_KEYS).toContain('STORAGE_SINK_SECRET');
+      const secret = `PLACEHOLDER_SINK_SECRET_${'0'.repeat(STORAGE_SINK_SECRET_MIN_LENGTH)}`;
+      const api = redactApiEnv(loadApiEnv({ ...validApi, STORAGE_SINK_SECRET: secret }));
+      const server = redactServerEnv(
+        loadServerEnv({ ...validServer, STORAGE_SINK_SECRET: secret }),
+      );
+      expect(api['STORAGE_SINK_SECRET']).toBe('[redacted]');
+      expect(server['STORAGE_SINK_SECRET']).toBe('[redacted]');
+      expect(JSON.stringify(api)).not.toContain(secret);
+      expect(JSON.stringify(server)).not.toContain(secret);
+    });
+  });
+
+  describe('byte ceilings', () => {
+    it('accepts 1..the hard ceiling and refuses anything above it', () => {
+      expect(loadApiEnv({ ...validApi, MAX_ASSET_BYTES: '1' }).MAX_ASSET_BYTES).toBe(1);
+      expect(
+        loadApiEnv({ ...validApi, MAX_ASSET_BYTES: String(MAX_ASSET_BYTES_CEILING) })
+          .MAX_ASSET_BYTES,
+      ).toBe(MAX_ASSET_BYTES_CEILING);
+      for (const bad of ['0', '-1', '1.5', 'lots', String(MAX_ASSET_BYTES_CEILING + 1)]) {
+        expect(() => loadApiEnv({ ...validApi, MAX_ASSET_BYTES: bad }), bad).toThrow(
+          /MAX_ASSET_BYTES/,
+        );
+      }
+    });
+
+    it('caps the dev-only sink at the ADR-0010 bridge limit, well below the asset ceiling', () => {
+      expect(MAX_SINK_UPLOAD_BYTES_CEILING).toBeLessThan(MAX_ASSET_BYTES_CEILING);
+      expect(loadApiEnv({ ...validApi, MAX_SINK_UPLOAD_BYTES: '1024' }).MAX_SINK_UPLOAD_BYTES).toBe(
+        1024,
+      );
+      expect(() =>
+        loadApiEnv({
+          ...validApi,
+          MAX_SINK_UPLOAD_BYTES: String(MAX_SINK_UPLOAD_BYTES_CEILING + 1),
+        }),
+      ).toThrow(/MAX_SINK_UPLOAD_BYTES/);
+      // The asset ceiling is not an acceptable sink limit: a 50 MiB body never fits the bridge.
+      expect(() =>
+        loadApiEnv({ ...validApi, MAX_SINK_UPLOAD_BYTES: String(MAX_ASSET_BYTES_CEILING) }),
+      ).toThrow(/MAX_SINK_UPLOAD_BYTES/);
+    });
+  });
+
+  describe('nonDurableStorageViolations / assertDurableStorage', () => {
+    it('allows a non-durable driver in local development and under vitest', () => {
+      for (const driver of ['memory', 'fs'] as const) {
+        expect(
+          nonDurableStorageViolations({
+            APP_ENV: 'local',
+            NODE_ENV: 'development',
+            STORAGE_DRIVER: driver,
+          }),
+          driver,
+        ).toEqual([]);
+        // CI runs with APP_ENV=sandbox on Vercel previews but NODE_ENV=test under vitest.
+        expect(
+          nonDurableStorageViolations({
+            APP_ENV: 'sandbox',
+            NODE_ENV: 'test',
+            STORAGE_DRIVER: driver,
+          }),
+          driver,
+        ).toEqual([]);
+      }
+    });
+
+    it('refuses a non-durable driver in sandbox and production, naming the variable and the fix', () => {
+      for (const appEnv of ['sandbox', 'production'] as const) {
+        for (const driver of ['memory', 'fs'] as const) {
+          const reasons = nonDurableStorageViolations({
+            APP_ENV: appEnv,
+            NODE_ENV: 'production',
+            STORAGE_DRIVER: driver,
+          });
+          expect(reasons, `${appEnv}/${driver}`).toHaveLength(1);
+          expect(reasons[0]).toContain(`STORAGE_DRIVER="${driver}"`);
+          expect(reasons[0]).toContain(NON_DURABLE_STORAGE_REFUSED_REASON);
+          expect(reasons[0]).toContain('STORAGE_DRIVER=s3');
+          expect(() =>
+            assertDurableStorage({
+              APP_ENV: appEnv,
+              NODE_ENV: 'production',
+              STORAGE_DRIVER: driver,
+            }),
+          ).toThrow(NonDurableStorageError);
+        }
+      }
+      // An absent NODE_ENV is not an escape hatch either.
+      expect(
+        nonDurableStorageViolations({ APP_ENV: 'production', STORAGE_DRIVER: 'fs' }),
+      ).toHaveLength(1);
+    });
+
+    it('never complains about the durable driver', () => {
+      for (const appEnv of ['local', 'sandbox', 'production'] as const) {
+        expect(
+          nonDurableStorageViolations({ APP_ENV: appEnv, STORAGE_DRIVER: 's3' }),
+          appEnv,
+        ).toEqual([]);
+        expect(() => assertDurableStorage({ APP_ENV: appEnv, STORAGE_DRIVER: 's3' })).not.toThrow();
+      }
+    });
+
+    it('is NOT applied by the loaders: a sandbox API still boots and fails per-route with 503', () => {
+      // M2 design §2.4: when storage is not configured the asset routes answer 503 while the rest of
+      // the API keeps working. A schema-level refusal would take the whole deployment down instead.
+      const env = loadApiEnv({ ...validApi, APP_ENV: 'sandbox', NODE_ENV: 'production' });
+      expect(env.STORAGE_DRIVER).toBe('fs');
+      expect(() => assertDurableStorage(env)).toThrow(NonDurableStorageError);
+    });
   });
 });
 
