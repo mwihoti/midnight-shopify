@@ -9,6 +9,10 @@ out/
 .turbo/
 *.tsbuildinfo
 
+# local private asset storage (ADR-0012): bytes written by the `fs` storage driver and the
+# dev-only upload sink. Merchant files, never committed.
+.veilcommerce/
+
 # tests
 coverage/
 playwright-report/
