@@ -18,6 +18,16 @@ describe('storefront paths', () => {
 
   it('encodes unexpected characters defensively', () => {
     expect(storePath('a b')).toBe('/s/a%20b');
+    expect(productPath('acme prints', 'a/b')).toBe('/s/acme%20prints/products/a%2Fb');
+  });
+
+  it('addresses a public product by slug only (no id, no file address)', () => {
+    // M2 gate: the public URL space contains no asset address and no product id. `productPath` is
+    // the only public product URL builder, and it is built from the two slugs alone.
+    const path = productPath('acme-prints', 'poster-a3');
+    expect(path).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i);
+    expect(path).not.toMatch(/\.(pdf|zip|epub|png|jpe?g|mp3|mp4|txt|md)$/i);
+    expect(path.startsWith(storePath('acme-prints'))).toBe(true);
   });
 });
 
