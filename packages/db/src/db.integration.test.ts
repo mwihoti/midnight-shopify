@@ -22,17 +22,25 @@ import {
   type Tx,
   UNRESTRICTED_LOGIN_MESSAGE,
   withPublicScope,
+  withPublicStoreScope,
   withServiceScope,
   withStoreScope,
   withUserScope,
 } from './client.js';
 import { loadDatabaseUrl } from './env.js';
-import { RLS_TABLES, TABLE_NAMES } from './index.js';
+import { RLS_TABLES, TABLE_NAMES, TENANT_TABLES } from './index.js';
 import { runMigrations } from './migrator.js';
 import { loginUrl, provisionLoginRoles } from './provisioning.js';
 import { accountsRepository } from './repositories/accounts.js';
+import { auditEventsRepository } from './repositories/audit-events.js';
 import { organizationsRepository } from './repositories/organizations.js';
-import { productsRepository } from './repositories/products.js';
+import { productAssetsRepository } from './repositories/product-assets.js';
+import {
+  ALLOWED_PRODUCT_TRANSITIONS,
+  canChangeProductSlug,
+  productsRepository,
+} from './repositories/products.js';
+import { publicCatalogRepository } from './repositories/public-catalog.js';
 import { sessionsRepository } from './repositories/sessions.js';
 import {
   ALLOWED_STORE_TRANSITIONS,
@@ -43,6 +51,39 @@ import * as schema from './schema/index.js';
 import { runSeed, SEED, SEED_UUIDS } from './seeding.js';
 
 const adminUrl = loadDatabaseUrl({ allowDefault: true });
+
+/**
+ * Safety net (M2): this suite CREATEs and DROPs databases WITH (FORCE) on whatever `DATABASE_URL`
+ * resolves to, and until M2 it had no guard at all - unlike apps/api/src/v1.integration.test.ts,
+ * whose hosted-URL check this mirrors and then tightens to "loopback or nothing".
+ * `DATABASE_URL_NEON`, `DATABASE_URL_NEON_DIRECT` and `DATABASE_URL_NEON_API` point at the hosted
+ * Neon database and must never be copied into `DATABASE_URL` for a test run.
+ */
+function assertLocalDatabaseUrl(url: string): void {
+  const where = '[@veilcommerce/db db.integration.test]';
+  if (/neon\.tech|vercel|supabase\.co/i.test(url)) {
+    throw new Error(
+      `${where} DATABASE_URL points at a hosted Postgres; this suite CREATEs and DROPs databases and only ever runs against the local Docker service (infra/docker-compose.yml). Never copy DATABASE_URL_NEON* into DATABASE_URL.`,
+    );
+  }
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    throw new Error(`${where} DATABASE_URL is not a parseable URL.`);
+  }
+  // Strip the brackets postgres://[::1]:5432/... keeps in some forms.
+  const bare = host.replace(/^\[|\]$/g, '');
+  const loopback = bare === 'localhost' || bare === '::1' || /^127\.\d+\.\d+\.\d+$/.test(bare);
+  if (!loopback) {
+    throw new Error(
+      `${where} DATABASE_URL host ${JSON.stringify(bare)} is not loopback; this suite CREATEs and DROPs databases and only ever runs against the local Docker service (infra/docker-compose.yml). Start it with: docker compose -f infra/docker-compose.yml up -d postgres`,
+    );
+  }
+}
+
+assertLocalDatabaseUrl(adminUrl);
+
 const testDbName = `veilcommerce_test_${randomBytes(4).toString('hex')}`;
 
 async function probe(url: string): Promise<boolean> {
@@ -150,7 +191,7 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
 
   it('applies every migration from scratch and creates the plan s4 tables', async () => {
     const result = await runMigrations(handle);
-    expect(result.applied).toBe(6);
+    expect(result.applied).toBe(7);
 
     const rows = await handle.db.execute<{ table_name: string }>(
       sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`,
@@ -160,7 +201,7 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
 
   it('is idempotent: re-running migrations is a no-op', async () => {
     const result = await runMigrations(handle);
-    expect(result.applied).toBe(6);
+    expect(result.applied).toBe(7);
   });
 
   // -------------------------------------------------------------------------
@@ -578,7 +619,7 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
       allProducts: await scope.tx.select().from(schema.products),
     }));
     expect(seenFromA.store?.slug).toBe('demo-prints');
-    expect(seenFromA.products.map((p) => p.slug)).toEqual([SEED.productSlug]);
+    expect(seenFromA.products.items.map((p) => p.slug)).toEqual([SEED.productSlug]);
     expect(seenFromA.allStores.map((s) => s.id)).toEqual([A]);
     expect(seenFromA.allProducts.every((p) => p.storeId === A)).toBe(true);
 
@@ -1543,5 +1584,902 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
     await expect(withPublicScope(worker, async () => 1)).rejects.toSatisfy(
       (e: unknown) => pgCode(e) === '42501',
     );
+  });
+
+  // -------------------------------------------------------------------------
+  // M2 (drizzle/0006 + the catalogue repositories): product CRUD, the upload quarantine state
+  // machine, version allocation under concurrency and the public-catalogue scope.
+  //
+  // These run last, after the assertions that pin the seeded catalogue of store A
+  // ('RLS: the app role only sees and writes the scoped store' expects exactly the seeded product),
+  // because they add products to A.
+  // -------------------------------------------------------------------------
+  /**
+   * Every tenant table a storefront transaction must not touch: `TENANT_TABLES` minus `stores`
+   * (a published store row is public data) and `products` (the catalogue itself). The first seven
+   * are the set M2_DESIGN section 5.2 names; the last four were added because the rule is "the
+   * storefront scope reads the catalogue and nothing else" - see the 0006 header.
+   */
+  const RESTRICTED_TABLES = [...TENANT_TABLES]
+    .filter((t) => t !== 'stores' && t !== 'products')
+    .sort();
+  /** Set by the CRUD test and reused by the publish / asset / storefront tests below. */
+  let widgetId = '';
+  let draftOnlyId = '';
+
+  it('0006: asset_state, the nullable upload columns, the (product_id, state) index, veilcommerce_scope_kind and the RESTRICTIVE public-catalogue policies all exist', async () => {
+    const labels = await handle.db.execute<{ enumlabel: string }>(
+      sql`SELECT e.enumlabel FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'asset_state' ORDER BY e.enumsortorder`,
+    );
+    expect(labels.map((r) => r.enumlabel)).toEqual([...schema.ASSET_STATES]);
+
+    const columns = await handle.db.execute<{
+      column_name: string;
+      is_nullable: string;
+      comment: string | null;
+    }>(
+      sql`SELECT c.column_name, c.is_nullable,
+                 col_description(format('%I.%I', c.table_schema, c.table_name)::regclass, c.ordinal_position) AS comment
+          FROM information_schema.columns c
+          WHERE c.table_schema = 'public' AND c.table_name = 'product_assets'
+            AND c.column_name IN ('state', 'quarantine_reason', 'intent_expires_at', 'verified_at', 'updated_at', 'content_hash', 'size_bytes')
+          ORDER BY c.column_name`,
+    );
+    expect(columns.map((c) => [c.column_name, c.is_nullable])).toEqual([
+      // content_hash / size_bytes became nullable: they are unknown while an upload is pending.
+      ['content_hash', 'YES'],
+      ['intent_expires_at', 'YES'],
+      ['quarantine_reason', 'YES'],
+      ['size_bytes', 'YES'],
+      ['state', 'NO'],
+      ['updated_at', 'NO'],
+      ['verified_at', 'YES'],
+    ]);
+    expect(columns.find((c) => c.column_name === 'state')?.comment).toMatch(/NOT malware scanning/);
+    expect(columns.find((c) => c.column_name === 'quarantine_reason')?.comment).toMatch(
+      /Never raw bytes/,
+    );
+
+    const indexes = await handle.db.execute<{ indexname: string }>(
+      sql`SELECT indexname FROM pg_indexes WHERE tablename = 'product_assets' ORDER BY 1`,
+    );
+    expect(indexes.map((i) => i.indexname)).toContain('product_assets_product_state_idx');
+
+    // The migration backfilled the pre-M2 rows instead of leaving them `pending`, which would have
+    // silently made the seeded published product unpublishable.
+    const seeded = await withServiceScope(handle, async ({ tx }) => {
+      const [row] = await tx
+        .select()
+        .from(schema.productAssets)
+        .where(sql`id = ${SEED_UUIDS.assetPdfV1}`);
+      return row;
+    });
+    expect(seeded?.state).toBe('verified');
+    expect(seeded?.verifiedAt).toBeInstanceOf(Date);
+
+    // Drizzle snapshots do not record RLS at all, so `drizzle-kit generate` can never notice a
+    // dropped or changed policy: these assertions are the only regression guard there is.
+    const restrictive = await handle.db.execute<{
+      tablename: string;
+      policyname: string;
+      cmd: string;
+      permissive: string;
+      roles: string;
+      qual: string | null;
+      with_check: string | null;
+    }>(
+      sql`SELECT tablename, policyname, cmd, permissive, roles::text AS roles, qual, with_check
+          FROM pg_policies WHERE policyname LIKE '%_not_public_catalog' ORDER BY tablename`,
+    );
+    expect(restrictive.map((p) => p.tablename)).toEqual(RESTRICTED_TABLES);
+    for (const policy of restrictive) {
+      expect([policy.policyname, policy.permissive, policy.cmd, policy.roles]).toEqual([
+        `${policy.tablename}_not_public_catalog`,
+        'RESTRICTIVE',
+        'ALL',
+        '{veilcommerce_app}',
+      ]);
+      // Both halves present and identical: a restrictive FOR ALL policy with only USING would let
+      // a storefront transaction WRITE the table it cannot read.
+      expect(policy.qual).toMatch(/veilcommerce_scope_kind\(\) <> 'public_catalog'/);
+      expect(policy.with_check).toEqual(policy.qual);
+    }
+    // products deliberately has no restrictive policy: the storefront must read it.
+    expect(
+      await handle.db.execute<{ policyname: string }>(
+        sql`SELECT policyname FROM pg_policies WHERE tablename = 'products' ORDER BY 1`,
+      ),
+    ).toEqual([{ policyname: 'products_tenant_isolation' }]);
+
+    const auditPolicies = await handle.db.execute<{ policyname: string; cmd: string }>(
+      sql`SELECT policyname, cmd FROM pg_policies WHERE tablename = 'audit_events' ORDER BY policyname`,
+    );
+    expect(auditPolicies).toEqual([
+      { policyname: 'audit_events_not_public_catalog', cmd: 'ALL' },
+      { policyname: 'audit_events_org_member_insert', cmd: 'INSERT' },
+      { policyname: 'audit_events_tenant_isolation', cmd: 'ALL' },
+    ]);
+
+    // The third and fourth SECURITY DEFINER functions, held to the same shape as the two from 0005:
+    // STABLE, a pinned search_path, EXECUTE for the two documented roles and for nobody else. A
+    // SECURITY DEFINER function left executable by PUBLIC is a cross-tenant read with extra steps.
+    const definers = await handle.db.execute<{
+      proname: string;
+      prosecdef: boolean;
+      provolatile: string;
+      proconfig: string[] | null;
+      app_exec: boolean;
+      service_exec: boolean;
+      public_exec: boolean;
+      comment: string | null;
+    }>(
+      sql`SELECT p.proname, p.prosecdef, p.provolatile, p.proconfig,
+                 has_function_privilege('veilcommerce_app', p.oid, 'EXECUTE') AS app_exec,
+                 has_function_privilege('veilcommerce_service', p.oid, 'EXECUTE') AS service_exec,
+                 has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
+                 obj_description(p.oid, 'pg_proc') AS comment
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public'
+            AND p.proname IN ('veilcommerce_scope_kind', 'veilcommerce_published_asset_metadata')
+          ORDER BY p.proname`,
+    );
+    expect(definers.map((f) => f.proname)).toEqual([
+      'veilcommerce_published_asset_metadata',
+      'veilcommerce_scope_kind',
+    ]);
+    for (const fn of definers) {
+      expect([
+        fn.proname,
+        fn.prosecdef,
+        fn.provolatile,
+        fn.app_exec,
+        fn.service_exec,
+        fn.public_exec,
+      ]).toEqual([fn.proname, true, 's', true, true, false]);
+      expect(fn.proconfig, fn.proname).toEqual(['search_path=public, pg_temp']);
+      expect(fn.comment, fn.proname).toMatch(/SECURITY DEFINER/);
+    }
+
+    // The buyer-visible projection of section 5.2.1. Its RETURNS TABLE list is the enforcement
+    // point for "never object_key": a caller cannot ask for a column the function does not declare,
+    // so widening it is a schema change that fails this assertion rather than a quiet leak.
+    const [projection] = await handle.db.execute<{
+      result: string;
+      args: string;
+      prosrc: string;
+    }>(
+      sql`SELECT pg_get_function_result(p.oid) AS result,
+                 pg_get_function_arguments(p.oid) AS args,
+                 p.prosrc
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'veilcommerce_published_asset_metadata'`,
+    );
+    expect(projection?.args).toBe('p_store_id uuid, p_product_id uuid');
+    expect(projection?.result).toBe('TABLE(file_name text, size_bytes bigint, content_type text)');
+    expect(projection?.prosrc).not.toMatch(/object_key|content_hash/);
+    // SECURITY DEFINER means the arguments are not authority: the scope decides the tenant.
+    expect(projection?.prosrc).toMatch(/veilcommerce_current_store_id\(\)/);
+
+    // withStoreScope sets the kind explicitly, so no policy decision ever rests on a NULL.
+    const kinds = await Promise.all([
+      withStoreScope(handle, A, async ({ tx }) => {
+        const [row] = await tx.execute<{ kind: string | null }>(
+          sql`SELECT veilcommerce_scope_kind() AS kind`,
+        );
+        return row?.kind ?? null;
+      }),
+      withPublicStoreScope(handle, A, async ({ tx }) => {
+        const [row] = await tx.execute<{ kind: string | null }>(
+          sql`SELECT veilcommerce_scope_kind() AS kind`,
+        );
+        return row?.kind ?? null;
+      }),
+      withPublicScope(handle, async ({ tx }) => {
+        const [row] = await tx.execute<{ kind: string | null }>(
+          sql`SELECT veilcommerce_scope_kind() AS kind`,
+        );
+        return row?.kind ?? null;
+      }),
+    ]);
+    expect(kinds).toEqual(['tenant', 'public_catalog', null]);
+  });
+
+  it('M2 products: currency comes from the scoped store, duplicate slugs CONFLICT, CHECK violations are VALIDATION_FAILED, another tenant sees nothing', async () => {
+    const created = await withStoreScope(handle, A, (scope) =>
+      productsRepository.create(scope, {
+        slug: 'm2-widget',
+        title: 'M2 widget',
+        description: 'plain text only',
+        priceMinor: 1234n,
+      }),
+    );
+    widgetId = created.id;
+    expect(created).toMatchObject({
+      slug: 'm2-widget',
+      status: 'draft',
+      // Never supplied by the caller: NewProductInput has no `currency` field at all.
+      currency: 'USD',
+      priceMinor: 1234n,
+      publishedAt: null,
+      storeId: A,
+    });
+
+    // Before M2 `create` did not call translatePgError, so this was an unmapped 23505 -> HTTP 500.
+    await expect(
+      withStoreScope(handle, A, (scope) =>
+        productsRepository.create(scope, {
+          slug: 'm2-widget',
+          title: 'duplicate',
+          priceMinor: 1n,
+        }),
+      ),
+    ).rejects.toSatisfy(appError('CONFLICT', { field: 'slug' }));
+
+    // ...and 23514 was unmapped too. The API validates price in zod, so this is a backstop.
+    await expect(
+      withStoreScope(handle, A, (scope) =>
+        productsRepository.create(scope, {
+          slug: 'm2-negative',
+          title: 'negative',
+          priceMinor: -1n,
+        }),
+      ),
+    ).rejects.toSatisfy(appError('VALIDATION_FAILED', { field: 'priceMinor' }));
+
+    // The same slug in another store is fine (unique is per store, not global).
+    const otherTenant = await withStoreScope(handle, B, (scope) =>
+      productsRepository.create(scope, { slug: 'm2-widget', title: 'B widget', priceMinor: 50n }),
+    );
+    expect(otherTenant.storeId).toBe(B);
+
+    // A product of store A is simply not there for store B: null, never an error, never a leak.
+    const fromB = await withStoreScope(handle, B, async (scope) => ({
+      byId: await productsRepository.getById(scope, widgetId),
+      updated: await productsRepository.update(scope, widgetId, { title: 'hijacked' }),
+      transitioned: await productsRepository.transition(scope, widgetId, 'published'),
+      verifiedAssets: await productsRepository.countVerifiedAssets(scope, widgetId),
+    }));
+    expect(fromB).toEqual({
+      byId: null,
+      updated: null,
+      transitioned: null,
+      verifiedAssets: 0,
+    });
+
+    // Field update, and the slug is still free to change while the product has never been published.
+    const edited = await withStoreScope(handle, A, (scope) =>
+      productsRepository.update(scope, widgetId, {
+        title: 'M2 widget (edited)',
+        priceMinor: 999n,
+        slug: 'm2-widget-renamed',
+      }),
+    );
+    expect(edited).toMatchObject({
+      title: 'M2 widget (edited)',
+      priceMinor: 999n,
+      slug: 'm2-widget-renamed',
+      currency: 'USD',
+    });
+    expect(canChangeProductSlug(edited?.publishedAt ?? null)).toBe(true);
+    // An empty patch is a no-op, not an UPDATE.
+    expect(
+      await withStoreScope(handle, A, (scope) => productsRepository.update(scope, widgetId, {})),
+    ).toMatchObject({ title: 'M2 widget (edited)' });
+  });
+
+  it('M2 products: keyset pagination on (created_at, id) with a status filter, and a rejected cursor', async () => {
+    const draft = await withStoreScope(handle, A, (scope) =>
+      productsRepository.create(scope, {
+        slug: 'm2-draft-only',
+        title: 'Draft only',
+        priceMinor: 1n,
+      }),
+    );
+    draftOnlyId = draft.id;
+
+    const page1 = await withStoreScope(handle, A, (scope) =>
+      productsRepository.list(scope, { limit: 2 }),
+    );
+    expect(page1.items).toHaveLength(2);
+    expect(page1.nextCursor).toEqual(expect.any(String));
+    const page2 = await withStoreScope(handle, A, (scope) =>
+      productsRepository.list(scope, { limit: 2, cursor: page1.nextCursor }),
+    );
+    // Three products in store A by now: the seeded one, m2-widget-renamed and m2-draft-only.
+    expect(page2.items).toHaveLength(1);
+    expect(page2.nextCursor).toBeNull();
+    const slugs = [...page1.items, ...page2.items].map((p) => p.slug);
+    expect(new Set(slugs).size).toBe(3);
+    expect(slugs).toContain('m2-draft-only');
+
+    const published = await withStoreScope(handle, A, (scope) =>
+      productsRepository.list(scope, { status: 'published' }),
+    );
+    expect(published.items.map((p) => p.slug)).toEqual([SEED.productSlug]);
+
+    // A limit above the maximum is clamped rather than honoured.
+    const clamped = await withStoreScope(handle, A, (scope) =>
+      productsRepository.list(scope, { limit: 10_000 }),
+    );
+    expect(clamped.items).toHaveLength(3);
+
+    await expect(
+      withStoreScope(handle, A, (scope) =>
+        productsRepository.list(scope, { cursor: 'not-a-cursor' }),
+      ),
+    ).rejects.toSatisfy(appError('VALIDATION_FAILED', { field: 'cursor' }));
+  });
+
+  it('M2 assets: pending -> verified | quarantined, no exit from quarantined, a verified file is never deleted', async () => {
+    const intent = async (fileName: string) =>
+      withStoreScope(handle, A, async (scope) => {
+        const version = await productAssetsRepository.nextVersion(scope, widgetId);
+        if (version === null) throw new Error('product not visible');
+        return productAssetsRepository.createPending(scope, {
+          productId: widgetId,
+          objectKey: `stores/${A}/products/${widgetId}/assets/${fileName}/v${version}/${fileName}`,
+          version,
+          fileName,
+          contentType: 'application/pdf',
+          intentExpiresAt: FAR_FUTURE,
+        });
+      });
+
+    const pending = await intent('first.pdf');
+    expect(pending).toMatchObject({
+      state: 'pending',
+      version: 1,
+      contentHash: null,
+      sizeBytes: null,
+      verifiedAt: null,
+      quarantineReason: null,
+    });
+    expect(pending?.intentExpiresAt).toBeInstanceOf(Date);
+    const pendingId = pending?.id ?? '';
+
+    // A pending upload does not count towards publishing.
+    expect(
+      await withStoreScope(handle, A, (scope) =>
+        productsRepository.countVerifiedAssets(scope, widgetId),
+      ),
+    ).toBe(0);
+
+    const verified = await withStoreScope(handle, A, (scope) =>
+      productAssetsRepository.markVerified(scope, pendingId, {
+        contentHash: SHA256_EMPTY,
+        sizeBytes: 2048n,
+      }),
+    );
+    expect(verified).toMatchObject({
+      state: 'verified',
+      contentHash: SHA256_EMPTY,
+      sizeBytes: 2048n,
+      intentExpiresAt: null,
+      quarantineReason: null,
+    });
+    expect(verified?.verifiedAt).toBeInstanceOf(Date);
+
+    // Verifying twice is a state error, not a silent overwrite of an immutable version.
+    await expect(
+      withStoreScope(handle, A, (scope) =>
+        productAssetsRepository.markVerified(scope, pendingId, {
+          contentHash: SHA256_EMPTY,
+          sizeBytes: 1n,
+        }),
+      ),
+    ).rejects.toSatisfy(appError('INVALID_STATE_TRANSITION', { from: 'verified', to: 'verified' }));
+    // ...and a verified file can never be deleted: order_items freeze the version they sold.
+    await expect(
+      withStoreScope(handle, A, (scope) => productAssetsRepository.deleteById(scope, pendingId)),
+    ).rejects.toSatisfy(appError('INVALID_STATE_TRANSITION', { from: 'verified', to: 'deleted' }));
+
+    // A failed verification: the row stays with a machine-readable reason, the version is burned.
+    const bad = await intent('fake.pdf');
+    const quarantined = await withStoreScope(handle, A, (scope) =>
+      productAssetsRepository.markQuarantined(scope, bad?.id ?? '', 'signature_mismatch'),
+    );
+    expect(quarantined).toMatchObject({
+      state: 'quarantined',
+      quarantineReason: 'signature_mismatch',
+      contentHash: null,
+      verifiedAt: null,
+    });
+    expect(quarantined?.version).toBe(2);
+    // There is no transition out of quarantined in M2.
+    await expect(
+      withStoreScope(handle, A, (scope) =>
+        productAssetsRepository.markVerified(scope, quarantined?.id ?? '', {
+          contentHash: SHA256_EMPTY,
+          sizeBytes: 1n,
+        }),
+      ),
+    ).rejects.toSatisfy(
+      appError('INVALID_STATE_TRANSITION', { from: 'quarantined', to: 'verified' }),
+    );
+    // Versions are monotonic but not gapless: the quarantined v2 burned its number, so the next
+    // intent is v3 even though only one asset is usable.
+    const abandoned = await intent('abandoned.pdf');
+    expect(abandoned?.version).toBe(3);
+
+    // A quarantined row may be cleaned up, and so may an abandoned pending one. Deleting a row does
+    // free its number again - the no-reuse guarantee only holds while the row is kept.
+    for (const id of [quarantined?.id ?? '', abandoned?.id ?? '']) {
+      expect(
+        await withStoreScope(handle, A, (scope) => productAssetsRepository.deleteById(scope, id)),
+      ).toBe(true);
+    }
+    expect(
+      await withStoreScope(handle, A, (scope) =>
+        productAssetsRepository.nextVersion(scope, widgetId),
+      ),
+    ).toBe(2);
+
+    // Another tenant's asset id is simply not there.
+    const fromB = await withStoreScope(handle, B, async (scope) => ({
+      byId: await productAssetsRepository.getById(scope, pendingId),
+      list: await productAssetsRepository.listForProduct(scope, widgetId),
+      deleted: await productAssetsRepository.deleteById(scope, pendingId),
+      verified: await productAssetsRepository.markVerified(scope, pendingId, {
+        contentHash: SHA256_EMPTY,
+        sizeBytes: 1n,
+      }),
+      nextVersion: await productAssetsRepository.nextVersion(scope, widgetId),
+    }));
+    expect(fromB).toEqual({
+      byId: null,
+      list: [],
+      deleted: false,
+      verified: null,
+      nextVersion: null,
+    });
+
+    // The CHECKs behind the state machine, probed directly under the service role.
+    await withRollback(handle, async (tx) => {
+      const base = {
+        storeId: A,
+        productId: widgetId,
+        objectKey: 'probe/key',
+        version: 90,
+        fileName: 'probe.pdf',
+      };
+      // verified without a hash / size
+      await expect(
+        tx.transaction((sp) =>
+          sp.insert(schema.productAssets).values({ ...base, state: 'verified' }),
+        ),
+      ).rejects.toSatisfy((e: unknown) => pgCode(e) === '23514');
+      // a quarantine reason on a row that is not quarantined
+      await expect(
+        tx.transaction((sp) =>
+          sp
+            .insert(schema.productAssets)
+            .values({ ...base, state: 'pending', quarantineReason: 'signature_mismatch' }),
+        ),
+      ).rejects.toSatisfy((e: unknown) => pgCode(e) === '23514');
+      // a malformed digest is still refused now that content_hash is nullable
+      await expect(
+        tx.transaction((sp) =>
+          sp
+            .insert(schema.productAssets)
+            .values({ ...base, state: 'pending', contentHash: 'not-a-sha256' }),
+        ),
+      ).rejects.toSatisfy((e: unknown) => pgCode(e) === '23514');
+      // ...and a NULL digest on a pending row is fine, which is the whole point of the change
+      await tx.insert(schema.productAssets).values({ ...base, state: 'pending' });
+    });
+  });
+
+  it('M2 assets: two concurrent version allocations both succeed with distinct versions (row lock on the product)', async () => {
+    const product = await withStoreScope(handle, A, (scope) =>
+      productsRepository.create(scope, { slug: 'm2-concurrent', title: 'Race', priceMinor: 1n }),
+    );
+    const allocate = (n: number) =>
+      withStoreScope(handle, A, async (scope) => {
+        const version = await productAssetsRepository.nextVersion(scope, product.id);
+        if (version === null) throw new Error('product not visible');
+        const row = await productAssetsRepository.createPending(scope, {
+          productId: product.id,
+          objectKey: `stores/${A}/products/${product.id}/assets/race-${n}/v${version}/race.pdf`,
+          version,
+          fileName: `race-${n}.pdf`,
+          contentType: 'application/pdf',
+          intentExpiresAt: FAR_FUTURE,
+        });
+        return row?.version ?? null;
+      });
+
+    // Without `SELECT ... FOR UPDATE` on the product both transactions read the same max(version)
+    // and the loser dies on product_assets_product_id_version_unique (23505).
+    const versions = await Promise.all([allocate(1), allocate(2)]);
+    expect(versions.every((v) => typeof v === 'number')).toBe(true);
+    expect(new Set(versions).size).toBe(2);
+    expect([...versions].sort()).toEqual([1, 2]);
+  });
+
+  it('M2 publish guard: publishing needs a verified asset, the slug freezes on first publish, archived restores to draft only', async () => {
+    expect(ALLOWED_PRODUCT_TRANSITIONS).toEqual({
+      draft: ['published', 'archived'],
+      published: ['draft', 'archived'],
+      archived: ['draft'],
+    });
+
+    // m2-draft-only has no assets at all.
+    await expect(
+      withStoreScope(handle, A, (scope) =>
+        productsRepository.transition(scope, draftOnlyId, 'published'),
+      ),
+    ).rejects.toSatisfy(
+      appError('UNPROCESSABLE', { field: 'status', reason: 'verified_asset_required' }),
+    );
+    expect(
+      (await withStoreScope(handle, A, (scope) => productsRepository.getById(scope, draftOnlyId)))
+        ?.status,
+    ).toBe('draft');
+
+    // m2-widget-renamed has one verified asset from the test above.
+    expect(
+      await withStoreScope(handle, A, (scope) =>
+        productsRepository.countVerifiedAssets(scope, widgetId),
+      ),
+    ).toBe(1);
+    const published = await withStoreScope(handle, A, (scope) =>
+      productsRepository.transition(scope, widgetId, 'published'),
+    );
+    expect(published?.status).toBe('published');
+    expect(published?.publishedAt).toBeInstanceOf(Date);
+    const firstPublishedAt = published?.publishedAt;
+
+    // The slug is fixed for good from the first publish, exactly like a store's.
+    await expect(
+      withStoreScope(handle, A, (scope) =>
+        productsRepository.update(scope, widgetId, { slug: 'm2-widget-again' }),
+      ),
+    ).rejects.toSatisfy(
+      appError('INVALID_STATE_TRANSITION', { field: 'slug', reason: 'published_before' }),
+    );
+    // Repeating the same slug is not a change, so it is accepted.
+    expect(
+      await withStoreScope(handle, A, (scope) =>
+        productsRepository.update(scope, widgetId, { slug: 'm2-widget-renamed' }),
+      ),
+    ).toMatchObject({ slug: 'm2-widget-renamed' });
+
+    // Asking for the current status again is a no-op, not an error.
+    expect(
+      (
+        await withStoreScope(handle, A, (scope) =>
+          productsRepository.transition(scope, widgetId, 'published'),
+        )
+      )?.status,
+    ).toBe('published');
+
+    const unpublished = await withStoreScope(handle, A, (scope) =>
+      productsRepository.transition(scope, widgetId, 'draft'),
+    );
+    expect(unpublished?.publishedAt).toEqual(firstPublishedAt);
+    const archived = await withStoreScope(handle, A, (scope) =>
+      productsRepository.transition(scope, widgetId, 'archived'),
+    );
+    expect(archived?.status).toBe('archived');
+    await expect(
+      withStoreScope(handle, A, (scope) =>
+        productsRepository.transition(scope, widgetId, 'published'),
+      ),
+    ).rejects.toSatisfy(
+      appError('INVALID_STATE_TRANSITION', { field: 'status', from: 'archived', to: 'published' }),
+    );
+    // archived -> draft -> published, and published_at is still the first one.
+    await withStoreScope(handle, A, (scope) =>
+      productsRepository.transition(scope, widgetId, 'draft'),
+    );
+    const republished = await withStoreScope(handle, A, (scope) =>
+      productsRepository.transition(scope, widgetId, 'published'),
+    );
+    expect(republished?.publishedAt).toEqual(firstPublishedAt);
+  });
+
+  it('M2 storefront: a public-catalogue scope sees published products and ZERO product_assets rows, while a store scope on the same store sees them', async () => {
+    const merchantView = await withStoreScope(handle, A, async (scope) => ({
+      assets: await productAssetsRepository.listForProduct(scope, widgetId),
+      allAssets: await scope.tx.select().from(schema.productAssets),
+      products: await productsRepository.list(scope),
+    }));
+    // The merchant really can see the object keys; that is what the storefront must not.
+    expect(merchantView.assets).toHaveLength(1);
+    expect(merchantView.assets[0]?.objectKey).toContain(`stores/${A}/products/${widgetId}/`);
+    expect(merchantView.allAssets.length).toBeGreaterThanOrEqual(2);
+    // Four products in store A by now: the seeded one and m2-widget-renamed published,
+    // m2-draft-only and m2-concurrent still draft.
+    expect(merchantView.products.items.map((p) => `${p.slug}:${p.status}`).sort()).toEqual([
+      'm2-concurrent:draft',
+      'm2-draft-only:draft',
+      'm2-widget-renamed:published',
+      `${SEED.productSlug}:published`,
+    ]);
+
+    const buyerView = await withPublicStoreScope(handle, A, async (scope) => ({
+      list: await publicCatalogRepository.listPublishedProducts(scope),
+      bySlug: await publicCatalogRepository.getPublishedProductBySlug(scope, 'm2-widget-renamed'),
+      draftBySlug: await publicCatalogRepository.getPublishedProductBySlug(scope, 'm2-draft-only'),
+      unknownBySlug: await publicCatalogRepository.getPublishedProductBySlug(
+        scope,
+        'no-such-thing',
+      ),
+      cart: await publicCatalogRepository.listPublishedForCart(scope, [
+        'm2-widget-renamed',
+        'm2-draft-only',
+        'm2-widget-renamed',
+      ]),
+      // The decisive assertion: the whole table is gone, not merely unselected.
+      rawAssets: await scope.tx.select().from(schema.productAssets),
+      // ...and yet, in the SAME transaction, the three buyer-visible columns are reachable through
+      // the SECURITY DEFINER projection of section 5.2.1. That is the whole point: the storefront
+      // never needs a tenant scope, so the restrictive policy above is not merely advisory.
+      assetMetadata: await publicCatalogRepository.listPublishedAssetMetadata(scope, widgetId),
+      rawOrders: await scope.tx.select().from(schema.orders),
+      rawOrderItems: await scope.tx.select().from(schema.orderItems),
+      rawPaymentAccounts: await scope.tx.select().from(schema.paymentAccounts),
+      rawPaymentAttempts: await scope.tx.select().from(schema.paymentAttempts),
+      rawEntitlements: await scope.tx.select().from(schema.entitlements),
+      rawDownloadTokens: await scope.tx.select().from(schema.downloadTokens),
+      // A raw product read is NOT status-filtered by RLS - that is the repository's job - so this
+      // documents exactly how much the restrictive policy does and does not cover.
+      rawProducts: await scope.tx.select().from(schema.products),
+    }));
+    expect(buyerView.rawAssets).toEqual([]);
+    expect(buyerView.assetMetadata).toEqual([
+      { fileName: 'first.pdf', sizeBytes: 2048n, contentType: 'application/pdf' },
+    ]);
+    expect(buyerView.rawOrders).toEqual([]);
+    expect(buyerView.rawOrderItems).toEqual([]);
+    expect(buyerView.rawPaymentAccounts).toEqual([]);
+    expect(buyerView.rawPaymentAttempts).toEqual([]);
+    expect(buyerView.rawEntitlements).toEqual([]);
+    expect(buyerView.rawDownloadTokens).toEqual([]);
+    expect(buyerView.rawProducts).toHaveLength(merchantView.products.items.length);
+
+    // Published only, and no ids of any kind in the projection.
+    expect(buyerView.list.items.map((p) => p.slug).sort()).toEqual(
+      ['m2-widget-renamed', SEED.productSlug].sort(),
+    );
+    for (const item of buyerView.list.items) {
+      expect(item).not.toHaveProperty('id');
+      expect(item).not.toHaveProperty('storeId');
+      expect(item).not.toHaveProperty('status');
+    }
+    expect(buyerView.bySlug).toMatchObject({ slug: 'm2-widget-renamed', currency: 'USD' });
+    // Draft, archived and unknown are all the same answer, so existence does not leak.
+    expect(buyerView.draftBySlug).toBeNull();
+    expect(buyerView.unknownBySlug).toBeNull();
+    // The cart quote never sees an unpublished line, and duplicates collapse.
+    expect(buyerView.cart.map((p) => p.slug)).toEqual(['m2-widget-renamed']);
+
+    // The storefront scope cannot write the tables it cannot read either (WITH CHECK).
+    await expect(
+      withPublicStoreScope(handle, A, (scope) =>
+        scope.tx.insert(schema.productAssets).values({
+          storeId: A,
+          productId: widgetId,
+          objectKey: 'smuggled/key',
+          version: 99,
+          fileName: 'smuggled.pdf',
+        }),
+      ),
+    ).rejects.toSatisfy((e: unknown) => pgCode(e) === '42501');
+    // ...and it is still pinned to one tenant: store B's catalogue is invisible from store A's.
+    const crossTenant = await withPublicStoreScope(handle, A, (scope) =>
+      publicCatalogRepository.listPublishedForCart(scope, ['m2-widget']),
+    );
+    expect(crossTenant).toEqual([]);
+
+    // The single-product read carries `id` so the asset projection can be keyed on it - the same
+    // server-side bridge `PublicStoreRow.id` is, and the DTO mapper must strip it just as hard.
+    expect(buyerView.bySlug?.id).toMatch(/^[0-9a-f-]{36}$/);
+
+    await expect(withPublicStoreScope(handle, 'demo-prints', async () => 1)).rejects.toThrow(
+      /UUID/,
+    );
+  });
+
+  it('M2 audit: store and product lifecycle changes land in audit_events (M1 open item 5)', async () => {
+    const rows = await withStoreScope(handle, A, (scope) =>
+      auditEventsRepository.listForStore(scope, { limit: 200 }),
+    );
+    const actions = rows.map((r) => r.action);
+    expect(actions).toEqual(expect.arrayContaining(['product.create', 'product.publish']));
+    for (const row of rows) {
+      expect(row.storeId).toBe(A);
+      // resource_type is derived from the dotted verb, never passed by a route.
+      expect(row.resourceType).toBe(row.action.split('.')[0]);
+      // Redacted metadata only: nothing here is an address, a token or an object key.
+      expect(JSON.stringify(row.metadata)).not.toMatch(/@|stores\//);
+    }
+    const publish = rows.find((r) => r.action === 'product.publish' && r.resourceId === widgetId);
+    expect(publish?.metadata).toMatchObject({ from: 'draft', to: 'published' });
+    expect(rows.find((r) => r.action === 'asset.verify')?.metadata).toMatchObject({
+      version: 1,
+      sizeBytes: '2048',
+    });
+    expect(rows.find((r) => r.action === 'asset.quarantine')?.metadata).toMatchObject({
+      reason: 'signature_mismatch',
+    });
+
+    // Store lifecycle rows come from a USER scope, which the tenant policy alone would refuse.
+    const alicesStore = await withUserScope(handle, ALICE, (scope) =>
+      storesRepository.listForUser(scope),
+    );
+    const storeId = alicesStore[0]?.id ?? '';
+    const storeAudit = await withServiceScope(handle, ({ tx }) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(sql`store_id = ${storeId} AND actor_id = ${ALICE}`)
+        .orderBy(schema.auditEvents.createdAt),
+    );
+    expect(storeAudit.map((r) => r.action)).toEqual(
+      expect.arrayContaining(['store.create', 'store.publish', 'store.archive']),
+    );
+    expect(storeAudit.every((r) => r.actorType === 'user' && r.actorId === ALICE)).toBe(true);
+
+    // A user scope may only write an audit row for a store in one of its own organisations, and
+    // only with itself as the actor: audit_events_org_member_insert, not the tenant policy.
+    await expect(
+      withUserScope(handle, USER2, (scope) =>
+        auditEventsRepository.recordForUser(scope, {
+          action: 'store.update',
+          storeId,
+          resourceId: storeId,
+        }),
+      ),
+    ).rejects.toSatisfy((e: unknown) => pgCode(e) === '42501');
+    // ...and a storefront scope cannot read the trail of the store it is browsing, because
+    // audit_events_not_public_catalog removes the table from that transaction. Without it the
+    // tenant policy alone (store_id = current store) would have handed a buyer the whole trail.
+    expect(rows.length).toBeGreaterThan(0);
+    const fromBuyer = await withPublicStoreScope(handle, A, (scope) =>
+      scope.tx.select().from(schema.auditEvents),
+    );
+    expect(fromBuyer).toEqual([]);
+  });
+
+  /**
+   * M2_DESIGN section 5.2.1. This test is deliberately LAST: it leaves a product published without
+   * a verified asset (forced under the service role, see below), which no earlier test may observe.
+   */
+  it('M2 storefront: listPublishedAssetMetadata projects exactly three columns, in version order, for published + verified only', async () => {
+    const product = await withStoreScope(handle, A, (scope) =>
+      productsRepository.create(scope, {
+        slug: 'm2-asset-metadata',
+        title: 'Three files',
+        priceMinor: 999n,
+      }),
+    );
+    /** One upload intent, version allocated under the product's row lock as a route would. */
+    const intent = (productId: string, fileName: string, contentType = 'application/pdf') =>
+      withStoreScope(handle, A, async (scope) => {
+        const version = await productAssetsRepository.nextVersion(scope, productId);
+        if (version === null) throw new Error('product not visible');
+        return productAssetsRepository.createPending(scope, {
+          productId,
+          objectKey: `stores/${A}/products/${productId}/assets/${randomUUID()}/v${version}/${fileName}`,
+          version,
+          fileName,
+          contentType,
+          intentExpiresAt: FAR_FUTURE,
+        });
+      });
+    const one = await intent(product.id, 'one.pdf');
+    const two = await intent(product.id, 'two.png', 'image/png');
+    const three = await intent(product.id, 'three.pdf');
+    const stillPending = await intent(product.id, 'pending.pdf');
+    const doomed = await intent(product.id, 'bad.pdf');
+    expect([one, two, three, stillPending, doomed].map((a) => a?.version)).toEqual([1, 2, 3, 4, 5]);
+
+    // Verified OUT of version order on purpose: if the projection ever ordered by verified_at,
+    // updated_at or physical row order instead of `version`, only this catches it.
+    for (const [asset, sizeBytes] of [
+      [three, 300n],
+      [one, 100n],
+      [two, 200n],
+    ] as const) {
+      await withStoreScope(handle, A, (scope) =>
+        productAssetsRepository.markVerified(scope, asset?.id ?? '', {
+          contentHash: SHA256_EMPTY,
+          sizeBytes,
+        }),
+      );
+    }
+    await withStoreScope(handle, A, (scope) =>
+      productAssetsRepository.markQuarantined(scope, doomed?.id ?? '', 'signature_mismatch'),
+    );
+    await withStoreScope(handle, A, (scope) =>
+      productsRepository.transition(scope, product.id, 'published'),
+    );
+
+    const buyer = await withPublicStoreScope(handle, A, async (scope) => ({
+      metadata: await publicCatalogRepository.listPublishedAssetMetadata(scope, product.id),
+      // The restrictive policy is still in force in the very transaction that calls the function.
+      rawAssets: await scope.tx.select().from(schema.productAssets),
+    }));
+    expect(buyer.rawAssets).toEqual([]);
+    expect(buyer.metadata).toEqual([
+      { fileName: 'one.pdf', sizeBytes: 100n, contentType: 'application/pdf' },
+      { fileName: 'two.png', sizeBytes: 200n, contentType: 'image/png' },
+      { fileName: 'three.pdf', sizeBytes: 300n, contentType: 'application/pdf' },
+    ]);
+    // Exactly three fields: no id, no version, no state, no hash and above all no object key.
+    for (const row of buyer.metadata) {
+      expect(Object.keys(row).sort()).toEqual(['contentType', 'fileName', 'sizeBytes']);
+    }
+    expect(JSON.stringify(buyer.metadata.map((r) => ({ ...r, sizeBytes: null })))).not.toMatch(
+      /stores\/|[0-9a-f]{64}/,
+    );
+    // `size_bytes` is a bigint column: it must arrive as a bigint, not a driver string, or the DTO
+    // mapper's `.toString()` would silently emit "[object Object]"-grade nonsense.
+    expect(typeof buyer.metadata[0]?.sizeBytes).toBe('bigint');
+
+    // Draft and archived both return nothing, exactly like the product itself does.
+    for (const status of ['draft', 'archived'] as const) {
+      await withStoreScope(handle, A, (scope) =>
+        productsRepository.transition(scope, product.id, status),
+      );
+      expect(
+        await withPublicStoreScope(handle, A, (scope) =>
+          publicCatalogRepository.listPublishedAssetMetadata(scope, product.id),
+        ),
+        status,
+      ).toEqual([]);
+    }
+
+    // A product whose only asset is pending, then quarantined. The publish guard refuses to
+    // publish it at all - which is precisely why the function must not lean on that guard, so the
+    // status is forced under the service role to build a state a bug elsewhere could produce.
+    const unverified = await withStoreScope(handle, A, (scope) =>
+      productsRepository.create(scope, {
+        slug: 'm2-asset-metadata-unverified',
+        title: 'Nothing verified',
+        priceMinor: 1n,
+      }),
+    );
+    const pendingOnly = await intent(unverified.id, 'untrusted.pdf');
+    await expect(
+      withStoreScope(handle, A, (scope) =>
+        productsRepository.transition(scope, unverified.id, 'published'),
+      ),
+    ).rejects.toSatisfy(appError('UNPROCESSABLE', { reason: 'verified_asset_required' }));
+    await withServiceScope(handle, ({ tx }) =>
+      tx
+        .update(schema.products)
+        .set({ status: 'published' })
+        .where(sql`id = ${unverified.id}`),
+    );
+    const askAgain = () =>
+      withPublicStoreScope(handle, A, (scope) =>
+        publicCatalogRepository.listPublishedAssetMetadata(scope, unverified.id),
+      );
+    expect(await askAgain()).toEqual([]);
+    await withStoreScope(handle, A, (scope) =>
+      productAssetsRepository.markQuarantined(scope, pendingOnly?.id ?? '', 'signature_mismatch'),
+    );
+    expect(await askAgain()).toEqual([]);
+
+    // The tenant comes from the SCOPE, not from p_store_id: SECURITY DEFINER bypasses RLS, so
+    // without the `store_id = veilcommerce_current_store_id()` predicate in the function body this
+    // would be a cross-tenant read for anyone holding EXECUTE. Called directly, not through the
+    // repository, because the repository can only ever pass `scope.storeId`.
+    const askRaw = (storeId: string, productId: string) =>
+      sql`SELECT file_name FROM veilcommerce_published_asset_metadata(${storeId}::uuid, ${productId}::uuid)`;
+    const fromOwnStore = await withPublicStoreScope(handle, A, ({ tx }) =>
+      tx.execute<{ file_name: string }>(askRaw(A, widgetId)),
+    );
+    expect(fromOwnStore.map((r) => r.file_name)).toEqual(['first.pdf']);
+    const fromOtherStore = await withPublicStoreScope(handle, B, ({ tx }) =>
+      tx.execute<{ file_name: string }>(askRaw(A, widgetId)),
+    );
+    expect(fromOtherStore).toEqual([]);
+    // Unscoped, veilcommerce_current_store_id() is NULL and `store_id = NULL` is NULL, so the
+    // function fails closed even for the table owner running it outside any scope helper.
+    expect(await handle.db.execute<{ file_name: string }>(askRaw(A, widgetId))).toEqual([]);
   });
 });
