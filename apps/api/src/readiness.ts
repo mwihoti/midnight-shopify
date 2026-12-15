@@ -11,18 +11,55 @@
  * - Redis: ioredis with the offline queue disabled so PING fails fast. Redis is optional for the
  *   HTTP API (M1 design §2): when `REDIS_URL` is unset the probe is skipped and the report says
  *   `redis: "not-configured"`, which does not degrade readiness.
+ * - Storage: NOT a probe. `createStorage` either produced a port at boot or it did not, and asking
+ *   object storage for a round trip on every readiness check would cost egress on a free tier
+ *   (plan §13). The report therefore carries a static description - the driver and whether it is
+ *   durable - in the same shape as the `redis: "not-configured"` branch: unconfigured storage does
+ *   not degrade readiness, because M2 design §2.4 requires only the asset routes to fail (503)
+ *   while the rest of the API keeps working. A non-durable driver is reported as such, with its
+ *   label, so a deployment that is quietly keeping merchant files on an ephemeral disk is visible.
  */
 import { type DbHandle, withPublicScope } from '@veilcommerce/db';
+import type { StorageDriverId } from '@veilcommerce/storage';
 import { sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { Redis } from 'ioredis';
 
 export type ReadinessProbe = () => Promise<void>;
 
+/**
+ * Static, non-secret description of the active storage port (never a bucket, endpoint or key).
+ * `durable: false` means the `memory` or `fs` driver: bytes do not survive a restart.
+ */
+export interface StorageStatus {
+  driver: StorageDriverId;
+  durable: boolean;
+  /** Human-readable marker for a non-durable driver; absent when durable. */
+  label?: string | undefined;
+}
+
+export type OptionalStorageStatus = StorageStatus | typeof NOT_CONFIGURED;
+
 export interface ReadinessProbes {
   db: ReadinessProbe;
   /** Absent when Redis is not configured for this deployment. */
   redis?: ReadinessProbe | undefined;
+}
+
+/**
+ * What {@link runReadiness} reads: the probes plus the static facts that need no round trip.
+ *
+ * `storage` is deliberately NOT part of {@link ReadinessProbes}: that type is the set of callables a
+ * caller may override (`BuildServerOptions.probes`, `Required<ReadinessProbes>` in the test
+ * helpers), and a description is not a probe. `buildServer` passes an object carrying both, so the
+ * value reaches here even though the route only declares the narrower type.
+ */
+export interface ReadinessInputs extends ReadinessProbes {
+  /**
+   * The storage port built at boot, described. `"not-configured"` (or absent) when `createStorage`
+   * refused the configuration, which fails only the asset routes (design §2.4).
+   */
+  storage?: OptionalStorageStatus | undefined;
 }
 
 export interface DependencyStatus {
@@ -40,6 +77,8 @@ export interface ReadinessReport {
   checks: {
     db: DependencyStatus;
     redis: OptionalDependencyStatus;
+    /** `"not-configured"` when storage could not be built; does not degrade readiness. */
+    storage: OptionalStorageStatus;
     process: { status: 'ok' | 'error'; underPressure: boolean };
   };
 }
@@ -87,7 +126,7 @@ export async function runProbe(probe: ReadinessProbe, label: string): Promise<De
 }
 
 export async function runReadiness(
-  probes: ReadinessProbes,
+  probes: ReadinessInputs,
   underPressure: boolean,
 ): Promise<ReadinessReport> {
   const [db, redis] = await Promise.all([
@@ -99,7 +138,13 @@ export async function runReadiness(
   const healthy = db.status === 'ok' && redisHealthy && processStatus === 'ok';
   return {
     status: healthy ? 'ok' : 'degraded',
-    checks: { db, redis, process: { status: processStatus, underPressure } },
+    checks: {
+      db,
+      redis,
+      // Reported, never scored: unconfigured or non-durable storage fails the asset routes only.
+      storage: probes.storage ?? NOT_CONFIGURED,
+      process: { status: processStatus, underPressure },
+    },
   };
 }
 
