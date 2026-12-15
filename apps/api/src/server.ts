@@ -9,6 +9,13 @@
  * tests `inject()` against it and the Next.js route handler in apps/web hosts it in-process
  * (ADR-0010).
  *
+ * Storage: one `StoragePort` per instance, decorated as `app.storage` on the ROOT instance (M2
+ * design §2.4 and §7). A configuration that `createStorage` refuses is reported rather than fatal:
+ * `app.storage.configured === false` makes the asset routes answer `503` naming the variable while
+ * the rest of the API keeps serving, and the readiness report carries the driver and whether it is
+ * durable as `checks.storage` (see `readiness.ts`; `routes/health.ts` has to declare the field in
+ * `readinessResponseSchema` before the serializer puts it on the wire).
+ *
  * Database: one `DbHandle` per instance, decorated as `app.db`. When the caller does not pass one
  * it is created from `env.DATABASE_URL` (pool max 3 on Vercel, 5 elsewhere), owned by the instance
  * and closed in `onClose`; a caller-supplied handle is never closed here. `assertRestrictedLogin`
@@ -23,9 +30,13 @@ import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import sensible from '@fastify/sensible';
 import underPressure from '@fastify/under-pressure';
-import type { ApiEnv } from '@veilcommerce/config';
+import { type ApiEnv, DEFAULT_RATE_LIMIT_MAX } from '@veilcommerce/config';
 import { assertRestrictedLogin, createDb, type DbHandle } from '@veilcommerce/db';
-import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
+import Fastify, {
+  type FastifyBaseLogger,
+  type FastifyInstance,
+  type FastifyRequest,
+} from 'fastify';
 import {
   serializerCompiler,
   validatorCompiler,
@@ -35,23 +46,49 @@ import {
 import { createErrorHandler, notFoundHandler } from './errors.js';
 import { registerCsrfGuard } from './plugins/csrf.js';
 import { registerSession } from './plugins/session.js';
-import { createDbProbe, createRedisProbe, type ReadinessProbes } from './readiness.js';
+import {
+  createDbProbe,
+  createRedisProbe,
+  NOT_CONFIGURED,
+  type OptionalStorageStatus,
+  type ReadinessInputs,
+} from './readiness.js';
 import { healthRoutes } from './routes/health.js';
 import { API_VERSION_PREFIX, v1Routes } from './routes/v1/index.js';
+import { type ApiStorage, resolveApiStorage } from './storage.js';
 
 export interface RateLimitSettings {
   max: number;
   timeWindow: string | number;
 }
 
-/** Global default; auth routes and webhooks use stricter per-route policies. */
-export const DEFAULT_RATE_LIMIT: RateLimitSettings = { max: 120, timeWindow: '1 minute' };
+/**
+ * Global default; auth routes and webhooks use stricter per-route policies. `max` is the schema
+ * default of `RATE_LIMIT_MAX`, which `buildServer` reads from the env instead (so the two cannot
+ * drift); an explicit `options.rateLimit` still wins over both.
+ */
+export const DEFAULT_RATE_LIMIT: RateLimitSettings = {
+  max: DEFAULT_RATE_LIMIT_MAX,
+  timeWindow: '1 minute',
+};
 
 /** Pool size for the owned handle: Vercel functions are many and small, a process is one and larger. */
 export const VERCEL_POOL_MAX = 3;
 export const DEFAULT_POOL_MAX = 5;
 
-/** Logger paths whose values are replaced with "[Redacted]" before anything is written. */
+/**
+ * Logger paths whose values are replaced with "[Redacted]" before anything is written.
+ *
+ * The M2 additions are object storage (design §2.5, THREAT_MODEL T17): an object key names a
+ * private bucket path, a presigned URL grants access to it, and a sink token embeds the key, so a
+ * token is as sensitive as a key. Both the flat and the `*.`-prefixed form of each name are listed,
+ * because pino's `*` matches exactly one level: `*.objectKey` alone would miss a top-level field.
+ * `intent.url` is the `UploadIntent.url` the asset routes hand the browser.
+ *
+ * The request URL itself can carry a sink token (`PUT /v1/uploads/<token>`) and cannot be fixed with
+ * a redaction path, because the secret is part of the value; {@link redactSensitiveUrl} rewrites it
+ * in the `req` serializer instead.
+ */
 export const LOG_REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
@@ -65,7 +102,55 @@ export const LOG_REDACT_PATHS = [
   '*.api_key',
   '*.authorization',
   '*.cookie',
+  // Object storage (M2): keys, addresses and sink tokens.
+  'objectKey',
+  '*.objectKey',
+  'object_key',
+  '*.object_key',
+  'intent.url',
+  '*.intent.url',
+  'uploadUrl',
+  '*.uploadUrl',
+  'signedUrl',
+  '*.signedUrl',
+  'sinkToken',
+  '*.sinkToken',
+  // A content hash is not an address by itself, but it identifies the exact file a merchant sells
+  // and is one half of what a leaked key needs to be useful. Nothing logs it today; this keeps it
+  // that way if a future handler adds a verdict to its log line.
+  'contentHash',
+  '*.contentHash',
+  'content_hash',
+  '*.content_hash',
 ];
+
+/** Route prefix whose next path segment is a credential, not an identifier (design §7.3). */
+export const SINK_URL_PREFIX = '/v1/uploads/';
+
+/**
+ * Longest path parameter the router accepts. Raised from Fastify's default of 100 for the sink
+ * token of design §7.3; every other parameter in the API is a UUID or a slug, so the bound still
+ * does its job of keeping router work finite.
+ */
+export const MAX_PARAM_LENGTH = 2048;
+
+/**
+ * Mask a sink token that travelled in the request line. `PUT /v1/uploads/<token>` is the only such
+ * path in the API; the token embeds the object key, so logging it verbatim would put a private
+ * bucket path and a usable credential into every request log (THREAT_MODEL T17).
+ */
+export function redactSensitiveUrl(url: string): string {
+  const prefixAt = url.indexOf(SINK_URL_PREFIX);
+  if (prefixAt === -1) return url;
+  const from = prefixAt + SINK_URL_PREFIX.length;
+  if (from >= url.length) return url;
+  // Keep anything after the token segment (a query string, a further segment) so the shape of an
+  // unexpected request is still visible in the log.
+  const rest = url.slice(from).search(/[/?#]/);
+  return rest === -1
+    ? `${url.slice(0, from)}[Redacted]`
+    : `${url.slice(0, from)}[Redacted]${url.slice(from + rest)}`;
+}
 
 export interface BuildServerOptions {
   /** Validated with `loadApiEnv` by the caller (process entrypoint, Vercel bridge, tests). */
@@ -79,7 +164,7 @@ export interface BuildServerOptions {
    * Overrides for the GET /ready probes. Defaults: `select 1` through `app.db` under the app role;
    * Redis PING only when `env.REDIS_URL` is set (`redis: "not-configured"` otherwise).
    */
-  probes?: Partial<ReadinessProbes> | undefined;
+  probes?: Partial<ReadinessInputs> | undefined;
   /** Human-readable logs for local development; never in production. */
   prettyLogs?: boolean | undefined;
   /** Use an existing pino-compatible logger instead of creating one (its own redaction applies). */
@@ -87,6 +172,12 @@ export interface BuildServerOptions {
   /** Override the pino level (defaults to env.LOG_LEVEL). Ignored when `logger` is given. */
   logLevel?: string | undefined;
   rateLimit?: Partial<RateLimitSettings> | undefined;
+  /**
+   * Storage wiring overrides. Only the sink base URL is overridable: the driver, its root, its
+   * ceilings and its secret all come from the validated environment, so a test cannot accidentally
+   * select a driver the deployment would refuse.
+   */
+  storage?: { sinkBaseUrl?: string | undefined } | undefined;
   /**
    * Skip `assertRestrictedLogin` (THREAT_MODEL T1). Only for unit tests with a stub `db`; the real
    * dev superuser is tolerated with a warning under APP_ENV=local, so there is no reason to set it
@@ -110,10 +201,26 @@ export function poolMaxFor(processEnv: NodeJS.ProcessEnv = process.env): number 
   return processEnv.VERCEL === '1' ? VERCEL_POOL_MAX : DEFAULT_POOL_MAX;
 }
 
+/** The `/ready` projection of the storage port: driver and durability, never an endpoint or key. */
+export function storageStatusOf(storage: ApiStorage): OptionalStorageStatus {
+  if (!storage.configured) return NOT_CONFIGURED;
+  return {
+    driver: storage.description.driver,
+    durable: storage.description.durable,
+    ...(storage.description.label === undefined ? {} : { label: storage.description.label }),
+  };
+}
+
 export async function buildServer(options: BuildServerOptions): Promise<ApiServer> {
   const { env } = options;
   const isProduction = env.NODE_ENV === 'production';
-  const limits = { ...DEFAULT_RATE_LIMIT, ...options.rateLimit };
+  // Env first (RATE_LIMIT_MAX, default 120), then an explicit option: the API's own test suites pin
+  // a huge ceiling so one suite's traffic cannot rate-limit the next assertion.
+  const limits: RateLimitSettings = {
+    ...DEFAULT_RATE_LIMIT,
+    max: env.RATE_LIMIT_MAX,
+    ...options.rateLimit,
+  };
 
   const loggerOptions =
     options.logger !== undefined
@@ -122,6 +229,18 @@ export async function buildServer(options: BuildServerOptions): Promise<ApiServe
           logger: {
             level: options.logLevel ?? env.LOG_LEVEL,
             redact: { paths: LOG_REDACT_PATHS, censor: '[Redacted]' },
+            serializers: {
+              // Fastify's default `req` fields, with the sink token masked out of the URL. A
+              // caller-supplied `logger` brings its own serializers, which is why the sink is also
+              // careful never to log the token or the key itself.
+              req: (request: FastifyRequest) => ({
+                method: request.method,
+                url: redactSensitiveUrl(request.url),
+                host: request.host,
+                remoteAddress: request.ip,
+                remotePort: request.socket?.remotePort,
+              }),
+            },
             ...(options.prettyLogs && !isProduction
               ? { transport: { target: 'pino-pretty', options: { colorize: true } } }
               : {}),
@@ -143,6 +262,13 @@ export async function buildServer(options: BuildServerOptions): Promise<ApiServe
     // by a client that reaches the API directly. Set a CIDR list behind a real reverse proxy.
     trustProxy: env.TRUST_PROXY,
     bodyLimit: 1024 * 1024,
+    // Fastify's default max param length is 100 characters, which the development upload sink's
+    // path parameter exceeds: `PUT /v1/uploads/:token` carries an HMAC token that embeds the object
+    // key, so a real token is a few hundred characters and would otherwise be refused by the ROUTER
+    // with a bare `414 FST_ERR_MAX_PARAM_LENGTH` before any handler ran. The ceiling still bounds
+    // the router's work, and it is well under the 4096 characters `verifySinkToken` accepts.
+    // (`routerOptions`, not the top-level `maxParamLength`, which Fastify 5 deprecated.)
+    routerOptions: { maxParamLength: MAX_PARAM_LENGTH },
   }).withTypeProvider<ZodTypeProvider>();
 
   // Runtime schemas: route `schema` objects are Zod schemas, validated and serialized natively.
@@ -165,6 +291,35 @@ export async function buildServer(options: BuildServerOptions): Promise<ApiServe
 
     app.decorate('env', env);
     app.decorate('db', db);
+
+    // Object storage, on the ROOT instance (design §7): route modules are plain async plugins
+    // without `fastify-plugin`, so a port decorated inside one would be invisible to every other
+    // module - including `routes/v1/index.ts`, which has to ask whether the port is non-durable
+    // before it registers the upload sink. `resolveApiStorage` never throws: an unusable
+    // configuration leaves `storage.configured === false`, the asset routes answer 503 naming it,
+    // and the rest of the API is unaffected (design §2.4).
+    const storage = resolveApiStorage(env, {
+      ...(options.storage?.sinkBaseUrl === undefined
+        ? {}
+        : { sinkBaseUrl: options.storage.sinkBaseUrl }),
+    });
+    // The explicit type argument keeps Fastify's `decorate` from distributing over the union.
+    app.decorate<ApiStorage>('storage', storage);
+    if (storage.configured) {
+      app.log.info(
+        { driver: storage.description.driver, durable: storage.description.durable },
+        storage.description.durable
+          ? 'object storage ready'
+          : `object storage ready (${storage.description.label ?? 'non-durable'})`,
+      );
+    } else {
+      // Not fatal: STORAGE_DRIVER defaults to `fs`, so refusing to boot would stop a sandbox
+      // deployment entirely instead of failing only the routes that need bytes.
+      app.log.warn(
+        { driver: storage.driver, reason: storage.reason },
+        'object storage is not configured; the asset routes will answer 503',
+      );
+    }
     if (ownsDb) {
       app.addHook('onClose', async () => {
         await db.close();
@@ -227,9 +382,11 @@ export async function buildServer(options: BuildServerOptions): Promise<ApiServe
         await redis.close();
       });
     }
-    const probes: ReadinessProbes = {
+    const probes: ReadinessInputs = {
       db: options.probes?.db ?? createDbProbe(db),
       redis: options.probes?.redis ?? redis?.probe,
+      // Not a probe: the port either exists or it does not (see readiness.ts).
+      storage: options.probes?.storage ?? storageStatusOf(storage),
     };
 
     await app.register(healthRoutes, { probes });
