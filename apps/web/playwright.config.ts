@@ -22,5 +22,14 @@ export default defineConfig({
     url: baseURL,
     reuseExistingServer: !isCI,
     timeout: 180_000,
+    env: {
+      // The API runs in-process inside this server (ADR-0010) and no platform header carries the
+      // visitor's address locally, so EVERY server-rendered call is keyed by the loopback peer and
+      // the whole run shares ONE rate-limit bucket. At the production default of 120/min a suite
+      // that renders a few dozen pages starts answering 429 — which a page turns into a 500, making
+      // results depend on test order. Raised here, and here only; nothing is asserted about rate
+      // limiting from the browser (`apps/api` covers the limiter directly).
+      RATE_LIMIT_MAX: '1000000',
+    },
   },
 });
