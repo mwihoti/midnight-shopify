@@ -21,6 +21,7 @@ import {
   UNRESTRICTED_LOGIN_MESSAGE,
   withUserScope,
 } from '@veilcommerce/db';
+import { NON_DURABLE_STORAGE_LABEL } from '@veilcommerce/storage';
 import { config as loadDotenv } from 'dotenv';
 import type { InjectOptions, LightMyRequestResponse } from 'fastify';
 import postgres from 'postgres';
@@ -643,6 +644,10 @@ describe.skipIf(!available)('M1 API against real Postgres (two-tenant adversaria
 
     const published = await call('GET', `/v1/public/stores/beta-${suffix}`);
     expect(published.statusCode).toBe(200);
+    // `toEqual`, not `toMatchObject`: the key set IS the contract, so a field added to
+    // `publicStoreDtoSchema` has to be declared here before it can reach a buyer. M2 extended the
+    // route with the first page of published products (design §7.2); this store has none, so the
+    // page is the empty `{ items, nextCursor }` body rather than an absent field.
     expect(published.json()).toEqual({
       slug: `beta-${suffix}`,
       name: 'Beta',
@@ -650,7 +655,10 @@ describe.skipIf(!available)('M1 API against real Postgres (two-tenant adversaria
       currency: 'EUR',
       themeJson: {},
       supportEmail: null,
+      products: { items: [], nextCursor: null },
     });
+    // The store id is the server-side bridge to the public catalogue scope the embedded page is
+    // read under; it must still not appear anywhere in the body.
     expect(published.body).not.toContain(betaId);
     expect(published.body).not.toContain(A.orgId);
 
@@ -707,17 +715,32 @@ describe.skipIf(!available)('M1 API against real Postgres (two-tenant adversaria
   // Infrastructure through the shared handle
   // -------------------------------------------------------------------------
 
-  it('GET /ready probes Postgres through app.db and reports redis not-configured', async () => {
+  it('GET /ready probes Postgres through app.db and reports redis not-configured and the storage port', async () => {
     const response = await call('GET', '/ready');
     expect(response.statusCode).toBe(200);
+    // `toEqual` over the whole body: `readinessResponseSchema` is the serializer, so this is the
+    // only place that proves a computed check actually REACHES a client. `checks.storage` was
+    // absent here until the schema declared it, even though `runReadiness` had always built it.
     expect(response.json()).toEqual({
       status: 'ok',
       checks: {
         db: { status: 'ok', latencyMs: expect.any(Number) },
         redis: 'not-configured',
+        // `.env.example` ships `STORAGE_DRIVER=fs`, the documented local/CI default (ADR-0012).
+        storage: {
+          driver: 'fs',
+          durable: false,
+          label: NON_DURABLE_STORAGE_LABEL,
+        },
         process: { status: 'ok', underPressure: false },
       },
     });
+    // Reported, never scored: a non-durable driver leaves readiness `ok`. And nothing addressable
+    // rides along - no bucket, endpoint, key, sink secret or object key.
+    expect(response.json().status).toBe('ok');
+    for (const forbidden of ['R2_', 'bucket', 'endpoint', 'secret', 'stores/', '.veilcommerce']) {
+      expect(response.body.toLowerCase(), forbidden).not.toContain(forbidden.toLowerCase());
+    }
   });
 
   it('buildServer refuses the dev superuser login outside APP_ENV=local (assertRestrictedLogin)', async () => {
