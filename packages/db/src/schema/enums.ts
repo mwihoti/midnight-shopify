@@ -14,7 +14,27 @@ import {
 import { pgEnum } from 'drizzle-orm/pg-core';
 
 export { MEMBERSHIP_ROLES, STORE_STATUSES };
+/**
+ * Product lifecycle (M2, docs/M2_DESIGN.md section 5.1). `@veilcommerce/shared` mirrors this array
+ * as `PRODUCT_STATUSES` / `productStatusSchema`; keep the two lists identical so the database enum,
+ * the transition guards and the API validators can never disagree.
+ */
 export const PRODUCT_STATUSES = ['draft', 'published', 'archived'] as const;
+/**
+ * Upload quarantine state of a `product_assets` row (M2, docs/M2_DESIGN.md section 3.3,
+ * ADR-0012 decision 7). `pending` -> an intent was issued, no bytes are trusted; `verified` -> the
+ * server read the stored object back, the size matched and the signature matched the declared
+ * content type, and `content_hash` is the SHA-256 it computed; `quarantined` -> verification failed,
+ * the object was deleted from storage and the row is kept for the audit trail. Only `verified`
+ * permits publishing, and there is no transition out of `quarantined` in M2.
+ *
+ * This is byte verification, NOT malware scanning: a signature-correct PDF carrying a malicious
+ * payload is `verified` (ADR-0012, M6 follow-up).
+ *
+ * `@veilcommerce/shared` mirrors this array as `PRODUCT_ASSET_STATES` / `productAssetStateSchema`
+ * (the API validator); keep the two lists identical.
+ */
+export const ASSET_STATES = ['pending', 'verified', 'quarantined'] as const;
 /**
  * `fake` is the visibly labelled SIMULATION adapter (M3); never enabled in production.
  * `hushh` is "Pay with Hushh - NIGHT on Midnight testnet" (`@veilcommerce/payments-hushh`,
@@ -30,6 +50,7 @@ export const AUDIT_ACTOR_TYPES = ['user', 'service', 'system'] as const;
 export const membershipRoleEnum = pgEnum('membership_role', MEMBERSHIP_ROLES);
 export const storeStatusEnum = pgEnum('store_status', STORE_STATUSES);
 export const productStatusEnum = pgEnum('product_status', PRODUCT_STATUSES);
+export const assetStateEnum = pgEnum('asset_state', ASSET_STATES);
 export const paymentProviderEnum = pgEnum('payment_provider', PAYMENT_PROVIDER_KINDS);
 export const paymentAccountStatusEnum = pgEnum('payment_account_status', PAYMENT_ACCOUNT_STATUSES);
 export const entitlementStateEnum = pgEnum('entitlement_state', ENTITLEMENT_STATES);
