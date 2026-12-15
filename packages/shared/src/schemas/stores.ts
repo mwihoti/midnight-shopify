@@ -12,6 +12,7 @@ import {
   type Uuid,
 } from '../schemas.js';
 import { type MembershipRole } from './accounts.js';
+import { type PublicProductListDto } from './products.js';
 
 /**
  * Store lifecycle. Mirrors `STORE_STATUSES` in `packages/db` (the Postgres enum `store_status`);
@@ -119,7 +120,20 @@ export interface StoreListDto {
   items: StoreDto[];
 }
 
-/** Public projection for `GET /v1/public/stores/:slug`: no ids, no organisation, no timestamps. */
+/**
+ * Public projection for `GET /v1/public/stores/:slug`: no ids, no organisation, no timestamps.
+ *
+ * `products` is the FIRST PAGE of the published catalogue, inlined so a storefront landing page is
+ * one request rather than two (M2 design §7.2). It is exactly the body
+ * `GET /v1/public/stores/:slug/products` returns — the same `PublicProductSummaryDto` and the same
+ * `{ items, nextCursor }` pagination convention, maximum 100 — so a client that needs the next page
+ * follows `nextCursor` on that route instead of growing a second shape here.
+ *
+ * Like the store itself, a summary carries NO id of any kind: the store id that
+ * `storesRepository.findPublishedBySlug` returns is a server-side bridge to the catalogue scope and
+ * must never be serialised, and `listPublishedProducts` drops the product id before returning. An
+ * integration test asserts the published-store body contains neither.
+ */
 export interface PublicStoreDto {
   slug: string;
   name: string;
@@ -127,4 +141,5 @@ export interface PublicStoreDto {
   currency: string;
   themeJson: StoreTheme;
   supportEmail: string | null;
+  products: PublicProductListDto;
 }
