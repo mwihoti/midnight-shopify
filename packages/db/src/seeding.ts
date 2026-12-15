@@ -189,6 +189,11 @@ export async function runSeed(handle: DbHandle): Promise<SeedSummary> {
         sizeBytes: 0n,
         contentType: 'application/pdf',
         fileName: 'DEMO-SEED-DATA-weekly-planner.pdf',
+        // M2: the seeded product is published, and publishing requires at least one `verified`
+        // asset, so the placeholder row must be verified too. `state` defaults to `pending`
+        // (drizzle/0006), which would make the seed contradict its own publish rule.
+        state: 'verified',
+        verifiedAt: now,
       })
       .onConflictDoNothing({ target: productAssets.id });
 
