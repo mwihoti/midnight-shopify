@@ -6,13 +6,17 @@ export * as schema from './schema/index.js';
 export * from './schema/index.js';
 export {
   APP_ROLE,
+  PUBLIC_CATALOG_SCOPE_KIND,
+  SCOPE_KIND_SETTING,
   SERVICE_ROLE,
   STORE_SCOPE_SETTING,
+  TENANT_SCOPE_KIND,
   UNRESTRICTED_LOGIN_MESSAGE,
   USER_SCOPE_SETTING,
   assertRestrictedLogin,
   createDb,
   withPublicScope,
+  withPublicStoreScope,
   withServiceScope,
   withStoreScope,
   withUserScope,
@@ -23,9 +27,11 @@ export type {
   Db,
   DbHandle,
   PublicScope,
+  PublicStoreScope,
   RestrictedLoginLogger,
   RestrictedLoginReport,
   Schema,
+  ScopeKind,
   ServiceScope,
   StoreScope,
   Tx,
@@ -61,8 +67,56 @@ export type {
   StoreStatus,
   StoreWithRole,
 } from './repositories/stores.js';
-export { productsRepository } from './repositories/products.js';
-export type { NewProductInput, ProductRow, ProductStatus } from './repositories/products.js';
+export {
+  ALLOWED_PRODUCT_TRANSITIONS,
+  PRODUCT_PAGE_LIMIT_DEFAULT,
+  PRODUCT_PAGE_LIMIT_MAX,
+  canChangeProductSlug,
+  canTransitionProduct,
+  decodeProductCursor,
+  encodeProductCursor,
+  productCursorCondition,
+  productsRepository,
+} from './repositories/products.js';
+export type {
+  NewProductInput,
+  ProductCursorPosition,
+  ProductListFilter,
+  ProductListPage,
+  ProductPatch,
+  ProductRow,
+  ProductStatus,
+} from './repositories/products.js';
+export { MAX_ASSETS_PER_PRODUCT, productAssetsRepository } from './repositories/product-assets.js';
+export type {
+  AssetState,
+  NewPendingAssetInput,
+  ProductAssetRow,
+  VerifiedAssetInput,
+} from './repositories/product-assets.js';
+export {
+  PUBLIC_CATALOG_LIMIT_DEFAULT,
+  PUBLIC_CATALOG_LIMIT_MAX,
+  publicCatalogRepository,
+} from './repositories/public-catalog.js';
+// `PublicProductAssetRow` lives here, not in `product-assets.js`: the buyer-visible three-column
+// projection is read through the SECURITY DEFINER function under `withPublicStoreScope`, and
+// `productAssetsRepository` is merchant-facing only (M2_DESIGN section 5.2.1).
+export type {
+  PublicCatalogListOptions,
+  PublicCatalogPage,
+  PublicProductAssetRow,
+  PublicProductDetailRow,
+  PublicProductRow,
+} from './repositories/public-catalog.js';
+export { auditEventsRepository, statusTransitionVerb } from './repositories/audit-events.js';
+export type {
+  AuditActor,
+  AuditActorType,
+  AuditEventRow,
+  RecordAuditEventInput,
+  RecordStoreAuditEventInput,
+} from './repositories/audit-events.js';
 export { accountsRepository } from './repositories/accounts.js';
 export type {
   AccountUser,
@@ -78,7 +132,14 @@ export type {
   MembershipRole,
   OrganizationForUser,
 } from './repositories/organizations.js';
-export { pgConstraintName, pgErrorCode } from './repositories/pg-errors.js';
+export {
+  PG_CHECK_VIOLATION,
+  PG_INSUFFICIENT_PRIVILEGE,
+  PG_UNIQUE_VIOLATION,
+  pgConstraintName,
+  pgErrorCode,
+} from './repositories/pg-errors.js';
+export type { TranslatePgErrorOptions } from './repositories/pg-errors.js';
 
 /** Table names from plan section 4 (+ M1 account tables), exported so other packages can reference them consistently. */
 export const TABLE_NAMES = [
