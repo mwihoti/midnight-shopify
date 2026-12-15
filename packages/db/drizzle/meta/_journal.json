@@ -43,6 +43,13 @@
       "when": 1797093108359,
       "tag": "0005_accounts_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797270346517,
+      "tag": "0006_catalog_assets_public_scope",
+      "breakpoints": true
     }
   ]
 }
