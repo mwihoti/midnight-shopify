@@ -2,7 +2,10 @@ import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { csrfVerdict, registerCsrfGuard } from './csrf.js';
+import { API_VERSION_PREFIX } from '../routes/v1/index.js';
+import { UPLOAD_SINK_ROUTE_PATH } from '../routes/v1/uploads.js';
+
+import { CSRF_EXEMPT_ROUTES, csrfVerdict, registerCsrfGuard } from './csrf.js';
 import { SESSION_COOKIE } from './session.js';
 
 const APP = 'https://shop.example.com';
@@ -96,6 +99,38 @@ describe('csrfVerdict (decision matrix from the file header)', () => {
   it('rejects when nothing identifies the initiator', () => {
     expect(csrfVerdict(base)).toBe('reject');
   });
+
+  describe('the explicit exemption (M2 design §7.3)', () => {
+    it('contains exactly the development upload sink, by its route template', () => {
+      expect([...CSRF_EXEMPT_ROUTES]).toEqual([`${API_VERSION_PREFIX}${UPLOAD_SINK_ROUTE_PATH}`]);
+      // Pinned literally: the set is matched against `request.routeOptions.url`, so a drift in the
+      // route path would silently stop exempting the sink (or, worse, exempt nothing).
+      expect([...CSRF_EXEMPT_ROUTES]).toEqual(['/v1/uploads/:token']);
+    });
+
+    it('allows the exempt route even with a cookie and no initiator header at all', () => {
+      // The same request on any other route is a refusal (the row above); the sink is cookie-less
+      // by design - the HMAC token is its credential - so there is no ambient authority to borrow.
+      expect(csrfVerdict({ ...base, route: '/v1/uploads/:token' })).toBe('allow');
+      expect(
+        csrfVerdict({
+          ...base,
+          method: 'PUT',
+          route: '/v1/uploads/:token',
+          origin: 'https://evil.example',
+        }),
+      ).toBe('allow');
+    });
+
+    it('does not exempt a path that merely looks like the sink', () => {
+      // Matching is on the TEMPLATE, never on the request path, so no pattern can widen the set.
+      expect(csrfVerdict({ ...base, route: '/v1/uploads/:token/extra' })).toBe('reject');
+      expect(csrfVerdict({ ...base, route: '/v1/uploads' })).toBe('reject');
+      expect(csrfVerdict({ ...base, route: '/v1/stores/:id/products/:productId/assets' })).toBe(
+        'reject',
+      );
+    });
+  });
 });
 
 describe('registerCsrfGuard (onRequest hook on a bare Fastify instance)', () => {
@@ -109,6 +144,8 @@ describe('registerCsrfGuard (onRequest hook on a bare Fastify instance)', () => 
     );
     app.post('/mutate', async () => ({ ok: true }));
     app.get('/read', async () => ({ ok: true }));
+    // Same template as the real sink, so the hook's `request.routeOptions.url` lookup is exercised.
+    app.put('/v1/uploads/:token', async () => ({ ok: true }));
     await app.ready();
   });
 
@@ -172,6 +209,27 @@ describe('registerCsrfGuard (onRequest hook on a bare Fastify instance)', () => 
       headers: { origin: APP, 'sec-fetch-site': 'same-origin' },
     });
     expect(sameOrigin.statusCode).toBe(200);
+  });
+
+  it('lets the exempt sink route through where the same shape is refused elsewhere', async () => {
+    const sink = await app.inject({
+      method: 'PUT',
+      url: '/v1/uploads/sink-token',
+      cookies: withCookie,
+    });
+    expect(sink.statusCode).toBe(200);
+    // Identical request, non-exempt route: refused. The exemption is the only difference.
+    const guarded = await app.inject({ method: 'POST', url: '/mutate', cookies: withCookie });
+    expect(guarded.statusCode).toBe(403);
+    // A cross-site browser cannot reach the sink's credential either way, but the route still does
+    // not consult `Origin`: the token is the credential.
+    const crossSite = await app.inject({
+      method: 'PUT',
+      url: '/v1/uploads/sink-token',
+      cookies: withCookie,
+      headers: { 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' },
+    });
+    expect(crossSite.statusCode).toBe(200);
   });
 
   it('leaves reads alone', async () => {
