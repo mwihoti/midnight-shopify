@@ -29,6 +29,10 @@
  * `403 FORBIDDEN` with `details.reason = 'csrf'`. The cookie-less rows never consult `Referer`
  * (browsers always send `Origin` on a cross-site POST; non-browser clients may send anything).
  *
+ * One route is exempt, by an explicit entry rather than a pattern: `PUT /v1/uploads/:token`, the
+ * development upload sink (M2 design §7.3), which is cookie-less because the HMAC token is the
+ * credential. See {@link CSRF_EXEMPT_ROUTES}.
+ *
  * Browsers send `Sec-Fetch-Site` automatically. Server-side callers (the Next.js server actions
  * that `inject` into this instance, `curl`) must forward the browser's `Origin` / `Sec-Fetch-Site`
  * headers or send `Origin: <APP_BASE_URL>` themselves (or, without a cookie, neither header).
@@ -44,6 +48,21 @@ export const CSRF_GUARDED_METHODS: ReadonlySet<string> = new Set([
   'PATCH',
   'DELETE',
 ]);
+
+/**
+ * The only routes exempt from the guard, listed EXPLICITLY by their route TEMPLATE (M2 design §7.3).
+ *
+ * Matching is against `request.routeOptions.url` - the template Fastify resolved, e.g.
+ * `/v1/uploads/:token` - and never against the request path, so no prefix or pattern can widen this
+ * set by accident: a path that merely looks like an exempt one (`/v1/uploads/x/y`) resolves to a
+ * different template, or to none at all, and stays guarded.
+ *
+ * `PUT /v1/uploads/:token` is the development upload sink. It is cookie-less by design: the HMAC
+ * token is the credential, the handler never reads `request.user`, and a browser PUT to it carries
+ * no ambient authority that a cross-site attacker could borrow. Nothing else belongs here; adding a
+ * cookie-authenticated route would be a CSRF hole.
+ */
+export const CSRF_EXEMPT_ROUTES: ReadonlySet<string> = new Set(['/v1/uploads/:token']);
 
 const TRUSTED_FETCH_SITES: ReadonlySet<string> = new Set(['same-origin', 'none']);
 
@@ -70,8 +89,11 @@ export function csrfVerdict(input: {
   origin: string | undefined;
   referer: string | undefined;
   appOrigin: string;
+  /** `request.routeOptions.url`: the resolved route TEMPLATE, checked against the exempt set. */
+  route?: string | undefined;
 }): CsrfVerdict {
   if (!CSRF_GUARDED_METHODS.has(input.method.toUpperCase())) return 'allow';
+  if (input.route !== undefined && CSRF_EXEMPT_ROUTES.has(input.route)) return 'allow';
   const trustedFetchSite =
     input.secFetchSite !== undefined && TRUSTED_FETCH_SITES.has(input.secFetchSite.toLowerCase());
   if (!input.hasSessionCookie) {
@@ -115,6 +137,8 @@ export function registerCsrfGuard(app: FastifyInstance, options: RegisterCsrfGua
       origin: headerValue(request, 'origin'),
       referer: headerValue(request, 'referer'),
       appOrigin,
+      // Routing happens before `onRequest`, so the resolved template is already available.
+      route: request.routeOptions?.url,
     });
     if (verdict === 'reject') {
       request.log.info(
