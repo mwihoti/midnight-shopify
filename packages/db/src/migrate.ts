@@ -4,12 +4,14 @@
  */
 import { createDb } from './client.js';
 import { describeDatabaseUrl, loadDatabaseUrl } from './env.js';
-import { runMigrations } from './migrator.js';
+import { MIGRATION_MIN_POOL, runMigrations } from './migrator.js';
 
 async function main(): Promise<void> {
   const url = loadDatabaseUrl();
   console.error(`[db:migrate] target ${describeDatabaseUrl(url)}`);
-  const handle = createDb(url, { max: 1 });
+  // MIGRATION_MIN_POOL, not 1: `runMigrations` reserves one connection for the advisory lock and
+  // drizzle needs a second to apply the batch, so a single-connection pool deadlocks.
+  const handle = createDb(url, { max: MIGRATION_MIN_POOL });
   try {
     const result = await runMigrations(handle);
     console.error(`[db:migrate] ok - ${result.applied} migration(s) recorded`);

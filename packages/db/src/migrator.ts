@@ -86,6 +86,12 @@ export function isConcurrentCatalogueUpdate(error: unknown): boolean {
   return false;
 }
 
+/**
+ * Smallest pool `runMigrations` can work in: the advisory lock sits on a reserved connection for the
+ * whole run, and drizzle then needs a second one to apply the batch.
+ */
+export const MIGRATION_MIN_POOL = 2;
+
 async function migrateOnce(handle: DbHandle): Promise<MigrationResult> {
   // The lock is held on a reserved connection for the whole run. It is a mutex, so it need not sit
   // on the same connection as the migration itself; it only has to outlive it.
@@ -109,6 +115,18 @@ async function migrateOnce(handle: DbHandle): Promise<MigrationResult> {
 }
 
 export async function runMigrations(handle: DbHandle): Promise<MigrationResult> {
+  // Refuse a pool that cannot hold both connections, instead of deadlocking on `reserve()`.
+  // `reserve()` takes a connection out of the pool and drizzle then asks the same pool for another,
+  // so in a `max: 1` pool the migration waits for a connection its own lock is holding — forever,
+  // with no query in flight for any statement or lock timeout to abort. `pnpm db:migrate` shipped
+  // exactly that in M2: it printed its target line and then hung until CI's 30-minute job timeout
+  // killed it. A deadlock is indistinguishable from a slow migration, so it is worth a loud refusal.
+  if (handle.options.max < MIGRATION_MIN_POOL) {
+    throw new Error(
+      `runMigrations needs a pool of at least ${MIGRATION_MIN_POOL} connections (got ${handle.options.max}): ` +
+        'the advisory lock holds one for the whole run and drizzle needs another to apply the batch.',
+    );
+  }
   let lastError: unknown;
   for (let attempt = 1; attempt <= MIGRATION_ATTEMPTS; attempt += 1) {
     try {
