@@ -10,7 +10,7 @@ import {
 import Link from 'next/link';
 
 import { PreAlphaBadge } from '@/components/labels';
-import { MILESTONES, type MilestoneStatus } from '@/lib/milestones';
+import { currentMilestoneLabel, MILESTONES, type MilestoneStatus } from '@/lib/milestones';
 import { EXTERNAL_LINKS, SITE_NAME, SITE_TAGLINE } from '@/lib/site';
 
 /** Roadmap card badge per status; the text carries the meaning, the colour only reinforces it. */
@@ -120,7 +120,7 @@ export default function HomePage() {
             <h2 id="roadmap" className="text-2xl font-semibold tracking-tight">
               Build status
             </h2>
-            <Badge variant="secondary">M1 in progress</Badge>
+            <Badge variant="secondary">{currentMilestoneLabel()}</Badge>
           </div>
           <p className="mt-2 max-w-2xl text-muted-foreground">
             Milestones from the build plan. Planning estimates, not delivery promises. Each gate
