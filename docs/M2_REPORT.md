@@ -105,6 +105,47 @@ cannot fail is not evidence:
 | **The e2e suite was order-dependent.** With the API in-process and no platform client-IP header locally, every server-rendered call is keyed by the loopback peer, so a whole run shared one 120/min bucket; a 429 surfaced as a 500 page. Two specs failed and one needed three attempts. | `RATE_LIMIT_MAX` (default 120, bounded 1..1 000 000) and `playwright.config.ts` raising it for its own server only. Production behaviour is unchanged; the run went from "2 failed, 1 flaky, 3.4 min" to "16 passed, 25.7 s".                                                                                                                                          |
 | **MinIO is no longer anonymously pullable** from Docker Hub (`401 UNAUTHORIZED` on the manifest for both `minio/minio` and `minio/mc`), so the `storage` profile could not start from a clean cache.                                                                                       | Pinned to Bitnami's archived build by digest; the separate `mc` job is gone because that image is unpullable too and the server creates its own private bucket. The volume-reset recipe is in the compose header.                                                                                                                                                      |
 | **The landing page claimed "M1 in progress"** for the whole of M2.                                                                                                                                                                                                                         | The badge is derived from the `MILESTONES` table the roadmap beneath it already renders, with a test pinning it.                                                                                                                                                                                                                                                       |
+| **CI could fail on a cold Postgres and never locally** — found after the M2 push, by reading the CI history rather than by a local run. See §5.1.                                                                                                                                          | `isConcurrentCatalogueUpdate` narrowly retries SQLSTATE 23505 on `pg_authid_rolname_index`, next to the XX000 retry that already existed for the sibling race.                                                                                                                                                                                                         |
+
+### 5.1 The cluster-wide role race (found after the push)
+
+CI on `54fc052`, the final M1 commit, **failed** — which the M1 report does not say, because it was
+written against the preceding commit's green run and the report commit's own run was never read.
+`@veilcommerce/api#test` died on:
+
+```
+duplicate key value violates unique constraint "pg_authid_rolname_index"
+DETAIL:  Key (rolname)=(veilcommerce_app) already exists.
+where:   SQL statement "CREATE ROLE veilcommerce_app NOLOGIN NOINHERIT"
+```
+
+Each API integration suite does `CREATE DATABASE` and migrates it, and vitest runs those files in
+parallel workers. The migration advisory lock covers **one database** — PostgreSQL puts the database
+OID in the lock tag — while `pg_authid` is shared by the whole **cluster**. Migration 0001's
+`IF NOT EXISTS (SELECT 1 FROM pg_roles …) THEN CREATE ROLE` is therefore a check-then-act across
+databases: on a cluster where the roles do not exist, every database passes the check and all but one
+fail with 23505. The existing retry predicate covered the sibling `ALTER ROLE` race (XX000, "tuple
+concurrently updated") but not this one.
+
+**Why no local run could ever have caught it.** A developer machine created those roles long ago, so
+the `IF NOT EXISTS` short-circuits and nothing races. The failure needs a cold cluster, which is
+exactly what a CI Postgres service is — and M2 took `apps/api` from one migrating integration suite
+to four, raising the odds without changing the local result.
+
+Reproduced in a disposable `postgres:17` container, N databases migrated concurrently:
+
+| Cluster            |   N | Before the fix | After the fix |
+| ------------------ | --: | -------------- | ------------- |
+| cold (no roles)    |   4 | **3 failed**   | all 4 passed  |
+| warm (roles exist) |   4 | all 4 passed   | all 4 passed  |
+| cold (no roles)    |   8 | not measured   | all 8 passed  |
+| cold (no roles)    |  12 | not measured   | all 12 passed |
+
+The predicate is unit-tested in `packages/db/src/migrator.test.ts` and both halves were
+mutation-checked: dropping the 23505 clause fails the race test, and widening it to every unique
+violation fails the test that a genuine duplicate in a data migration must still fail loudly on the
+first attempt. The M2 push's own CI run passed this step — the race is probabilistic, and that run
+won the coin flip the M1 run lost.
 
 Residual risks accepted for M2 and recorded in `docs/THREAT_MODEL.md`: **no malware scanning** (T35 —
 a signature-correct file carrying a malicious payload is accepted and stored, and from M4 would be
@@ -152,3 +193,9 @@ storage variables of RUNBOOK §10.1, and apply migration 0006 to Neon through th
    (T37, RUNBOOK §8 and §12).
 8. The Playwright job in CI is still advisory (`continue-on-error: true`) until M6.
 9. A shared rate-limit store, which needs Redis and therefore paid infrastructure (T34).
+10. **Read the CI run for every pushed commit, not just the last green one** — the race in §5.1 sat
+    unnoticed in the M1 history because the report was written against the previous commit's result.
+11. A cold-cluster concurrent-migration test. §5.1 is pinned by a unit test of the retry predicate
+    and by a reproduction recorded here, but nothing in the suite actually migrates N fresh databases
+    at once, because the local cluster always has the roles already. It would need a disposable
+    container, in the style of the `STORAGE_TEST_S3_*` opt-in suite.
