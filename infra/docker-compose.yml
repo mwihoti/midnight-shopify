@@ -6,6 +6,36 @@
 #   docker compose -f infra/docker-compose.yml down             # keep data
 #   docker compose -f infra/docker-compose.yml down -v          # wipe data
 #
+# OPTIONAL S3-compatible object storage for the `s3` storage driver (ADR-0012). It is in the
+# `storage` profile, so nothing below starts it by default:
+#   docker compose -f infra/docker-compose.yml --profile storage up -d
+# The server creates both buckets itself on first boot (MINIO_DEFAULT_BUCKETS) and leaves them
+# PRIVATE: no anonymous policy is set anywhere in this file. Verify that with one command:
+#   docker compose -f infra/docker-compose.yml exec minio \
+#     mc anonymous get local/veilcommerce-assets-local   # -> "Access permission ... is `private`"
+# (an unsigned `curl http://127.0.0.1:9000/veilcommerce-assets-local/` answers 403.)
+# Point the app at it with (dev-only credentials, see the warning below):
+#   STORAGE_DRIVER=s3 R2_ENDPOINT=http://127.0.0.1:9000 R2_BUCKET=veilcommerce-assets-local \
+#     R2_ACCESS_KEY_ID=veilcommerce R2_SECRET_ACCESS_KEY=veilcommerce-dev-only \
+#     R2_REGION=us-east-1 pnpm dev
+# The @veilcommerce/storage integration test is skipped unless STORAGE_TEST_S3_ENDPOINT is set:
+#   STORAGE_TEST_S3_ENDPOINT=http://127.0.0.1:9000 \
+#   STORAGE_TEST_S3_ACCESS_KEY_ID=veilcommerce \
+#   STORAGE_TEST_S3_SECRET_ACCESS_KEY=veilcommerce-dev-only \
+#     pnpm --filter @veilcommerce/storage exec vitest run src/s3.integration.test.ts
+#
+# NOTE on the image: `minio/minio` and `minio/mc` on Docker Hub are NO LONGER anonymously pullable
+# (the manifest request answers 401 UNAUTHORIZED while `docker pull hello-world` works), so the
+# previous pinning made this profile impossible to start from a clean Docker cache. The `minio`
+# service below uses Bitnami's archived build of the same MinIO server, pinned by digest, and the
+# separate `mc` job is gone because that image is unpullable too and the server can create its own
+# buckets. If you still have a `minio-data` volume from the old image, its mount point moved, so
+# reset that ONE volume (never `down -v`, which also wipes postgres-data and redis-data):
+#   docker compose -f infra/docker-compose.yml --profile storage rm -sf minio
+#   docker volume rm "$(docker compose -f infra/docker-compose.yml --profile storage \
+#     config --format json | jq -r '.name')_minio-data"
+#   docker compose -f infra/docker-compose.yml --profile storage up -d
+#
 # Second, isolated instance (e.g. a verifier running alongside a dev instance):
 #   COMPOSE_PROJECT_NAME=veilcommerce-verify POSTGRES_PORT=55432 REDIS_PORT=56379 \
 #     docker compose -f infra/docker-compose.yml up -d
@@ -66,6 +96,52 @@ services:
       retries: 12
       start_period: 5s
 
+  # OPTIONAL (profile `storage`, never started by default): MinIO, an S3-compatible endpoint that
+  # stands in for the Cloudflare R2 private bucket so the `s3` storage driver and its SigV4 signing
+  # can be exercised locally and in plan section 10's "R2-compatible private assets" integration
+  # test. Local development and CI do NOT need it: STORAGE_DRIVER defaults to `fs` (ADR-0012).
+  #
+  # The image is Bitnami's ARCHIVED build of MinIO (the `bitnamilegacy` namespace), pinned by
+  # digest. It is not the upstream `minio/minio` image because that repository, and `minio/mc`
+  # with it, stopped serving anonymous manifest requests: `docker pull minio/minio:<tag>` answers
+  # "pull access denied ... may require 'docker login'" on a clean cache while
+  # `docker pull hello-world` succeeds, which made this whole profile unstartable. Same MinIO
+  # server binary, so SigV4, presigned PUTs and the signed `content-length` ceiling behave
+  # identically. The digest makes the reference immutable even though `bitnamilegacy` is frozen
+  # upstream; re-pin it (and the readable tag beside it) if the archive is ever withdrawn.
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20
+    profiles: ['storage']
+    restart: unless-stopped
+    environment:
+      # !!! DEV-ONLY CREDENTIALS !!! Same reasoning as postgres/redis above: trivial on purpose so
+      # the documented R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY work out of the box on a laptop.
+      # A real R2 token is issued per environment and never appears in this repository.
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-veilcommerce} # dev-only
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-veilcommerce-dev-only} # dev-only
+      # Created on first boot. A bucket listed WITHOUT a `:policy` suffix keeps MinIO's default,
+      # which is no anonymous access at all - that is deliberate, and a public bucket would hand
+      # out merchant files with no entitlement check (plan section 9, THREAT_MODEL T5). The second
+      # name is the one `packages/storage/src/s3.integration.test.ts` defaults to.
+      MINIO_DEFAULT_BUCKETS: ${R2_BUCKET:-veilcommerce-assets-local},${STORAGE_TEST_S3_BUCKET:-veilcommerce-test}
+      MINIO_SCHEME: http
+      MINIO_BROWSER_REDIRECT_URL: http://127.0.0.1:${MINIO_CONSOLE_PORT:-9001}
+    ports:
+      # Loopback only, like every other service here: never reachable from the LAN.
+      - '127.0.0.1:${MINIO_PORT:-9000}:9000'
+      - '127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001'
+    volumes:
+      # This image runs as uid 1001 and keeps its data under /bitnami, not /data.
+      - minio-data:/bitnami/minio/data
+    healthcheck:
+      # MinIO's own liveness endpoint, reached with the curl that ships in the image. Not `mc ready`
+      # (the client config lives in the non-root user's home and is not set up until after boot).
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:9000/minio/health/live']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
   # TODO(M5, midnight agent): optional `midnight` profile with the local proof server
   # (and, if needed, the undeployed node + indexer). The image/tag must come from the
   # officially tested tuple in https://docs.midnight.network/getting-started/installation
@@ -76,3 +152,5 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  # Only created when the `storage` profile is used.
+  minio-data:
