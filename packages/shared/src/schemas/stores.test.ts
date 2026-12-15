@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { type PublicProductListDto } from './products.js';
 import {
+  type PublicStoreDto,
   STORE_DESCRIPTION_MAX_LENGTH,
   STORE_NAME_MAX_LENGTH,
   STORE_STATUSES,
+  type StoreDto,
   UPDATE_STORE_FIELDS,
   createStoreBodySchema,
   hexColorSchema,
@@ -166,5 +169,96 @@ describe('updateStoreBodySchema', () => {
       themeJson: {},
       status: 'archived',
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DTO key sets, in the style of `schemas/products.test.ts`: the witness is
+// `satisfies Record<keyof Dto, true>`, so removing a field from the interface, or adding one
+// without listing it here, is a compile error; the runtime assertion then freezes the exact set.
+// Adding an id-like field to the PUBLIC projection fails both.
+// ---------------------------------------------------------------------------
+
+const STORE_DTO_KEYS = {
+  id: true,
+  orgId: true,
+  slug: true,
+  name: true,
+  status: true,
+  currency: true,
+  description: true,
+  supportEmail: true,
+  themeJson: true,
+  publishedAt: true,
+  createdAt: true,
+  updatedAt: true,
+  role: true,
+} as const satisfies Record<keyof StoreDto, true>;
+
+const PUBLIC_STORE_DTO_KEYS = {
+  slug: true,
+  name: true,
+  description: true,
+  currency: true,
+  themeJson: true,
+  supportEmail: true,
+  products: true,
+} as const satisfies Record<keyof PublicStoreDto, true>;
+
+describe('store DTO shapes', () => {
+  it('StoreDto is the merchant projection and carries the caller role', () => {
+    expect(Object.keys(STORE_DTO_KEYS)).toEqual([
+      'id',
+      'orgId',
+      'slug',
+      'name',
+      'status',
+      'currency',
+      'description',
+      'supportEmail',
+      'themeJson',
+      'publishedAt',
+      'createdAt',
+      'updatedAt',
+      'role',
+    ]);
+  });
+
+  it('PublicStoreDto embeds a first page of products and no identifier of any kind', () => {
+    expect(Object.keys(PUBLIC_STORE_DTO_KEYS)).toEqual([
+      'slug',
+      'name',
+      'description',
+      'currency',
+      'themeJson',
+      'supportEmail',
+      'products',
+    ]);
+    // M2 design §7.2: the route is extended with the first page of published products, and the
+    // store id that `findPublishedBySlug` returns stays a server-side bridge to the catalogue
+    // scope. Neither it nor an organisation id nor a timestamp may appear in this projection.
+    for (const forbidden of ['id', 'storeId', 'orgId', 'status', 'createdAt', 'updatedAt']) {
+      expect(Object.keys(PUBLIC_STORE_DTO_KEYS), forbidden).not.toContain(forbidden);
+    }
+  });
+
+  it('the embedded page is the SAME shape the standalone product list returns', () => {
+    // Not a second shape invented for this route: `PublicStoreDto['products']` IS
+    // `PublicProductListDto`, so `{ items: PublicProductSummaryDto[], nextCursor }` with the
+    // 100-item maximum the catalogue routes share. A compile error here is the point.
+    const page: PublicStoreDto['products'] = {
+      items: [{ slug: 'guide', title: 'The Guide', priceMinor: '2500', currency: 'EUR' }],
+      nextCursor: null,
+    };
+    const asList: PublicProductListDto = page;
+    expect(asList.items[0]?.priceMinor).toBe('2500');
+    expect(Object.keys(asList).sort()).toEqual(['items', 'nextCursor']);
+    // A summary carries no id either, so the embedded page cannot leak a product id.
+    expect(Object.keys(asList.items[0] ?? {}).sort()).toEqual([
+      'currency',
+      'priceMinor',
+      'slug',
+      'title',
+    ]);
   });
 });
