@@ -155,9 +155,11 @@ Validation runs at boot and reports all problems at once. If an app exits with a
 **Turbo filters the shell environment.** `pnpm dev/build/lint/typecheck/test` go through
 `turbo run`, which hands a task only the variables declared in `turbo.json` (strict env mode) and
 hashes them into the cache key. Declared today: `globalEnv` = `NODE_ENV`, `APP_ENV`, `CI`,
-`DATABASE_URL`, `REDIS_URL`, `APP_BASE_URL`, `TRUST_PROXY`, `SESSION_TTL_HOURS`, `LOG_LEVEL`;
-`globalPassThroughEnv` (reaches the task, not part of the hash) = `VERCEL`, `VERCEL_*`,
-`HUSHH_SYNC`, `VEIL_REQUIRE_COMPACT`. A variable set in the shell but missing from both lists is
+`DATABASE_URL`, `REDIS_URL`, `APP_BASE_URL`, `TRUST_PROXY`, `RATE_LIMIT_MAX`, `SESSION_TTL_HOURS`,
+`LOG_LEVEL`, `STORAGE_DRIVER`, `STORAGE_FS_ROOT`, `STORAGE_SINK_SECRET`, `MAX_ASSET_BYTES`,
+`MAX_SINK_UPLOAD_BYTES`, `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+`R2_REGION`; `globalPassThroughEnv` (reaches the task, not part of the hash) = `VERCEL`, `VERCEL_*`,
+`HUSHH_SYNC`, `VEIL_REQUIRE_COMPACT`, `STORAGE_TEST_S3_*`. A variable set in the shell but missing from both lists is
 invisible to the task (the repo-root `.env` is read by the apps themselves and is unaffected). Add
 the name to `turbo.json` when a new variable must come from the shell; a `pnpm --filter <pkg> run
 <script>` call bypasses turbo and sees the whole shell environment.
@@ -172,14 +174,23 @@ somewhere, or a screenshot leaked:
 2. **Supabase (local/sandbox project):** regenerate anon and service-role keys in the Supabase
    dashboard; update `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
 3. **R2 (sandbox bucket):** create a new API token scoped to the dev bucket, delete the old one,
-   update `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY`.
-4. **Payment provider sandbox key / webhook secret:** rotate in the provider dashboard and update
+   update `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY` (§12). The token signs upload URLs, so an
+   outstanding presigned PUT stops working the moment the old token is deleted; a merchant who was
+   mid-upload sees the transfer fail and simply uploads again (the `pending` row is harmless and
+   nothing was published).
+4. **Upload sink key (`STORAGE_SINK_SECRET`, `fs`/`memory` drivers only):** generate a new one with
+   `openssl rand -hex 32` and replace it in `.env`. It is the HMAC key for `PUT /v1/uploads/:token`,
+   so anyone holding it can write arbitrary bytes to any object key the sink accepts. Rotate it
+   whenever a `.env` leaves the machine, and never use the placeholder from `.env.example`, which is
+   public. Outstanding sink tokens stop verifying at once; in-flight uploads fail and are retried.
+   Deployments use the `s3` driver and have no sink at all.
+5. **Payment provider sandbox key / webhook secret:** rotate in the provider dashboard and update
    `PAYMENT_API_KEY`, `PAYMENT_WEBHOOK_SECRET`; re-register the webhook if the secret is per
    endpoint. Per-merchant secrets (M3+) are rotated per `payment_accounts` row.
-5. **Issuer key (test network):** `ISSUER_SECRET_REF` points at secret storage, not the key.
+6. **Issuer key (test network):** `ISSUER_SECRET_REF` points at secret storage, not the key.
    Generate a new key there, perform the on-chain owner rotation (M5 procedure), then retire the
    old reference. Test DUST only.
-6. **Dev wallet seeds:** the official examples' genesis seed (`0000...0001`) is public devnet
+7. **Dev wallet seeds:** the official examples' genesis seed (`0000...0001`) is public devnet
    material and holds nothing; any other seed you create for `preview` must be treated as a secret
    and never committed.
 
@@ -190,7 +201,11 @@ Record every rotation (what, when, why) in the incident or change log.
 - [ ] Automated PostgreSQL backups (daily full + WAL or provider snapshots) for sandbox/production.
 - [ ] Restore drill: restore into a scratch database, run migrations check, compare row counts and
       a sample of orders; record the time taken.
-- [ ] R2 bucket versioning or replication policy for product assets.
+- [ ] R2 bucket versioning or replication policy for product assets (M2 stores real merchant files
+      from 2026-12-15; see §12). The database and the bucket are two stores that must be restored
+      **together**: a `product_assets` row whose object is gone becomes an unbuyable product, and an
+      object with no row is an orphan nothing will ever delete. There is no reconciliation job yet
+      (M6); until then, restore the bucket to the same point in time as the database dump.
 - [ ] Redis is a queue, not a source of truth; outbox rows in PostgreSQL allow re-enqueueing.
 
 Local quick backup: `docker compose -f infra/docker-compose.yml exec postgres pg_dump -U veilcommerce veilcommerce > backup.sql`.
@@ -200,13 +215,15 @@ Local quick backup: `docker compose -f infra/docker-compose.yml exec postgres pg
 | Scenario                                | First actions (draft)                                                                                                                     |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Suspected cross-tenant data exposure    | Disable affected endpoints; snapshot logs/audit events; identify affected tenants; owner notifies merchants                               |
-| Webhook secret or provider key leak     | Rotate secret (§7.4); audit `webhook_events` since leak; put affected payment attempts into exception review                              |
+| Webhook secret or provider key leak     | Rotate secret (§7.5); audit `webhook_events` since leak; put affected payment attempts into exception review                              |
 | Issuer key compromise                   | Pause the worker's `issue_credential` jobs; rotate owner on chain; reconcile issued commitments against entitlements; revoke unknown ones |
 | Payment settled but no delivery         | Check outbox job status and worker logs; re-enqueue by dedupe key; never create a second entitlement manually without checking            |
 | Reconciliation finds unknown settlement | Do not fulfil automatically; match by provider invoice id; exception flow                                                                 |
 | Proof server / Midnight outage          | Checkout and delivery continue; credential claims show "pending"; retry with backoff                                                      |
 | Hushh indexer unreachable / lying       | Watcher retries `UPSTREAM_UNAVAILABLE` (max 10 consecutive); never mark `settled` manually; re-check state after recovery (§11.7)         |
-| Database restore needed                 | Follow §8 drill; announce read-only window; verify order and entitlement counts                                                           |
+| Database restore needed                 | Follow §8 drill; announce read-only window; verify order and entitlement counts; restore the asset bucket to the same point in time (§12) |
+| Upload sink key or R2 token leak        | Rotate per §7.3 / §7.4; outstanding presigned PUTs and sink tokens die with the old credential. List objects written since the leak and compare each with a `verified` `product_assets` row: an object with no row was written by the holder of the key, not by a merchant |
+| A quarantined file keeps reappearing    | Expected, not an incident: `complete` deletes the object and keeps the row so the merchant can see why. Nothing serves a quarantined asset and it cannot satisfy the publish precondition. Never "release" one by editing its state; ask for a clean file |
 
 Communication: owner is the single decision maker for merchant/buyer notifications. Keep a
 timeline in the incident record from the first alert.
@@ -283,7 +300,13 @@ which is expected.
    | `APP_ENV`, `NEXT_PUBLIC_APP_ENV`           | Optional; default `sandbox` on Vercel (`lib/vercel-env.ts`), so `/dev/*` answers 404 and `assertRestrictedLogin` is enforced                                             |
    | `APP_BASE_URL`, `NEXT_PUBLIC_APP_BASE_URL` | Optional; derived from the deployment URL. Set `APP_BASE_URL` explicitly if a custom production hostname is ever added (CORS, CSRF origin, cookie `Secure`)              |
    | `REDIS_URL`                                | Not set. The API treats it as optional (`/ready`: `not-configured`)                                                                                                      |
-   | `NEXT_PUBLIC_API_BASE_URL`                 | Not set: the browser uses the same-origin `/api`                                                                                                                         |
+   | `NEXT_PUBLIC_API_BASE_URL`                 | **Leave unset**: the browser uses the same-origin `/api`. Another origin breaks every browser island — the upload POSTs carry cookies and the CSRF guard needs `Sec-Fetch-Site: same-origin` |
+   | `RATE_LIMIT_MAX`                           | Optional, 1..1000000, default 120 requests/minute per client IP. Lowering is safe; raising weakens abuse protection (T16/T19). Vercel supplies the visitor's address, so each visitor keys its own bucket |
+   | `STORAGE_DRIVER`                           | **Required: `s3`.** The default `fs` writes to the function's ephemeral disk; `buildServer()` refuses `fs`/`memory` outside `APP_ENV=local` / `NODE_ENV=test` rather than silently losing merchant files (ADR-0012) |
+   | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | **Required with `s3`** (§12). The access key is server-only; it signs upload URLs and must never reach a `NEXT_PUBLIC_*` name |
+   | `R2_REGION`                                | Optional, default `auto` (Cloudflare R2's only value). Set it for another S3-compatible endpoint |
+   | `STORAGE_SINK_SECRET`                      | Not set with `s3`: there is no dev sink route to sign for. Required only by `fs`/`memory` |
+   | `MAX_ASSET_BYTES`, `MAX_SINK_UPLOAD_BYTES` | Optional. Each may only LOWER its hard maximum (50 MiB and 1 MiB); a larger value is an env error, not a silent clamp |
    | `TRUST_PROXY`                              | Not set on Vercel: the bridge and the in-process calls supply the client IP from the platform `x-forwarded-for` only when `VERCEL=1` (THREAT_MODEL T16). **Self-hosted** behind a proxy: set it to the proxy's address/CIDR, otherwise every browser shares one rate-limit bucket (T19) |
    | Midnight / Hushh / Supabase variables      | Not set; defaults (`undeployed`) apply, mainnet is refused everywhere, Supabase keys are reserved for a future provider (ADR-0011)                                       |
 
@@ -309,6 +332,20 @@ which is expected.
    in, create a store, publish it, open `/s/<slug>`; register account B in another browser context,
    confirm the dashboard is empty, A's settings URL answers 404 and a draft slug answers 404
    (`docs/M1_REPORT.md`).
+
+   Then the **M2 gate** on the same deployment, which is the first check that touches the bucket
+   (§12), so run it after the storage variables are set:
+
+   - as account A, create a product, upload a small PDF, and confirm the file panel reports it
+     `verified` — if it reports `503 storage is not configured`, `STORAGE_DRIVER` is not `s3` or an
+     `R2_*` variable is missing; if it reports a quarantine, the bytes did not survive the transfer;
+   - click **Publish** and open `/s/<slug>/products/<product-slug>` signed out: the product is
+     visible, priced, and offers **no download of any kind**;
+   - view the page source and search it for `stores/`, `r2.cloudflarestorage`, `objectKey` and the
+     file's SHA-256. None may appear — that is the gate, and `apps/web/e2e/m2-catalogue.spec.ts`
+     asserts exactly these substrings against a local build;
+   - as account B, open A's product dashboard URL and A's draft product address: both must answer
+     404, never 403.
 
 4. **The "Pay with Hushh" island is not built on Vercel.** Vercel has no Compact compiler and the
    compiled contract output is gitignored, so `prebuild` (`scripts/hushh-sync.mjs`) prints a loud
@@ -603,3 +640,93 @@ classification decide. A tip the merchant cannot find in the Hushh inbox (malfor
 recovered with the attempt's `provider_data.rhoHex` + the merchant's passport `tipKey`:
 `hushh.claim({ rho }, keys.tipKey, address)` (verified on localnet). `rho` alone cannot claim, but
 treat `provider_data` as sensitive anyway: never log or expose it.
+
+## 12. Object storage for private assets (M2, ADR-0012)
+
+Merchant files are the one thing in this system that is neither a row nor recomputable. They are
+reached only through the storage **port** (`packages/storage`); no other package may import an S3
+client or build an object URL, and the port has **no public-URL getter at all** — signed downloads
+are M4 work, behind the entitlement check.
+
+### 12.1 Pick a driver
+
+| Driver   | Where bytes live                                        | Durable | Allowed where                              |
+| -------- | ------------------------------------------------------- | ------- | ------------------------------------------ |
+| `fs`     | `STORAGE_FS_ROOT` (default `.veilcommerce/assets`, gitignored); the browser PUTs to the API's own dev sink route | No  | `APP_ENV=local` / `NODE_ENV=test` only |
+| `memory` | the process                                             | No      | tests                                      |
+| `s3`     | any S3-compatible endpoint; the browser PUTs straight to a presigned URL | Yes | everywhere, and the ONLY driver a deployment may use |
+
+`fs` is the default so a fresh clone has working uploads with no cloud account. `buildServer()`
+**refuses to start** with `fs` or `memory` when `APP_ENV` is anything but `local` and `NODE_ENV` is
+not `test`: a function's disk is ephemeral, so the alternative is losing merchant files at the next
+cold start and finding out from the merchant.
+
+### 12.2 Local: the dev sink (`fs`)
+
+Nothing to install. `.env` needs `STORAGE_DRIVER=fs` and a sink key of your own:
+
+```bash
+openssl rand -hex 32   # paste into STORAGE_SINK_SECRET in .env (gitignored)
+```
+
+The key is the HMAC for `PUT /v1/uploads/:token`. **Never keep the `.env.example` placeholder**: it
+is public, and anyone with it can forge a sink token against a clone that still uses it. Bytes go
+through the API process, so the sink is capped at `MAX_SINK_UPLOAD_BYTES` (1 MiB) — Next's body
+limit and the ADR-0010 bridge sit in front of it. A 50 MiB product file therefore needs `s3`.
+
+### 12.3 Local: MinIO (`s3`, exercises the real path)
+
+`infra/docker-compose.yml` carries a MinIO service behind a profile, so it does not start with the
+everyday `up -d`:
+
+```bash
+docker compose -f infra/docker-compose.yml --profile storage up -d
+STORAGE_DRIVER=s3 R2_ENDPOINT=http://127.0.0.1:9000 R2_BUCKET=veilcommerce-assets-local \
+  R2_ACCESS_KEY_ID=veilcommerce R2_SECRET_ACCESS_KEY=veilcommerce-dev-only \
+  R2_REGION=us-east-1 pnpm dev
+```
+
+The bucket is created private by the service itself; confirm with an unsigned read, which must be
+refused:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9000/veilcommerce-assets-local/   # 403
+```
+
+The credentials above are dev-only (compose header). The image is Bitnami's archived MinIO build,
+pinned by digest, because `minio/minio` and `minio/mc` are no longer anonymously pullable from
+Docker Hub (the manifest answers `401 UNAUTHORIZED`); the compose header has the volume-reset
+recipe if you still have a `minio-data` volume from the old image.
+
+### 12.4 Cloudflare R2 (sandbox and production)
+
+Free tier at the time of ADR-0012 (2026-12-14 — **re-check before relying on it**): 10 GB stored,
+1 M class-A and 10 M class-B operations a month, no egress fee. That fits plan §13.
+
+1. Create a bucket per environment (`veilcommerce-assets-sandbox`, `veilcommerce-assets-prod`).
+   **Leave public access off and attach no custom domain**: nothing in the product needs the bucket
+   to be reachable without a signature, and a public bucket would hand out every merchant's files.
+2. Create an **API token scoped to that one bucket** with object read + write. Not an account-wide
+   token: the blast radius of a leak is the whole point of the scoping.
+3. Set `R2_ENDPOINT` (`https://<account-id>.r2.cloudflarestorage.com`), `R2_BUCKET`,
+   `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `STORAGE_DRIVER=s3` in the Vercel project (§10.1),
+   never in the repository. `R2_REGION` stays `auto`.
+4. Rotation is §7.3. Lifecycle rules are optional; note that a rule deleting old objects would
+   orphan `product_assets` rows, so do not add one before the M6 reconciliation job.
+
+### 12.5 What the key layout guarantees
+
+Objects are keyed `stores/<storeId>/products/<productId>/<assetId>/<version>/<sanitised-name>`, so
+every object carries its tenant in its path and a listing is per-store by construction. The version
+segment means an upload never overwrites a previous file — a re-upload is a new version, and the
+old one stays until it is explicitly deleted. Keys and content hashes are **handles on the object**,
+so they are redacted from logs and never reach a public DTO.
+
+### 12.6 Verification, not scanning
+
+`complete` re-reads the stored bytes and checks them: size against the intent's ceiling, SHA-256
+(persisted), and the file signature against the declared content type. A failure **deletes the
+object** and leaves a `quarantined` row carrying a machine-readable reason, which the merchant sees
+in plain language; only a `verified` asset can be published. There is **no malware scanning** in the
+MVP (M6). A signature-correct PDF carrying a malicious payload is accepted and stored, and from M4
+would be delivered to buyers — that is a known, recorded consequence of ADR-0012, not an oversight.
