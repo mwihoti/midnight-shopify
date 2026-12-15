@@ -1,4 +1,4 @@
-# VeilCommerce (provisional name) — pre-alpha, milestone M1 in progress
+# VeilCommerce (provisional name) — pre-alpha, milestone M2 in progress
 
 VeilCommerce is a Shopify-inspired, independent multi-tenant commerce SaaS for **digital
 products**: merchants create branded storefronts, receive crypto payments **directly into their own
@@ -6,20 +6,28 @@ merchant payment accounts** (no custody, no pooling), and can optionally issue
 **privacy-preserving purchase entitlements** on the Midnight test network. Buyers never need a
 wallet to buy.
 
-**Status: M0 done; M1 (multi-tenancy) in progress since 2026-12-12.** Merchants can register with
-email + password, sign in, create stores, edit their settings and publish them; a published store is
-served at `/s/<slug>` and a draft or archived one answers 404. Two accounts cannot see each other's
-stores (RLS plus per-request scoping; the M1 gate). The HTTP API runs as a Vercel function inside
-`apps/web` ([ADR-0010](docs/ADRs/0010-api-as-vercel-functions-in-web.md)) against a Neon Postgres
-with a restricted login role; accounts and sessions are our own
-([ADR-0011](docs/ADRs/0011-built-in-accounts-and-sessions.md)). **What is NOT there:** products,
-uploads, cart, checkout, payments, email verification, password reset, the Midnight wallet flow and
-an admin role. Unimplemented API routes answer with the standard `404 NOT_FOUND` envelope
-(`apps/api/routes.md` is the contract) and every placeholder page names the milestone that delivers
-it. Nothing here handles real money or Midnight mainnet, and every simulation is labelled as such.
-Read [docs/BUILD_MVP_PLAN.md](docs/BUILD_MVP_PLAN.md) for the full plan,
-[docs/M0_REPORT.md](docs/M0_REPORT.md) for what M0 delivered and verified and
-[docs/M1_DESIGN.md](docs/M1_DESIGN.md) for the M1 implementation contract.
+**Status: M0 and M1 code complete; M2 (product & storefront) in progress since 2026-12-14.**
+Merchants can
+register with email + password, sign in, create stores, edit their settings and publish them; a
+published store is served at `/s/<slug>` and a draft or archived one answers 404. Two accounts
+cannot see each other's stores or products (RLS plus per-request scoping; the M1 gate, extended to
+the catalogue in M2). M2 adds products with exact integer prices, private file uploads reached
+through a storage port with server-side **byte verification and quarantine** (no malware scanning —
+[ADR-0012](docs/ADRs/0012-object-storage-port-and-asset-quarantine.md)), a published-only public
+catalogue with product pages, and a cookie-backed cart whose totals are always computed by the
+server. The HTTP API runs as a Vercel function inside `apps/web`
+([ADR-0010](docs/ADRs/0010-api-as-vercel-functions-in-web.md)) against a Neon Postgres with a
+restricted login role; accounts and sessions are our own
+([ADR-0011](docs/ADRs/0011-built-in-accounts-and-sessions.md)). **What is NOT there:** checkout,
+payments, orders, entitlements, **any way at all to download an uploaded file** (M2 deliberately
+ships no code path that returns asset bytes or an address for them — signed downloads arrive in M4
+behind the entitlement check), malware scanning, email verification, password reset, the Midnight
+wallet flow and an admin role. Unimplemented API routes answer with the standard `404 NOT_FOUND`
+envelope (`apps/api/routes.md` is the contract) and every placeholder page names the milestone that
+delivers it. Nothing here handles real money or Midnight mainnet, and every simulation is labelled
+as such. Read [docs/BUILD_MVP_PLAN.md](docs/BUILD_MVP_PLAN.md) for the full plan,
+[docs/M1_REPORT.md](docs/M1_REPORT.md) for what M1 delivered and verified and
+[docs/M2_DESIGN.md](docs/M2_DESIGN.md) for the M2 implementation contract.
 
 **User-directed addition (2026-12-11): "Pay with Hushh" — NIGHT on Midnight testnet**
 ([ADR-0009](docs/ADRs/0009-hushh-payment-adapter.md)). `packages/payments-hushh` implements the
@@ -35,15 +43,15 @@ recipient's identity is not in the tip. Integration report: [docs/HUSHH_REPORT.m
 
 ## Milestone status
 
-| Milestone                  | Scope (plan §8)                                                                                                           | Status                                                                                                                                                                                                                                                                                     |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| M0 Foundation and spikes   | Repo bootstrap, env schema, Compose DB/Redis, CI, migrations, seed, design system, Compact hello-world, provider research | **Code complete**, gate items awaiting the owner: [docs/M0_REPORT.md](docs/M0_REPORT.md). Research: [Midnight](docs/spikes/midnight-research.md), [payments](docs/spikes/payment-provider-spike.md)                                                                                        |
-| M1 Multi-tenancy           | Auth, organisations, stores, publishing                                                                                   | **In progress (2026-12-12)**: contract in [docs/M1_DESIGN.md](docs/M1_DESIGN.md); the API runs as a Vercel function inside `apps/web` ([ADR-0010](docs/ADRs/0010-api-as-vercel-functions-in-web.md)) with built-in accounts ([ADR-0011](docs/ADRs/0011-built-in-accounts-and-sessions.md)) |
-| M2 Product and storefront  | Product CRUD, private uploads, storefront, cart                                                                           | Not started                                                                                                                                                                                                                                                                                |
-| M3 Checkout                | Adapter interface, fake adapter, USDC sandbox, webhooks, reconciliation                                                   | Not started (adapter _types_ exist in `packages/payments`; USDC provider choice pending ADR-0007). Additional `hushh` adapter implemented and proven on localnet ([ADR-0009](docs/ADRs/0009-hushh-payment-adapter.md)); its checkout wiring is M3 work                                     |
-| M4 Delivery and operations | Entitlements, outbox worker, magic links, signed downloads, email                                                         | Not started (outbox poller skeleton with labelled in-memory ports; processors acknowledge only)                                                                                                                                                                                            |
-| M5 Midnight privacy        | Issuer, commitments, wallet connect, claim/prove/revoke, test-network deployment                                          | Not started (contract spike + locked issuer skeleton; see [docs/spikes/midnight-spike.md](docs/spikes/midnight-spike.md))                                                                                                                                                                  |
-| M6 Pilot hardening         | Security review, backups, observability, e2e, runbook                                                                     | Not started                                                                                                                                                                                                                                                                                |
+| Milestone                  | Scope (plan §8)                                                                                                           | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M0 Foundation and spikes   | Repo bootstrap, env schema, Compose DB/Redis, CI, migrations, seed, design system, Compact hello-world, provider research | **Code complete**, gate items awaiting the owner: [docs/M0_REPORT.md](docs/M0_REPORT.md). Research: [Midnight](docs/spikes/midnight-research.md), [payments](docs/spikes/payment-provider-spike.md)                                                                                                                                                                                                                                                       |
+| M1 Multi-tenancy           | Auth, organisations, stores, publishing                                                                                   | **Code complete (2026-12-14)**, with the open items of [docs/M1_REPORT.md](docs/M1_REPORT.md) §8 carried into M2 (live post-deploy checks, Neon password rotation, ADR-0011 still Proposed); contract in [docs/M1_DESIGN.md](docs/M1_DESIGN.md). The API runs as a Vercel function inside `apps/web` ([ADR-0010](docs/ADRs/0010-api-as-vercel-functions-in-web.md)) with built-in accounts ([ADR-0011](docs/ADRs/0011-built-in-accounts-and-sessions.md)) |
+| M2 Product and storefront  | Product CRUD, private uploads, storefront, cart                                                                           | **In progress (2026-12-14)**: contract in [docs/M2_DESIGN.md](docs/M2_DESIGN.md), storage port and asset quarantine in [ADR-0012](docs/ADRs/0012-object-storage-port-and-asset-quarantine.md); gate asserted in `apps/api`'s integration suites and in `apps/web/e2e/m2-catalogue.spec.ts`                                                                                                                                                                |
+| M3 Checkout                | Adapter interface, fake adapter, USDC sandbox, webhooks, reconciliation                                                   | Not started (adapter _types_ exist in `packages/payments`; USDC provider choice pending ADR-0007). Additional `hushh` adapter implemented and proven on localnet ([ADR-0009](docs/ADRs/0009-hushh-payment-adapter.md)); its checkout wiring is M3 work                                                                                                                                                                                                    |
+| M4 Delivery and operations | Entitlements, outbox worker, magic links, signed downloads, email                                                         | Not started (outbox poller skeleton with labelled in-memory ports; processors acknowledge only)                                                                                                                                                                                                                                                                                                                                                           |
+| M5 Midnight privacy        | Issuer, commitments, wallet connect, claim/prove/revoke, test-network deployment                                          | Not started (contract spike + locked issuer skeleton; see [docs/spikes/midnight-spike.md](docs/spikes/midnight-spike.md))                                                                                                                                                                                                                                                                                                                                 |
+| M6 Pilot hardening         | Security review, backups, observability, e2e, runbook                                                                     | Not started                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## Prerequisites
 
@@ -135,10 +143,12 @@ Notes:
 - pnpm 12 requires build scripts to be approved; the approved set is in `pnpm-workspace.yaml`.
   `verifyDepsBeforeRun` is set to `warn` so `pnpm run` never rewrites the lockfile behind your
   back; run `pnpm install` explicitly after changing a `package.json`.
-- `pnpm db:migrate` applies the six committed migrations (schema; RLS roles + store policies;
+- `pnpm db:migrate` applies the seven committed migrations (schema; RLS roles + store policies;
   identity policies + public published-store read; role-based store writes; `hushh` provider enum value,
   `settlement_config` / `provider_data` jsonb columns and the no-mainnet CHECK; M1 accounts + sessions
-  tables, store description/support email and the two SECURITY DEFINER identity lookups) and is the
+  tables, store description/support email and the two SECURITY DEFINER identity lookups; M2 asset
+  state machine, the restrictive public-catalogue policies and two further SECURITY DEFINER
+  functions) and is the
   only supported way to create the `veilcommerce_app` / `veilcommerce_service` roles; do not use
   `drizzle-kit push`. `pnpm db:seed` is idempotent, labelled DEMO/SEED DATA and refuses
   `APP_ENV=production`.
@@ -166,10 +176,11 @@ Notes:
 ```text
 apps/
   web/                 Next.js 16 App Router + Tailwind v4 (Turbopack). Landing, /pricing hypothesis, /register, /login,
-                       /dashboard (store list, new store, store settings with publish/unpublish/archive), public storefront
-                       /s/[slug]; hosts the API on Vercel through app/api/[[...path]]/route.ts and calls it in-process from
-                       server components/actions (lib/api/); security headers (CSP report-only), dark mode; Playwright smoke
-                       + two-tenant e2e in e2e/. /admin stays a placeholder (M4).
+                       /dashboard (store list, new store, store settings with publish/unpublish/archive, products with the
+                       file panel), public storefront /s/[slug] with product pages and a cookie cart; hosts the API on Vercel
+                       through app/api/[[...path]]/route.ts and calls it in-process from server components/actions (lib/api/);
+                       security headers (CSP report-only), dark mode; Playwright smoke, two-tenant M1 e2e and the M2 gate
+                       and tenancy specs in e2e/. /admin stays a placeholder (M4).
   api/                 Fastify 5. /health, /ready (PostgreSQL probe; Redis optional), /v1/meta, /v1/auth/* (register, login,
                        logout, me; scrypt + opaque HttpOnly session cookie, CSRF guard, 10/min auth rate limit), /v1/stores*
                        (list/create/get/patch under RLS), /v1/public/stores/:slug, webhook raw-body scope; every other plan §5
@@ -189,9 +200,14 @@ packages/
                        Hushh contracts recompiled with Compact 0.36.1 into gitignored src/managed/, server adapter (/server),
                        browser-safe deposit helpers (/client), simulation chain (/testing), localnet e2e with evidence log (e2e/).
                        Own Ledger-9.1 dependency tuple; never mix with packages/midnight's runtime.
-  db/                  Drizzle schema (18 tables, composite tenant FKs), 6 migrations (schema + RLS on every table, two
-                       SECURITY DEFINER identity lookups), idempotent seed, withStoreScope/withUserScope/withPublicScope/
-                       withServiceScope, repositories (accounts, sessions, organizations, stores), assertRestrictedLogin
+  storage/             Object-storage port (ADR-0012): one StoragePort interface, memory/fs/s3 drivers, hand-written SigV4
+                       (no AWS SDK), tenant-prefixed key builder, filename sanitiser, signature sniffer and the sink-token
+                       HMAC. No other package may import an S3 client or build an object URL; there is no public-URL getter.
+  db/                  Drizzle schema (18 tables, composite tenant FKs), 7 migrations (schema + RLS on every table, four
+                       SECURITY DEFINER lookups, the M2 asset state machine and the restrictive public-catalogue policies),
+                       idempotent seed, withStoreScope/withUserScope/withPublicScope/withPublicStoreScope/
+                       withServiceScope, repositories (accounts, sessions, organizations, stores, products, product assets,
+                       public catalogue, audit events), assertRestrictedLogin
                        (refuses superuser/BYPASSRLS/table-owner logins outside APP_ENV=local), provision-roles script;
                        integration tests against a throw-away database.
   ui/                  Design system: oklch tokens (styles/theme.css), Button/Input/Label/Textarea/Card/Badge/Alert/Table/
@@ -203,7 +219,8 @@ contracts/
 infra/
   docker-compose.yml   PostgreSQL 17 + Redis 7 for local development (127.0.0.1 only, dev credentials).
 docs/
-  BUILD_MVP_PLAN.md, M0_REPORT.md, M1_DESIGN.md, THREAT_MODEL.md, RUNBOOK.md, ADRs/, spikes/   (see docs/README.md)
+  BUILD_MVP_PLAN.md, M0_REPORT.md, M1_DESIGN.md, M1_REPORT.md, M2_DESIGN.md, M2_REPORT.md, THREAT_MODEL.md, RUNBOOK.md,
+  ADRs/, spikes/   (see docs/README.md)
 .github/
   workflows/ci.yml, dependabot.yml
 ```
@@ -246,6 +263,13 @@ plain `node`.
 - [docs/M0_REPORT.md](docs/M0_REPORT.md) — M0 deliverables, verification results, feasibility findings, open gate items
 - [docs/M1_DESIGN.md](docs/M1_DESIGN.md) — M1 implementation contract (topology, API env, migration 0005, auth and store
   routes, web pages) with the deviations recorded during implementation
+- [docs/M1_REPORT.md](docs/M1_REPORT.md) — what M1 delivered, how it was verified and what stayed open
+- [docs/M2_DESIGN.md](docs/M2_DESIGN.md) — M2 implementation contract (storage port, asset lifecycle, migration 0006 and
+  the public-catalogue scope, product/asset/public API, storefront and cart) with its recorded deviations
+- [docs/M2_REPORT.md](docs/M2_REPORT.md) — what M2 delivered and verified, and the gate evidence
+- [docs/ADRs/0012-object-storage-port-and-asset-quarantine.md](docs/ADRs/0012-object-storage-port-and-asset-quarantine.md) —
+  object storage through a port with `memory`/`fs`/`s3` drivers, and byte verification with quarantine instead of
+  malware scanning (implements ADR-0006 rather than superseding it)
 - [docs/ADRs/0010-api-as-vercel-functions-in-web.md](docs/ADRs/0010-api-as-vercel-functions-in-web.md) — the HTTP API runs
   as a Vercel function inside `apps/web` (supersedes ADR-0006 in part)
 - [docs/ADRs/0011-built-in-accounts-and-sessions.md](docs/ADRs/0011-built-in-accounts-and-sessions.md) — built-in
