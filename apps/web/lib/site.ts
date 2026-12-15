@@ -29,7 +29,13 @@ export const PRIMARY_NAV: readonly NavLink[] = [
   { href: '/register', label: 'Register' },
 ];
 
-/** Secondary nav inside the merchant shell (`components/merchant-shell.tsx`, M1 design §5.2). */
+/**
+ * Secondary nav inside the merchant shell (`components/merchant-shell.tsx`, M1 design §5.2).
+ *
+ * Store-agnostic by construction: every entry must be reachable without a store id, so the M2
+ * catalogue pages (`/dashboard/<storeId>/products`) are reached from the store itself and not from
+ * here. Adding a store-scoped entry would mean passing the current store into the shell.
+ */
 export const MERCHANT_NAV: readonly NavLink[] = [
   { href: '/dashboard', label: 'Stores' },
   { href: '/dashboard/stores/new', label: 'New store' },
@@ -45,6 +51,14 @@ export function storePath(slug: string): string {
   return `/s/${encodeURIComponent(slug)}`;
 }
 
+/**
+ * The PUBLIC product page, live since M2 (`app/s/[slug]/products/[productSlug]`): used by the
+ * catalogue grid, the product detail breadcrumb and the dashboard's "View on storefront" link.
+ *
+ * It addresses a product by its slug and never by its id, and it is not the merchant edit page —
+ * that is `productEditPath(storeId, productId)` in `lib/products/routes.ts`. Nothing derived from
+ * this path can reach a file: an asset has no public address at all in M2 (ADR-0012 decision 6).
+ */
 export function productPath(storeSlug: string, productSlug: string): string {
   return `${storePath(storeSlug)}/products/${encodeURIComponent(productSlug)}`;
 }
