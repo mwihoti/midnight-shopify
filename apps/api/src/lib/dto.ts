@@ -1,20 +1,48 @@
 /**
- * Row -> DTO mapping for the M1 routes (design §4.2). Dates become ISO-8601 UTC strings; the
- * public projection never carries ids or the organisation. The zod response schemas next to each
- * mapper are what fastify-type-provider-zod serialises with, so a field that is not declared here
- * cannot reach a client even if a repository row grows one.
+ * Row -> DTO mapping for the M1 routes (design §4.2) and the M2 catalogue (M2 design §7.6). Dates
+ * become ISO-8601 UTC strings; the public projections never carry ids or the organisation. The zod
+ * response schemas next to each mapper are what fastify-type-provider-zod serialises with, so a
+ * field that is not declared here cannot reach a client even if a repository row grows one.
+ *
+ * Two M2 rules are load-bearing here:
+ *
+ * 1. `product_assets.object_key` appears in NO schema and NO mapper. Never declaring it is the
+ *    enforcement point (M2 design §7.6): the serializer drops whatever is not declared, so a future
+ *    row or mapper change cannot leak a private bucket key by accident.
+ * 2. `priceMinor` and `sizeBytes` are `bigint` in the database and `JSON.stringify` throws on a
+ *    bigint, so every DTO carries them as decimal strings via `.toString()` in the mapper with
+ *    `z.string()` in the schema. A forgotten conversion fails the zod response serializer, which
+ *    `errors.ts` turns into an opaque `500 INTERNAL` - see `serializeMoney` in
+ *    `packages/shared/src/money.ts` for the same convention.
  */
+import type { CartTotal } from '@veilcommerce/commerce';
 import type {
   AccountUser,
   OrganizationForUser,
+  ProductAssetRow,
+  ProductRow,
+  PublicCatalogPage,
+  PublicProductAssetRow,
+  PublicProductRow,
   PublicStoreRow,
   StoreWithRole,
 } from '@veilcommerce/db';
 import {
   type AuthUserDto,
+  type CartQuoteDto,
   type MeDto,
   membershipRoleSchema,
   type OrgSummaryDto,
+  type ProductAssetDto,
+  type ProductAssetListDto,
+  productAssetStateSchema,
+  type ProductDto,
+  type ProductListDto,
+  productStatusSchema,
+  type PublicProductAssetDto,
+  type PublicProductDto,
+  type PublicProductListDto,
+  type PublicProductSummaryDto,
   type PublicStoreDto,
   type RegisterResponseDto,
   type StoreDto,
@@ -31,6 +59,12 @@ import { z } from 'zod';
 // ---------------------------------------------------------------------------
 
 const isoDate = z.string();
+
+/**
+ * A `bigint` column on the wire: digits only, no sign, no decimal point. Used for `priceMinor`,
+ * `sizeBytes` and every cart amount (see the file header).
+ */
+const minorUnitsString = z.string().regex(/^\d+$/);
 
 export const authUserSchema = z.object({
   id: uuidSchema,
@@ -75,6 +109,97 @@ export const storeDtoSchema = z.object({
 
 export const storeListSchema = z.object({ items: z.array(storeDtoSchema) });
 
+// ---------------------------------------------------------------------------
+// Catalogue response schemas (M2 design §7.6)
+// ---------------------------------------------------------------------------
+
+/** Merchant-facing product. Every column of `products`; the dashboard may see all of them. */
+export const productDtoSchema = z.object({
+  id: uuidSchema,
+  storeId: uuidSchema,
+  slug: z.string(),
+  title: z.string(),
+  description: z.string(),
+  priceMinor: minorUnitsString,
+  currency: z.string(),
+  status: productStatusSchema,
+  publishedAt: isoDate.nullable(),
+  createdAt: isoDate,
+  updatedAt: isoDate,
+}) satisfies z.ZodType<ProductDto>;
+
+/** `{ items, nextCursor }` - the M2 pagination convention (§7.1), first made real here. */
+export const productListSchema = z.object({
+  items: z.array(productDtoSchema),
+  nextCursor: z.string().nullable(),
+}) satisfies z.ZodType<ProductListDto>;
+
+/**
+ * Merchant-facing asset. `objectKey` is deliberately absent and MUST NOT be added; `contentHash`
+ * and `sizeBytes` are null while the upload is `pending`.
+ */
+export const productAssetDtoSchema = z.object({
+  id: uuidSchema,
+  productId: uuidSchema,
+  version: z.number().int(),
+  state: productAssetStateSchema,
+  fileName: z.string(),
+  contentType: z.string(),
+  sizeBytes: minorUnitsString.nullable(),
+  contentHash: z.string().nullable(),
+  quarantineReason: z.string().nullable(),
+  intentExpiresAt: isoDate.nullable(),
+  verifiedAt: isoDate.nullable(),
+  createdAt: isoDate,
+  updatedAt: isoDate,
+}) satisfies z.ZodType<ProductAssetDto>;
+
+export const productAssetListSchema = z.object({
+  items: z.array(productAssetDtoSchema),
+}) satisfies z.ZodType<ProductAssetListDto>;
+
+/** Buyer-visible asset metadata: display text only, nothing resembling an address. */
+export const publicProductAssetDtoSchema = z.object({
+  fileName: z.string(),
+  sizeBytes: minorUnitsString,
+  contentType: z.string(),
+}) satisfies z.ZodType<PublicProductAssetDto>;
+
+/**
+ * Public product detail. No `id`, no `storeId`, no `status`, no timestamps - the same projection
+ * rule `publicStoreDtoSchema` follows. `PublicProductDetailRow` carries an `id` as the server-side
+ * bridge to the asset projection; it is not declared here, so it cannot be serialised.
+ */
+export const publicProductDtoSchema = z.object({
+  slug: z.string(),
+  title: z.string(),
+  description: z.string(),
+  priceMinor: minorUnitsString,
+  currency: z.string(),
+  assets: z.array(publicProductAssetDtoSchema),
+}) satisfies z.ZodType<PublicProductDto>;
+
+/** Public grid card: no description and no assets, so a catalogue page stays cheap. */
+export const publicProductSummaryDtoSchema = z.object({
+  slug: z.string(),
+  title: z.string(),
+  priceMinor: minorUnitsString,
+  currency: z.string(),
+}) satisfies z.ZodType<PublicProductSummaryDto>;
+
+export const publicProductListSchema = z.object({
+  items: z.array(publicProductSummaryDtoSchema),
+  nextCursor: z.string().nullable(),
+}) satisfies z.ZodType<PublicProductListDto>;
+
+/**
+ * Public store projection, declared here rather than beside `storeDtoSchema` only because it embeds
+ * `publicProductListSchema` (M2 design §7.2: the route is "extended with a first page of products").
+ *
+ * No `id` and no `orgId`, and the embedded summaries carry no product id either, so the whole body
+ * is still free of every server-side identifier - which is exactly what
+ * `v1.integration.test.ts` asserts about the published-store response.
+ */
 export const publicStoreDtoSchema = z.object({
   slug: z.string(),
   name: z.string(),
@@ -82,7 +207,27 @@ export const publicStoreDtoSchema = z.object({
   currency: z.string(),
   themeJson: storeThemeSchema,
   supportEmail: z.string().nullable(),
+  products: publicProductListSchema,
 }) satisfies z.ZodType<PublicStoreDto>;
+
+const cartQuoteLineDtoSchema = z.object({
+  productSlug: z.string(),
+  title: z.string(),
+  quantity: z.number().int(),
+  unitPriceMinor: minorUnitsString,
+  lineTotalMinor: minorUnitsString,
+});
+
+/** Server-computed cart totals (§7.4). Every amount comes from `computeCartTotal`, never a client. */
+export const cartQuoteDtoSchema = z.object({
+  storeSlug: z.string(),
+  currency: z.string(),
+  lines: z.array(cartQuoteLineDtoSchema),
+  subtotalMinor: minorUnitsString,
+  adjustmentsMinor: minorUnitsString,
+  totalMinor: minorUnitsString,
+  itemCount: z.number().int(),
+}) satisfies z.ZodType<CartQuoteDto>;
 
 // ---------------------------------------------------------------------------
 // Mappers
@@ -127,8 +272,22 @@ export function toStoreDto(store: StoreWithRole): StoreDto {
   };
 }
 
-/** Public projection: no `id`, no `orgId`, no timestamps (design §4.2). */
-export function toPublicStoreDto(store: PublicStoreRow): PublicStoreDto {
+/**
+ * Public projection: no `id`, no `orgId`, no timestamps (design §4.2), plus the first page of the
+ * published catalogue (M2 design §7.2).
+ *
+ * `products` is REQUIRED rather than optional on purpose: the store route has to open the public
+ * catalogue scope anyway, and an optional field would let a future caller ship a storefront landing
+ * page with a silently empty grid. An empty store is `{ items: [], nextCursor: null }`.
+ *
+ * `store.id` is in scope here - `PublicStoreRow` carries it as the bridge to
+ * `withPublicStoreScope` - and is deliberately not read: the schema above does not declare it, so
+ * the serializer would drop it even if this mapper regressed.
+ */
+export function toPublicStoreDto(
+  store: PublicStoreRow,
+  products: PublicCatalogPage,
+): PublicStoreDto {
   return {
     slug: store.slug,
     name: store.name,
@@ -136,5 +295,122 @@ export function toPublicStoreDto(store: PublicStoreRow): PublicStoreDto {
     currency: store.currency,
     themeJson: toStoreTheme(store.themeJson),
     supportEmail: store.supportEmail,
+    products: {
+      items: products.items.map(toPublicProductSummaryDto),
+      nextCursor: products.nextCursor,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Catalogue mappers (M2)
+// ---------------------------------------------------------------------------
+
+export function toProductDto(product: ProductRow): ProductDto {
+  return {
+    id: product.id,
+    storeId: product.storeId,
+    slug: product.slug,
+    title: product.title,
+    description: product.description,
+    priceMinor: product.priceMinor.toString(),
+    currency: product.currency,
+    status: product.status,
+    publishedAt: product.publishedAt?.toISOString() ?? null,
+    createdAt: product.createdAt.toISOString(),
+    updatedAt: product.updatedAt.toISOString(),
+  };
+}
+
+/** Merchant projection of one upload. `asset.objectKey` is read here by nobody, on purpose. */
+export function toProductAssetDto(asset: ProductAssetRow): ProductAssetDto {
+  return {
+    id: asset.id,
+    productId: asset.productId,
+    version: asset.version,
+    state: asset.state,
+    fileName: asset.fileName,
+    contentType: asset.contentType,
+    sizeBytes: asset.sizeBytes?.toString() ?? null,
+    contentHash: asset.contentHash,
+    quarantineReason: asset.quarantineReason,
+    intentExpiresAt: asset.intentExpiresAt?.toISOString() ?? null,
+    verifiedAt: asset.verifiedAt?.toISOString() ?? null,
+    createdAt: asset.createdAt.toISOString(),
+    updatedAt: asset.updatedAt.toISOString(),
+  };
+}
+
+export function toPublicProductAssetDto(asset: PublicProductAssetRow): PublicProductAssetDto {
+  return {
+    fileName: asset.fileName,
+    sizeBytes: asset.sizeBytes.toString(),
+    contentType: asset.contentType,
+  };
+}
+
+/**
+ * Public product detail. The parameter is typed `PublicProductRow`, which has no `id`, so the
+ * bridge id on `PublicProductDetailRow` is not even in scope here; `assets` comes from the SECURITY
+ * DEFINER projection (`listPublishedAssetMetadata`), never from a tenant-scoped read.
+ */
+export function toPublicProductDto(
+  product: PublicProductRow,
+  assets: readonly PublicProductAssetRow[],
+): PublicProductDto {
+  return {
+    slug: product.slug,
+    title: product.title,
+    description: product.description,
+    priceMinor: product.priceMinor.toString(),
+    currency: product.currency,
+    assets: assets.map(toPublicProductAssetDto),
+  };
+}
+
+/** Public grid card: slug, title and price only. */
+export function toPublicProductSummaryDto(product: PublicProductRow): PublicProductSummaryDto {
+  return {
+    slug: product.slug,
+    title: product.title,
+    priceMinor: product.priceMinor.toString(),
+    currency: product.currency,
+  };
+}
+
+/**
+ * Cart quote response. `total` is whatever `computeCartTotal` returned - no amount in this mapper
+ * is derived from a request body.
+ *
+ * `CartLineTotal.productId` holds the product SLUG here: the public catalogue is addressed by slug
+ * and `listPublishedForCart` deliberately returns no ids, so the route uses the slug as the line
+ * identity (see `routes/v1/public-catalog.ts`). `titleBySlug` is built from the same rows the
+ * totals were computed from, so a miss is a programming error rather than a client-reachable state.
+ */
+export function toCartQuoteDto(
+  storeSlug: string,
+  total: CartTotal,
+  titleBySlug: ReadonlyMap<string, string>,
+): CartQuoteDto {
+  return {
+    storeSlug,
+    currency: total.currency,
+    lines: total.lines.map((line) => {
+      const title = titleBySlug.get(line.productId);
+      if (title === undefined) {
+        throw new Error('toCartQuoteDto: a costed line has no product row');
+      }
+      return {
+        productSlug: line.productId,
+        title,
+        quantity: line.quantity,
+        unitPriceMinor: line.unitPriceMinor.toString(),
+        lineTotalMinor: line.lineTotalMinor.toString(),
+      };
+    }),
+    subtotalMinor: total.subtotalMinor.toString(),
+    adjustmentsMinor: total.adjustmentsMinor.toString(),
+    totalMinor: total.totalMinor.toString(),
+    itemCount: total.itemCount,
   };
 }
