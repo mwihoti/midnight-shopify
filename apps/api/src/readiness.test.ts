@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 
 import { createDb, type DbHandle } from '@veilcommerce/db';
+import { NON_DURABLE_STORAGE_LABEL } from '@veilcommerce/storage';
 import { config as loadDotenv } from 'dotenv';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -13,6 +14,8 @@ import {
   runReadiness,
   withTimeout,
 } from './readiness.js';
+import { storageStatusOf } from './server.js';
+import { resolveApiStorage } from './storage.js';
 import { failingProbe, okProbes, testEnv } from './test-env.js';
 
 describe('runProbe / runReadiness (unit, fake probes)', () => {
@@ -61,6 +64,63 @@ describe('runProbe / runReadiness (unit, fake probes)', () => {
     );
     expect(report.status).toBe('degraded');
     expect(report.checks.redis).toMatchObject({ status: 'error' });
+  });
+});
+
+/**
+ * Storage reporting (M2 design §2.4). Like `redis: "not-configured"`, it is reported and never
+ * scored: unconfigured or non-durable storage fails the asset routes (503) and nothing else, so
+ * readiness must stay `ok`. The non-durable label is carried so a deployment that is quietly
+ * keeping merchant files on an ephemeral disk is visible in the probe output.
+ */
+describe('storage in the readiness report', () => {
+  it('reports the driver and durability without degrading readiness', async () => {
+    const durable = await runReadiness(
+      { db: okProbes.db, storage: { driver: 's3', durable: true } },
+      false,
+    );
+    expect(durable.status).toBe('ok');
+    expect(durable.checks.storage).toEqual({ driver: 's3', durable: true });
+
+    const nonDurable = await runReadiness(
+      {
+        db: okProbes.db,
+        storage: { driver: 'fs', durable: false, label: NON_DURABLE_STORAGE_LABEL },
+      },
+      false,
+    );
+    expect(nonDurable.status).toBe('ok');
+    expect(nonDurable.checks.storage).toEqual({
+      driver: 'fs',
+      durable: false,
+      label: NON_DURABLE_STORAGE_LABEL,
+    });
+  });
+
+  it('reports "not-configured" when no port was built, and still answers ok', async () => {
+    const report = await runReadiness({ db: okProbes.db }, false);
+    expect(report.status).toBe('ok');
+    expect(report.checks.storage).toBe(NOT_CONFIGURED);
+  });
+
+  it('projects the resolved port exactly as the report expects it', () => {
+    // `.env.example` selects the `fs` driver, so a test run gets a real non-durable port.
+    const configured = resolveApiStorage(testEnv());
+    expect(configured.configured).toBe(true);
+    expect(storageStatusOf(configured)).toEqual({
+      driver: 'fs',
+      durable: false,
+      label: NON_DURABLE_STORAGE_LABEL,
+    });
+
+    // `fs` with no sink secret cannot mint upload tokens: no port, reported as not-configured.
+    const broken = resolveApiStorage(testEnv({ STORAGE_SINK_SECRET: '' }));
+    expect(broken.configured).toBe(false);
+    expect(storageStatusOf(broken)).toBe(NOT_CONFIGURED);
+    if (!broken.configured) {
+      // The reason names the variable to set and carries no value of any kind.
+      expect(broken.reason).toContain('STORAGE_SINK_SECRET');
+    }
   });
 });
 
