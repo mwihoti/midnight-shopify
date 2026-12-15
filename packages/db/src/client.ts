@@ -4,11 +4,22 @@
  * - `createDb(url)`                        : postgres.js pool + Drizzle with the full schema.
  * - `withStoreScope(db, storeId, fn)`      : transaction that assumes the RLS-restricted app role
  *                                            and sets `app.current_store_id` for that transaction.
- * - `withUserScope(db, userId, fn)`        : app role + `app.current_user_id`: the verified user's
- *                                            own row, their organisations/memberships and their
- *                                            organisations' stores (dashboard, onboarding).
+ * - `withUserScope(db, userId, fn)`        : app role + `app.current_user_id` (+ `app.scope_kind =
+ *                                            'tenant'`): the verified user's own row, their
+ *                                            organisations/memberships and their organisations'
+ *                                            stores (dashboard, onboarding).
  * - `withPublicScope(db, fn)`              : app role with no scope at all: sees only PUBLISHED
  *                                            stores (storefront slug resolution), nothing else.
+ * - `withPublicStoreScope(db, storeId, fn)`: app role pinned to one store AND marked
+ *                                            `app.scope_kind = 'public_catalog'` (M2): the
+ *                                            anonymous storefront read path. Same tenant rows as
+ *                                            `withStoreScope` MINUS everything a buyer must never
+ *                                            see - product_assets (object keys!), orders,
+ *                                            order_items, payment_accounts, payment_attempts,
+ *                                            entitlements and download_tokens are removed by the
+ *                                            RESTRICTIVE `*_not_public_catalog` policies in
+ *                                            drizzle/0006. Only `publicCatalogRepository` takes it,
+ *                                            and that repository hard-codes `status = 'published'`.
  * - `withServiceScope(db, fn)`             : transaction under the documented RLS-bypassing
  *                                            service role. Cross-tenant by design; use sparingly.
  *
@@ -63,6 +74,17 @@ export const SERVICE_ROLE = 'veilcommerce_service' as const;
 export const STORE_SCOPE_SETTING = 'app.current_store_id' as const;
 /** Session setting consulted by the identity / organisation policies (drizzle/0002). */
 export const USER_SCOPE_SETTING = 'app.current_user_id' as const;
+/**
+ * Session setting consulted by the RESTRICTIVE `*_not_public_catalog` policies (drizzle/0006).
+ * Always set explicitly - `withStoreScope` writes `'tenant'` and `withPublicStoreScope` writes
+ * `'public_catalog'` - so the merchant/buyer distinction never depends on a NULL.
+ */
+export const SCOPE_KIND_SETTING = 'app.scope_kind' as const;
+/** `app.scope_kind` of a merchant transaction: every tenant row of the scoped store. */
+export const TENANT_SCOPE_KIND = 'tenant' as const;
+/** `app.scope_kind` of an anonymous storefront transaction: the catalogue and nothing else. */
+export const PUBLIC_CATALOG_SCOPE_KIND = 'public_catalog' as const;
+export type ScopeKind = typeof TENANT_SCOPE_KIND | typeof PUBLIC_CATALOG_SCOPE_KIND;
 
 const ROLE_NAME_PATTERN = /^[a-z_][a-z0-9_]{0,62}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -113,6 +135,27 @@ export interface StoreScope {
   tx: Tx;
   /** The tenant id the transaction is pinned to. */
   storeId: string;
+  /**
+   * Negative marker. A `PublicStoreScope` carries the same `tx` and `storeId`, so without this it
+   * would be structurally assignable to `StoreScope` and a storefront transaction could be handed
+   * to a merchant repository by accident. Never set.
+   */
+  readonly publicCatalog?: never;
+}
+
+/**
+ * App-role transaction pinned to one store AND marked as the anonymous storefront path
+ * (`app.scope_kind = 'public_catalog'`, drizzle/0006). Accepted ONLY by
+ * `publicCatalogRepository`, which hard-codes `status = 'published'` in every query; the
+ * RESTRICTIVE policies remove product_assets, orders, order_items, payment_accounts,
+ * payment_attempts, entitlements and download_tokens from the transaction entirely.
+ */
+export interface PublicStoreScope {
+  tx: Tx;
+  /** Store resolved on the server from the URL slug via `storesRepository.findPublishedBySlug`. */
+  storeId: string;
+  /** Marker so a PublicStoreScope can never be passed where a StoreScope is required. */
+  readonly publicCatalog: true;
 }
 
 export interface UserScope {
@@ -149,8 +192,13 @@ async function assumeAppRole(handle: DbHandle, tx: Tx): Promise<void> {
 
 /**
  * Run `fn` in a transaction that is restricted to one store:
- *   SET LOCAL ROLE <appRole>; SELECT set_config('app.current_store_id', $storeId, true);
- * Both settings are transaction-local, so pooled connections are clean afterwards.
+ *   SET LOCAL ROLE <appRole>;
+ *   SELECT set_config('app.current_store_id', $storeId, true);
+ *   SELECT set_config('app.scope_kind', 'tenant', true);
+ * All settings are transaction-local, so pooled connections are clean afterwards.
+ *
+ * `app.scope_kind` is written explicitly rather than left unset so that the merchant/buyer
+ * distinction the drizzle/0006 RESTRICTIVE policies depend on never rests on a NULL.
  *
  * @param storeId Tenant id derived on the server from the verified identity. Never from the client.
  */
@@ -163,7 +211,45 @@ export async function withStoreScope<T>(
   return handle.db.transaction(async (tx) => {
     await assumeAppRole(handle, tx);
     await tx.execute(sql`SELECT set_config(${STORE_SCOPE_SETTING}, ${storeId}, true)`);
+    await tx.execute(sql`SELECT set_config(${SCOPE_KIND_SETTING}, ${TENANT_SCOPE_KIND}, true)`);
     return fn({ tx, storeId });
+  });
+}
+
+/**
+ * Run `fn` as the ANONYMOUS STOREFRONT for one store (M2, docs/M2_DESIGN.md section 5.2):
+ *   SET LOCAL ROLE <appRole>;
+ *   SELECT set_config('app.current_store_id', $storeId, true);
+ *   SELECT set_config('app.scope_kind', 'public_catalog', true);
+ *
+ * Why this exists: `withPublicScope` sets no store id, so RLS shows it ZERO products and a public
+ * catalogue written against it silently returns `[]`. A plain `withStoreScope` is the opposite
+ * problem - `products_tenant_isolation` / `product_assets_tenant_isolation` are `FOR ALL` on
+ * `store_id` with no status predicate, so that transaction has full read on every draft product and
+ * on every `product_assets.object_key` of the tenant. The storefront therefore resolves the slug
+ * under `withPublicScope` (`storesRepository.findPublishedBySlug`) and opens this scope with the
+ * resulting id: the RESTRICTIVE `*_not_public_catalog` policies then make product_assets, orders,
+ * order_items, payment_accounts, payment_attempts, entitlements and download_tokens unreadable and
+ * unwritable for the whole transaction, whatever query a route asks for.
+ *
+ * `products` itself stays readable (that is the point), so the `status = 'published'` filter is
+ * still the repository's job - `publicCatalogRepository` is the only consumer and hard-codes it.
+ *
+ * @param storeId Store id resolved on the server from the URL slug. Never from a request body.
+ */
+export async function withPublicStoreScope<T>(
+  handle: DbHandle,
+  storeId: string,
+  fn: (scope: PublicStoreScope) => Promise<T>,
+): Promise<T> {
+  assertUuid(storeId, 'withPublicStoreScope', 'storeId');
+  return handle.db.transaction(async (tx) => {
+    await assumeAppRole(handle, tx);
+    await tx.execute(sql`SELECT set_config(${STORE_SCOPE_SETTING}, ${storeId}, true)`);
+    await tx.execute(
+      sql`SELECT set_config(${SCOPE_KIND_SETTING}, ${PUBLIC_CATALOG_SCOPE_KIND}, true)`,
+    );
+    return fn({ tx, storeId, publicCatalog: true });
   });
 }
 
@@ -186,6 +272,11 @@ export async function withUserScope<T>(
   return handle.db.transaction(async (tx) => {
     await assumeAppRole(handle, tx);
     await tx.execute(sql`SELECT set_config(${USER_SCOPE_SETTING}, ${userId}, true)`);
+    // A user scope is a merchant-side transaction, so it declares `tenant` as well. It has to:
+    // the drizzle/0006 RESTRICTIVE policies read `veilcommerce_scope_kind() <> 'public_catalog'`,
+    // which is NULL (and therefore a refusal) when the setting is unset, and
+    // `storesRepository.create` / `update` write an `audit_events` row from here.
+    await tx.execute(sql`SELECT set_config(${SCOPE_KIND_SETTING}, ${TENANT_SCOPE_KIND}, true)`);
     return fn({ tx, userId });
   });
 }
