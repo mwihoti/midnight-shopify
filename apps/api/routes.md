@@ -56,12 +56,18 @@ same-origin path `/api` (`NEXT_PUBLIC_API_BASE_URL ?? '/api'`).
 - Mutations that create money-relevant state (`POST /checkout`, payment accounts) require an
   `Idempotency-Key` header; replays with a different payload => `409 IDEMPOTENCY_CONFLICT` (M3).
 - List endpoints paginate with `?cursor=&limit=` (max 100) and return `{ items, nextCursor }`
-  (M1's `GET /v1/stores` returns `{ items }` without a cursor; a merchant has few stores).
+  (M1's `GET /v1/stores` returns `{ items }` without a cursor; a merchant has few stores). M2's
+  product lists are the first real users of the convention; `nextCursor` is `null` on the last page
+  and the cursor is opaque (keyset over `(created_at, id)`). A product's **asset** list is not
+  paginated: it is capped at ten rows per product, so it returns `{ items }` only.
 - **Identity and tenant scope** are derived server-side from the session cookie
   (`request.user = { id } | null`, ADR-0011) and then from `withUserScope(userId)` /
   `withStoreScope(storeId)` in `packages/db`. A user id, org id or `storeId` in a header or body is
   never trusted as authority; `orgId` in `POST /v1/stores` is a selector that is re-checked against
-  the caller's memberships. Mismatches on store-scoped routes (M2+) => `403 TENANT_SCOPE_VIOLATION`.
+  the caller's memberships. `403 TENANT_SCOPE_VIOLATION` is used for exactly one case, added in M2: a
+  resource that **is** visible to the caller's store scope but hangs off a different parent than the
+  path names (an `assetId` under the wrong `productId`), which is a mismatch inside one tenant and so
+  leaks no existence. Anything invisible stays a byte-identical `404`.
 - **404, not 403, for invisible tenants.** A store that exists but belongs to another organisation
   is `404 NOT_FOUND` on `GET`/`PATCH /v1/stores/:id` and `404` on `GET /v1/public/stores/:slug`
   while it is `draft` or `archived`: RLS hides the row and the API does not distinguish "missing"
@@ -94,11 +100,38 @@ same-origin path `/api` (`NEXT_PUBLIC_API_BASE_URL ?? '/api'`).
 
 ## Infrastructure routes (M0, live)
 
-| Method/path    | Purpose                                                                                                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`  | Liveness. Never touches dependencies.                                                                                                                                           |
-| `GET /ready`   | Readiness: PostgreSQL probe (`select 1` under `withPublicScope`, shared handle), Redis probe only when `REDIS_URL` is set (`not-configured` otherwise), under-pressure. 200/503 |
-| `GET /v1/meta` | `{ version, environment, midnightNetworkId, simulation }`.                                                                                                                      |
+| Method/path    | Purpose                                                                                                                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`  | Liveness. Never touches dependencies.                                                                                                                                                                                      |
+| `GET /ready`   | Readiness: PostgreSQL probe (`select 1` under `withPublicScope`, shared handle), Redis probe only when `REDIS_URL` is set (`not-configured` otherwise), the storage port (reported, never scored), under-pressure. 200/503 |
+| `GET /v1/meta` | `{ version, environment, midnightNetworkId, simulation }`.                                                                                                                                                                 |
+
+### `GET /ready` response body
+
+```jsonc
+{
+  "status": "ok", // or "degraded"
+  "checks": {
+    "db": { "status": "ok", "latencyMs": 3 }, // "error" adds a short, non-sensitive `error`
+    "redis": "not-configured", // or the same shape as `db` when REDIS_URL is set
+    "storage": { "driver": "fs", "durable": false, "label": "<non-durable marker>" },
+    "process": { "status": "ok", "underPressure": false },
+  },
+}
+```
+
+`status` is `degraded` (and the response `503`) when the database probe fails, when a configured
+Redis probe fails, or when `@fastify/under-pressure` reports pressure.
+
+`checks.storage` is **reported but never scored**, so it can never make `/ready` fail. It is the
+static description of the port built at boot — the driver, whether its bytes survive a restart, and
+the human-readable marker a non-durable driver carries — and never a bucket, an endpoint, a key or a
+token (M2 design §2.5). `"not-configured"` means `createStorage` refused the configuration, in the
+same presentation `redis: "not-configured"` uses; that fails only the three asset routes that touch
+bytes (`503 UPSTREAM_UNAVAILABLE`, see the M2 section below) while the rest of the API keeps
+working, which is why it is not a readiness failure. Nor is `durable: false`: the `fs` driver is the
+documented default for local development, CI and Playwright (ADR-0012), not a degraded state — the
+field exists so that a deployment quietly keeping merchant files on an ephemeral disk is visible.
 
 ## Authentication (M1, implemented; added before the `/v1` freeze)
 
@@ -116,27 +149,35 @@ reset until M4.
 
 ## Versioned surface (plan section 5) and the milestone that delivers it
 
-| Method/path                                    | Purpose                                             | Milestone | Status                 |
-| ---------------------------------------------- | --------------------------------------------------- | --------- | ---------------------- |
-| `GET /v1/meta`                                 | Build / environment / simulation flag               | M0        | live                   |
-| `GET /v1/stores`                               | Caller's stores with their role per item            | M1        | implemented (M1)       |
-| `POST /v1/stores`                              | Create tenant-scoped store                          | M1        | implemented (M1)       |
-| `GET /v1/stores/:id`                           | One store the caller can see                        | M1        | implemented (M1)       |
-| `PATCH /v1/stores/:id`                         | Branding and publish settings                       | M1        | implemented (M1)       |
-| `GET /v1/public/stores/:slug`                  | Public storefront shell (published stores only)     | M1        | implemented (M1)       |
-| `POST /v1/stores/:id/products`                 | Create product                                      | M2        | not implemented (404)  |
-| `PATCH /v1/stores/:id/products/:productId`     | Update product (draft/published/archived)           | M2        | not implemented (404)  |
-| `POST /v1/stores/:id/assets/upload-intent`     | Authorized private upload (size/type limits)        | M2        | not implemented (404)  |
-| `POST /v1/stores/:id/assets/:assetId/complete` | Validate completed upload, quarantine until scanned | M2        | not implemented (404)  |
-| `POST /v1/stores/:id/payment-accounts`         | Configure merchant adapter (encrypted secret ref)   | M3        | not implemented (404)  |
-| `POST /v1/checkout`                            | Server price snapshot + idempotent order/invoice    | M3        | not implemented (404)  |
-| `GET /v1/orders/:publicToken`                  | Authorized order status (opaque token, not seq id)  | M3        | not implemented (404)  |
-| `POST /v1/webhooks/:provider/:accountRef`      | Authenticate provider event on raw bytes            | M3        | scope only (see below) |
-| `GET /v1/stores/:id/orders`                    | Scoped merchant orders (paginated)                  | M4        | not implemented (404)  |
-| `POST /v1/entitlements/:id/download`           | Authorized short-lived signed URL                   | M4        | not implemented (404)  |
-| `POST /v1/entitlements/:id/credential-claim`   | Verify entitlement + holder binding, enqueue issue  | M5        | not implemented (404)  |
-| `POST /v1/credentials/challenge`               | One-time verification nonce                         | M5        | not implemented (404)  |
-| `POST /v1/credentials/verify`                  | Validate proof against the current challenge        | M5        | not implemented (404)  |
+| Method/path                                                        | Purpose                                            | Milestone | Status                 |
+| ------------------------------------------------------------------ | -------------------------------------------------- | --------- | ---------------------- |
+| `GET /v1/meta`                                                     | Build / environment / simulation flag              | M0        | live                   |
+| `GET /v1/stores`                                                   | Caller's stores with their role per item           | M1        | implemented (M1)       |
+| `POST /v1/stores`                                                  | Create tenant-scoped store                         | M1        | implemented (M1)       |
+| `GET /v1/stores/:id`                                               | One store the caller can see                       | M1        | implemented (M1)       |
+| `PATCH /v1/stores/:id`                                             | Branding and publish settings                      | M1        | implemented (M1)       |
+| `GET /v1/public/stores/:slug`                                      | Storefront shell + first page of products          | M1 / M2   | implemented (M2)       |
+| `GET /v1/stores/:id/products`                                      | Caller's products (`?status&limit&cursor`)         | M2        | implemented (M2)       |
+| `POST /v1/stores/:id/products`                                     | Create product                                     | M2        | implemented (M2)       |
+| `GET /v1/stores/:id/products/:productId`                           | One product the caller can see                     | M2        | implemented (M2)       |
+| `PATCH /v1/stores/:id/products/:productId`                         | Update product (draft/published/archived)          | M2        | implemented (M2)       |
+| `GET /v1/stores/:id/products/:productId/assets`                    | Files of one product (merchant view)               | M2        | implemented (M2)       |
+| `POST /v1/stores/:id/products/:productId/assets/upload-intent`     | Authorized private upload (size/type limits)       | M2        | implemented (M2)       |
+| `POST /v1/stores/:id/products/:productId/assets/:assetId/complete` | Verify the stored bytes; quarantine on failure     | M2        | implemented (M2)       |
+| `DELETE /v1/stores/:id/products/:productId/assets/:assetId`        | Remove a `pending`/`quarantined` upload            | M2        | implemented (M2)       |
+| `PUT /v1/uploads/:token`                                           | Development upload sink (`fs`/`memory` only)       | M2        | implemented (M2, dev)  |
+| `GET /v1/public/stores/:slug/products`                             | Published products of one store                    | M2        | implemented (M2)       |
+| `GET /v1/public/stores/:slug/products/:productSlug`                | One published product                              | M2        | implemented (M2)       |
+| `POST /v1/public/stores/:slug/cart/quote`                          | Server-computed cart totals                        | M2        | implemented (M2)       |
+| `POST /v1/stores/:id/payment-accounts`                             | Configure merchant adapter (encrypted secret ref)  | M3        | not implemented (404)  |
+| `POST /v1/checkout`                                                | Server price snapshot + idempotent order/invoice   | M3        | not implemented (404)  |
+| `GET /v1/orders/:publicToken`                                      | Authorized order status (opaque token, not seq id) | M3        | not implemented (404)  |
+| `POST /v1/webhooks/:provider/:accountRef`                          | Authenticate provider event on raw bytes           | M3        | scope only (see below) |
+| `GET /v1/stores/:id/orders`                                        | Scoped merchant orders (paginated)                 | M4        | not implemented (404)  |
+| `POST /v1/entitlements/:id/download`                               | Authorized short-lived signed URL                  | M4        | not implemented (404)  |
+| `POST /v1/entitlements/:id/credential-claim`                       | Verify entitlement + holder binding, enqueue issue | M5        | not implemented (404)  |
+| `POST /v1/credentials/challenge`                                   | One-time verification nonce                        | M5        | not implemented (404)  |
+| `POST /v1/credentials/verify`                                      | Validate proof against the current challenge       | M5        | not implemented (404)  |
 
 ### M1 store routes (implemented; `docs/M1_DESIGN.md` §4.2)
 
@@ -146,10 +187,21 @@ reset until M4.
 | POST   | `/v1/stores`              | cookie | `{ name (1..120), slug (storeSlugSchema, reserved slugs refused), currency? (ISO-4217, default 'USD'), orgId? }`                                                                         | 201 `StoreDto`                                      | 400 VALIDATION_FAILED (also `details.issues[].path = '/orgId'` when `orgId` was omitted and the caller owns no organisation); 403 FORBIDDEN (not a manager of `orgId`); 404 (`orgId` not visible); 409 CONFLICT `details.field = 'slug'` |
 | GET    | `/v1/stores/:id`          | cookie |                                                                                                                                                                                          | 200 `StoreDto`                                      | 401; 404 NOT_FOUND (also for other tenants' stores)                                                                                                                                                                                      |
 | PATCH  | `/v1/stores/:id`          | cookie | `{ name?, description? (<= 500), supportEmail? (email or null), themeJson? ({ accentColor?: '#rrggbb' }), slug? (never published yet), status? ('draft' \| 'published' \| 'archived') }` | 200 `StoreDto` (`publishedAt` set on first publish) | 400; 401; 403 FORBIDDEN (`member` role); 404; 409 INVALID_STATE_TRANSITION (slug after first publish, or a status arc that is not allowed); 409 CONFLICT slug                                                                            |
-| GET    | `/v1/public/stores/:slug` | none   |                                                                                                                                                                                          | 200 `PublicStoreDto`                                | 404 for missing, draft and archived alike                                                                                                                                                                                                |
+| GET    | `/v1/public/stores/:slug` | none   | `?limit` (<= 100, clamped not refused), `?cursor` (opaque keyset; empty means first page)                                                                                                | 200 `PublicStoreDto`                                | 400 VALIDATION_FAILED `details.field = 'cursor'` (forged cursor); 404 for missing, draft and archived alike                                                                                                                              |
 
 `StoreDto = { id, orgId, slug, name, status, currency, description, supportEmail, themeJson, publishedAt, createdAt, updatedAt, role }`.
-`PublicStoreDto = { slug, name, description, currency, themeJson, supportEmail }` (no ids, no org).
+`PublicStoreDto = { slug, name, description, currency, themeJson, supportEmail, products }` (no ids, no org).
+
+`products` is M2's extension of this M1 route (M2 design §7.2): the **first page of published
+products**, byte-identical to the body of `GET /v1/public/stores/:slug/products` —
+`{ items: PublicProductSummaryDto[], nextCursor }`, maximum 100, read through the same
+`publicCatalogRepository.listPublishedProducts` under `withPublicStoreScope`. Follow `nextCursor` on
+that route for page two. A published store with no published product answers
+`products: { items: [], nextCursor: null }`, never an absent field. The route stays in
+`src/routes/v1/stores.ts` rather than moving to `src/routes/v1/public-catalog.ts` because fastify
+refuses a duplicate method+path at boot. No identifier appears anywhere in the body: the store id
+`findPublishedBySlug` returns is the server-side bridge to the catalogue scope and a public product
+summary carries no id either.
 
 #### Slug and status rules (`packages/db/src/repositories/stores.ts`, enforced in the repository)
 
@@ -166,6 +218,84 @@ archived`; `archived -> draft` only (an archived store is restored to draft, rev
   **409 `INVALID_STATE_TRANSITION`** with `details = { field: 'status', from, to }`
   (`INVALID_STATE_TRANSITION` maps to HTTP 409 in `ERROR_CODES`). `publishedAt` is set on the first
   transition to `published` and is never rewritten or cleared.
+
+### M2 asset routes (implemented; `docs/M2_DESIGN.md` §3, §7.1, §7.3)
+
+Uploads never pass through this API. The merchant's browser asks for an **intent**, PUTs the bytes
+to the URL the intent carries (Cloudflare R2 under `STORAGE_DRIVER=s3`, the development sink below
+under `fs`/`memory`), and then asks the server to **complete** the upload, at which point the server
+reads the stored object back to hash and sniff it. The reason is ADR-0010: a Vercel function cannot
+take file bodies (4.5 MB limit, no streaming in the `inject()` bridge, 1 MiB `bodyLimit` here).
+
+| Method | Path                                                          | Auth                                    | Body / params                                                                                                                   | Success                                                   | Errors                                                                                                                                                                                                                                                                                                                      |
+| ------ | ------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/stores/:id/products/:productId/assets`                   | cookie                                  | none                                                                                                                            | 200 `{ items: ProductAssetDto[] }` (oldest version first) | 401; 404 NOT_FOUND (store or product not visible)                                                                                                                                                                                                                                                                           |
+| POST   | `/v1/stores/:id/products/:productId/assets/upload-intent`     | cookie                                  | `{ fileName (1..255, no path separators or control characters), contentType (allowlist of 9), sizeBytes (1..MAX_ASSET_BYTES) }` | 201 `{ asset: ProductAssetDto, intent: UploadIntent }`    | 400 VALIDATION_FAILED (content type outside the allowlist); 401; 403 FORBIDDEN `details.reason = 'manager_role_required'`; 404; 413 PAYLOAD_TOO_LARGE `details.maxBytes`; 422 UNPROCESSABLE `details.reason = 'asset_limit_reached'` (10 per product); 503 UPSTREAM_UNAVAILABLE `details.reason = 'storage_not_configured'` |
+| POST   | `/v1/stores/:id/products/:productId/assets/:assetId/complete` | cookie                                  | none                                                                                                                            | 200 `ProductAssetDto` (`verified`)                        | 401; 403 FORBIDDEN (role); 403 TENANT_SCOPE_VIOLATION `details.reason = 'product_mismatch'`; 404; 409 INVALID_STATE_TRANSITION (not `pending`, or `details.reason = 'object_missing'`); 422 UNPROCESSABLE `details = { reason: <quarantine reason>, state: 'quarantined' }`; 503                                            |
+| DELETE | `/v1/stores/:id/products/:productId/assets/:assetId`          | cookie                                  | none                                                                                                                            | 204                                                       | 401; 403 (role, `product_mismatch`); 404; 409 INVALID_STATE_TRANSITION (a `verified` file is superseded, never deleted); 503                                                                                                                                                                                                |
+| PUT    | `/v1/uploads/:token`                                          | none (the HMAC token is the credential) | raw bytes, any content type, `<= MAX_SINK_UPLOAD_BYTES`                                                                         | 200 `{ sizeBytes, contentType }`                          | 401 UNAUTHENTICATED `details.reason` ∈ `malformed` / `invalid_signature` / `expired`; 409 CONFLICT `nonce_replayed`; 413 PAYLOAD_TOO_LARGE; 404 when the driver is `s3`                                                                                                                                                     |
+
+`ProductAssetDto = { id, productId, version, state, fileName, contentType, sizeBytes, contentHash, quarantineReason, intentExpiresAt, verifiedAt, createdAt, updatedAt }`.
+`UploadIntent = { method: 'PUT', url, headers, expiresAt, maxBytes }`.
+`sizeBytes` is a decimal **string** (the column is a `bigint`), null while `pending`.
+**`object_key` appears in no response of any kind**; the response schemas simply never declare it,
+which is the enforcement point (M2 design §7.6). M2 ships no route that returns asset bytes or an
+address for them at all - signed downloads arrive in M4, beside the entitlement check.
+
+#### Upload, verification and quarantine rules (`src/routes/v1/assets.ts`, `@veilcommerce/storage`)
+
+- **Versions.** `version` is `max(version) + 1` per product, allocated when the intent is issued
+  under a `SELECT … FOR UPDATE` lock on the product row, in the **same** transaction as the
+  `pending` row it belongs to. Monotonic but **not gapless**: an abandoned intent burns a number,
+  because the object key must be fixed before any byte is PUT. A `verified` version is immutable;
+  re-uploading produces a new version.
+- **States.** `pending -> verified` on success, `pending -> quarantined` on failure. There is no
+  transition out of `quarantined` in M2, and only a `verified` asset lets a product be published.
+- **What `complete` does, in order:** load the `pending` row under the store scope; `head()` the
+  object (absent is a 409, oversized is a quarantine); stream the bytes **once**, computing SHA-256
+  and keeping the first 64 bytes, aborting as soon as the ceiling is passed so a lying
+  `content-length` cannot force an unbounded read; require the signature to match the declared
+  content type (and the whole body to decode as UTF-8 for `text/*`); then persist `content_hash`,
+  `size_bytes`, `verified_at` and the `verified` state, with an `audit_events` row.
+- **Quarantine** deletes the stored object and keeps the row with a machine-readable
+  `quarantine_reason`: `content_type_not_allowed`, `object_missing`, `size_mismatch`, `too_large`,
+  `signature_mismatch` or `not_utf8`. The same code is returned in `details.reason` of the 422.
+- **This is byte verification, not malware scanning.** A signature-correct PDF carrying a malicious
+  payload passes; a real scanner is an M6 item (ADR-0012 decision 7).
+- **Ceilings.** `MAX_ASSET_BYTES` (50 MiB default) applies on `s3`; through the development sink the
+  effective ceiling is `MAX_SINK_UPLOAD_BYTES` (1 MiB default, the ADR-0010 bridge limit). Both are
+  reported in the intent's `maxBytes` so the browser can refuse early.
+- **Limits.** At most 10 assets per product in a non-`quarantined` state; a quarantined row does not
+  count, so ten failed uploads cannot lock a merchant out of their own product.
+- **Rate limits.** `upload-intent` is 30/min/IP, because each intent allocates a version number;
+  `PUT /v1/uploads/:token` is 60/min/IP. Both via `config: { rateLimit }`.
+- **Storage unconfigured** (`STORAGE_DRIVER=s3` with a missing `R2_*`, `fs`/`memory` without
+  `STORAGE_SINK_SECRET`, or a non-durable driver outside `APP_ENV=local` / `NODE_ENV=test`) answers
+  `503 UPSTREAM_UNAVAILABLE` naming the configuration, on the three routes that touch bytes. Reading
+  the asset list keeps working, as does the rest of the API (M2 design §2.4). `GET /ready` reports
+  the same fact as `checks.storage` — see the response shape below.
+
+#### `PUT /v1/uploads/:token` is a development affordance
+
+It exists because local development, CI and Playwright have no object storage and because a function
+cannot take file bodies. It is **not** part of the production upload path: under
+`STORAGE_DRIVER=s3` the route is not registered at all and answers the standard `404`. Its guards:
+
+- registered only when the active port is non-durable, and refused unless `APP_ENV=local` or
+  `NODE_ENV=test`;
+- its own encapsulated plugin scope with its own raw-body parser (the mechanism `/v1/webhooks` uses);
+  `@fastify/multipart` is not a dependency and must not become one;
+- cookie-less: an HMAC-SHA256 token over `{ key, maxBytes, contentType, expiresAt, nonce }` keyed by
+  `STORAGE_SINK_SECRET`, compared in constant time, expiring, and accepted exactly **once** (a
+  replay is `409 CONFLICT`). The handler never reads `request.user`;
+- the only entry in the CSRF exemption (`CSRF_EXEMPT_ROUTES`), matched by its route **template**, never
+  by a path pattern;
+- `content-length` **and** the received length are both checked against the ceiling;
+- still rate limited.
+
+A sink token embeds the object key, so a token is as sensitive as a key: neither it nor a presigned
+URL nor an object key is ever logged (M2 design §2.5, THREAT_MODEL T17). `curl` against the sink
+needs no `Origin`; every other mutating route does.
 
 ### `/v1/webhooks/*` scope (registered in M0, handlers in M3)
 
