@@ -41,27 +41,45 @@ const MIGRATION_LOCK_TIMEOUT_MS = 120_000;
 const MIGRATION_ATTEMPTS = 8;
 
 /**
- * Migration 0001 runs `ALTER ROLE veilcommerce_service BYPASSRLS`. Roles live in `pg_authid`, which
- * is shared by the whole cluster, so two DIFFERENT databases migrating at the same time update the
- * same catalogue row and the loser fails with SQLSTATE XX000 "tuple concurrently updated". No lock
- * available to a non-superuser covers it, and migrations 0000-0005 are frozen, so the remedy is to
- * retry: drizzle runs the whole batch in one transaction, so a failed attempt leaves nothing behind.
+ * Migration 0001 touches `pg_authid`, which is shared by the whole CLUSTER while the advisory lock
+ * above only covers one database. Two DIFFERENT databases migrating at the same time therefore race
+ * on the role catalogue in two distinct ways, and neither is reachable by any lock a non-superuser
+ * can take:
+ *
+ * - `ALTER ROLE veilcommerce_service BYPASSRLS` updates the same catalogue row from both, and the
+ *   loser fails with SQLSTATE XX000 "tuple concurrently updated".
+ * - `IF NOT EXISTS (SELECT 1 FROM pg_roles ...) THEN CREATE ROLE` is a check-then-act: on a cluster
+ *   where the roles do not exist yet, every database passes the check and all but one fail with
+ *   SQLSTATE 23505 on `pg_authid_rolname_index`.
+ *
+ * The second one is invisible on a developer machine, because the dev database created the roles
+ * long ago and the `IF NOT EXISTS` short-circuits; it fires only against a cold cluster, which is
+ * exactly what a CI Postgres service is. Reproduced at 3 failures out of 4 concurrent databases on a
+ * fresh postgres:17, and 0 out of 4 once the roles exist.
+ *
+ * Migrations 0000-0006 are frozen, so the remedy for both is to retry: drizzle runs the whole batch
+ * in one transaction, so a failed attempt leaves nothing behind and the retry finds the roles
+ * already created by whichever database won.
  *
  * Also retries the ordinary concurrency codes a parallel test run can produce.
  */
-function isConcurrentCatalogueUpdate(error: unknown): boolean {
-  const codes = new Set(['XX000', '40001', '40P01', '55P03']);
+export function isConcurrentCatalogueUpdate(error: unknown): boolean {
+  // Retried whatever the message: ordinary serialisation, deadlock and lock-timeout noise.
+  const serialisation = new Set(['40001', '40P01', '55P03']);
   for (
     let cause: unknown = error, depth = 0;
     cause !== null && cause !== undefined && depth < 8;
     depth += 1
   ) {
     const code = (cause as { code?: unknown }).code;
-    if (typeof code === 'string' && codes.has(code)) {
-      // XX000 is `internal_error`, which is broad. Only the catalogue race is worth retrying.
-      if (code !== 'XX000') return true;
+    if (typeof code === 'string') {
       const message = String((cause as { message?: unknown }).message ?? '');
-      return message.includes('tuple concurrently updated');
+      if (serialisation.has(code)) return true;
+      // XX000 is `internal_error` and 23505 is a plain unique violation; both are far too broad to
+      // retry wholesale, and a genuine duplicate in a data migration MUST still fail loudly. Each is
+      // therefore narrowed to the one shared-catalogue race it stands for.
+      if (code === 'XX000' && message.includes('tuple concurrently updated')) return true;
+      if (code === '23505' && message.includes('pg_authid_rolname_index')) return true;
     }
     cause = (cause as { cause?: unknown }).cause;
   }
