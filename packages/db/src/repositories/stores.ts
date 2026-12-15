@@ -27,6 +27,13 @@
  * `INVALID_STATE_TRANSITION` with `details.field = 'slug' | 'status'`); a hidden or missing store is
  * simply `null` so the API can answer 404 without an existence leak.
  *
+ * Lifecycle audit (M2, closing M1 open item 5): `create` and `update` append an `audit_events` row
+ * through `auditEventsRepository.recordForUser`. These run under a user scope, where
+ * `veilcommerce_current_store_id()` is NULL, so the tenant policy would refuse the INSERT; the
+ * `audit_events_org_member_insert` policy from drizzle/0006 permits exactly this row (actor_id must
+ * be the acting user, the store must be in one of their organisations). The insert is inside the
+ * same transaction as the write it describes, so a rolled-back update leaves no audit row.
+ *
  * Open item (M4 deletion flow): stores survive the soft-deletion of their owner (`users.deleted_at`);
  * a published store stays publicly resolvable until that flow decides otherwise.
  */
@@ -35,6 +42,7 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 
 import type { PublicScope, StoreScope, UserScope } from '../client.js';
 import { type STORE_STATUSES, memberships, organizations, stores } from '../schema/index.js';
+import { auditEventsRepository, statusTransitionVerb } from './audit-events.js';
 import { type MembershipRole, isManagerRole, roleExpression } from './organizations.js';
 import { translatePgError } from './pg-errors.js';
 
@@ -224,6 +232,13 @@ async function create(scope: UserScope, input: NewStoreInput): Promise<StoreWith
   if (!inserted) throw new Error('stores insert returned no row');
   const created = await getForUser(scope, inserted.id);
   if (!created) throw new Error('created store is not visible to its creator');
+  await auditEventsRepository.recordForUser(scope, {
+    action: 'store.create',
+    storeId: created.id,
+    orgId: created.orgId,
+    resourceId: created.id,
+    metadata: { slug: created.slug, currency: created.currency },
+  });
   return created;
 }
 
@@ -280,6 +295,7 @@ async function update(
     }
   }
   if (Object.keys(set).length === 0) return current;
+  const changedFields = Object.keys(set);
   set.updatedAt = new Date();
 
   let updated: { id: string } | undefined;
@@ -300,6 +316,22 @@ async function update(
       details: { reason: 'rls' },
     });
   }
+  // M1 open item 5, closed in M2: store lifecycle changes are audit rows, not just a pino line.
+  // The status move gets the same verb vocabulary as a product's (publish / unpublish / archive /
+  // restore) so an operator reading the trail does not have to diff `from` and `to` by eye.
+  await auditEventsRepository.recordForUser(scope, {
+    action:
+      set.status === undefined
+        ? 'store.update'
+        : `store.${statusTransitionVerb(current.status, set.status)}`,
+    storeId,
+    orgId: current.orgId,
+    resourceId: storeId,
+    metadata: {
+      fields: changedFields,
+      ...(set.status === undefined ? {} : { from: current.status, to: set.status }),
+    },
+  });
   return getForUser(scope, storeId);
 }
 
