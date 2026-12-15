@@ -1,8 +1,21 @@
-import { EnvValidationError, loadApiEnv, ProductionMoneyGuardError } from '@veilcommerce/config';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  DEFAULT_RATE_LIMIT_MAX,
+  EnvValidationError,
+  loadApiEnv,
+  ProductionMoneyGuardError,
+} from '@veilcommerce/config';
+import { pino } from 'pino';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { SESSION_COOKIE } from './plugins/session.js';
-import { type ApiServer, type BuildServerOptions, buildServer } from './server.js';
+import {
+  type ApiServer,
+  type BuildServerOptions,
+  buildServer,
+  DEFAULT_RATE_LIMIT,
+  LOG_REDACT_PATHS,
+  redactSensitiveUrl,
+} from './server.js';
 import { failingProbe, okProbes, stubDb, testEnv } from './test-env.js';
 
 const ORIGIN = 'http://localhost:3000';
@@ -104,6 +117,31 @@ describe('GET /health', () => {
     expect(Number(response.headers['x-ratelimit-remaining'])).toBeLessThan(120);
     expect(response.headers['x-ratelimit-reset']).toBeDefined();
   });
+
+  it('takes the global ceiling from RATE_LIMIT_MAX, and an explicit option still wins', async () => {
+    // The default is the schema default, so `DEFAULT_RATE_LIMIT` and the env cannot drift.
+    expect(DEFAULT_RATE_LIMIT.max).toBe(DEFAULT_RATE_LIMIT_MAX);
+
+    const configured = await unitServer({ RATE_LIMIT_MAX: '7' });
+    try {
+      const response = await configured.inject({ method: 'GET', url: '/health' });
+      expect(response.headers['x-ratelimit-limit']).toBe('7');
+    } finally {
+      await configured.close();
+    }
+
+    // The tests' own override is applied last; without it one suite could rate-limit the next.
+    const overridden = await unitServer(
+      { RATE_LIMIT_MAX: '7' },
+      { rateLimit: { max: 9_000, timeWindow: '1 minute' } },
+    );
+    try {
+      const response = await overridden.inject({ method: 'GET', url: '/health' });
+      expect(response.headers['x-ratelimit-limit']).toBe('9000');
+    } finally {
+      await overridden.close();
+    }
+  });
 });
 
 describe('GET /ready', () => {
@@ -167,18 +205,29 @@ describe('GET /v1/meta', () => {
 });
 
 describe('session-protected routes without a session (no database needed)', () => {
+  const ID = '00000000-0000-4000-8000-000000000000';
+  /** A body the route's own schema accepts, so a 400 can never be mistaken for a 401. */
+  const STORE_BODY = { name: 'x', slug: 'valid-slug' };
+  const INTENT_BODY = { fileName: 'a.pdf', contentType: 'application/pdf', sizeBytes: 10 };
+
   it.each([
-    ['GET', '/v1/auth/me'],
-    ['POST', '/v1/auth/logout'],
-    ['GET', '/v1/stores'],
-    ['POST', '/v1/stores'],
-    ['GET', '/v1/stores/00000000-0000-4000-8000-000000000000'],
-    ['PATCH', '/v1/stores/00000000-0000-4000-8000-000000000000'],
-  ] as const)('%s %s answers 401 UNAUTHENTICATED', async (method, url) => {
+    ['GET', '/v1/auth/me', undefined],
+    ['POST', '/v1/auth/logout', STORE_BODY],
+    ['GET', '/v1/stores', undefined],
+    ['POST', '/v1/stores', STORE_BODY],
+    ['GET', `/v1/stores/${ID}`, undefined],
+    ['PATCH', `/v1/stores/${ID}`, STORE_BODY],
+    // M2: the asset routes. `requireUser` is the first statement of every handler, so a missing
+    // session must answer 401 before storage, the database or the store lookup are touched.
+    ['GET', `/v1/stores/${ID}/products/${ID}/assets`, undefined],
+    ['POST', `/v1/stores/${ID}/products/${ID}/assets/upload-intent`, INTENT_BODY],
+    ['POST', `/v1/stores/${ID}/products/${ID}/assets/${ID}/complete`, undefined],
+    ['DELETE', `/v1/stores/${ID}/products/${ID}/assets/${ID}`, undefined],
+  ] as const)('%s %s answers 401 UNAUTHENTICATED', async (method, url, payload) => {
     const response = await app.inject({
       method,
       url,
-      ...(method === 'GET' ? {} : { payload: { name: 'x', slug: 'valid-slug' } }),
+      ...(payload === undefined ? {} : { payload }),
     });
     expect(response.statusCode).toBe(401);
     expect(response.json()).toEqual({
@@ -368,6 +417,118 @@ describe('error envelope', () => {
     } finally {
       await limited.close();
     }
+  });
+});
+
+/**
+ * M2 design §2.5 and THREAT_MODEL T17: object keys, presigned URLs and sink tokens must never
+ * reach a log. Two mechanisms carry that: the redaction path list (for fields) and the `req`
+ * serializer (for the token that travels in the request line, which no redaction path can reach
+ * because the secret is part of the value).
+ */
+describe('log redaction of storage secrets (design §2.5, THREAT_MODEL T17)', () => {
+  it('masks the sink token in a request URL and leaves every other URL alone', () => {
+    const token = `${'a'.repeat(120)}.${'b'.repeat(43)}`;
+    expect(redactSensitiveUrl(`/v1/uploads/${token}`)).toBe('/v1/uploads/[Redacted]');
+    expect(redactSensitiveUrl(`/api/v1/uploads/${token}?x=1`)).toBe(
+      '/api/v1/uploads/[Redacted]?x=1',
+    );
+    expect(redactSensitiveUrl('/v1/stores/abc/products/def/assets')).toBe(
+      '/v1/stores/abc/products/def/assets',
+    );
+    // Nothing to mask: the prefix with no token after it is left exactly as it came in.
+    expect(redactSensitiveUrl('/v1/uploads/')).toBe('/v1/uploads/');
+    expect(redactSensitiveUrl('/v1/uploadsomething')).toBe('/v1/uploadsomething');
+  });
+
+  it('censors object keys, upload URLs and tokens through LOG_REDACT_PATHS', async () => {
+    const lines: string[] = [];
+    const logger = pino(
+      { redact: { paths: LOG_REDACT_PATHS, censor: '[Redacted]' } },
+      {
+        write(line: string) {
+          lines.push(line);
+        },
+      },
+    );
+    logger.info(
+      {
+        objectKey: 'stores/s/products/p/assets/a/v1/secret-file.pdf',
+        object_key: 'stores/s/products/p/assets/a/v1/secret-file.pdf',
+        asset: { objectKey: 'stores/s/products/p/assets/a/v1/secret-file.pdf' },
+        intent: {
+          url: 'https://account.r2.cloudflarestorage.com/bucket/key?X-Amz-Signature=deadbeef',
+        },
+        upload: { intent: { url: 'http://localhost:3000/api/v1/uploads/token.sig' } },
+        params: { token: 'token.sig' },
+        uploadUrl: 'http://localhost:3000/api/v1/uploads/token.sig',
+        signedUrl: 'https://example.invalid/signed',
+        sinkToken: 'token.sig',
+        contentHash: 'defec04195b9ce9314190ea354231063569a541155b13ff751715893913f65e4',
+        content_hash: 'defec04195b9ce9314190ea354231063569a541155b13ff751715893913f65e4',
+        verdict: {
+          contentHash: 'defec04195b9ce9314190ea354231063569a541155b13ff751715893913f65e4',
+        },
+        // A field that is NOT sensitive must survive, or the test would pass vacuously.
+        assetId: '00000000-0000-4000-8000-000000000000',
+      },
+      'asset upload intent issued',
+    );
+    const logged = lines.join('');
+    expect(logged).not.toContain('secret-file.pdf');
+    expect(logged).not.toContain('X-Amz-Signature');
+    expect(logged).not.toContain('token.sig');
+    expect(logged).not.toContain('example.invalid');
+    expect(logged).not.toContain('defec041');
+    expect(logged).toContain('00000000-0000-4000-8000-000000000000');
+    const record = JSON.parse(logged) as Record<string, unknown>;
+    expect(record.objectKey).toBe('[Redacted]');
+    expect(record.object_key).toBe('[Redacted]');
+    expect(record.asset).toEqual({ objectKey: '[Redacted]' });
+    expect(record.intent).toEqual({ url: '[Redacted]' });
+    expect(record.upload).toEqual({ intent: { url: '[Redacted]' } });
+    expect(record.contentHash).toBe('[Redacted]');
+    expect(record.content_hash).toBe('[Redacted]');
+    expect(record.verdict).toEqual({ contentHash: '[Redacted]' });
+    expect(record.params).toEqual({ token: '[Redacted]' });
+  });
+
+  it('a real server logs the sink request line with the token already masked', async () => {
+    // The request line is logged by Fastify itself ("incoming request"), through the `req`
+    // serializer `buildServer` installs. Capturing stdout is the only honest proof that the
+    // serializer is actually wired, rather than merely exported.
+    const written: string[] = [];
+    const spy = vi
+      .spyOn(process.stdout, 'write')
+      .mockImplementation((chunk: Parameters<typeof process.stdout.write>[0]) => {
+        written.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+        return true;
+      });
+    const logging = await buildServer({
+      env: testEnv({ APP_BASE_URL: ORIGIN }),
+      db: stubDb(),
+      skipLoginCheck: true,
+      probes: okProbes,
+      logLevel: 'info',
+    });
+    try {
+      await logging.ready();
+      // No sink route exists on this instance (the token is nonsense and storage is `fs` with a
+      // placeholder secret), but Fastify logs the request line before routing matters.
+      await logging.inject({
+        method: 'PUT',
+        url: `/v1/uploads/${'t'.repeat(200)}.signature`,
+        headers: { 'content-type': 'application/pdf' },
+        payload: 'bytes',
+      });
+    } finally {
+      await logging.close();
+      spy.mockRestore();
+    }
+    const logged = written.join('');
+    expect(logged).toContain('/v1/uploads/[Redacted]');
+    expect(logged).not.toContain('tttttttttt');
+    expect(logged).not.toContain('.signature');
   });
 });
 
