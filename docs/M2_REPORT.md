@@ -106,6 +106,7 @@ cannot fail is not evidence:
 | **MinIO is no longer anonymously pullable** from Docker Hub (`401 UNAUTHORIZED` on the manifest for both `minio/minio` and `minio/mc`), so the `storage` profile could not start from a clean cache.                                                                                       | Pinned to Bitnami's archived build by digest; the separate `mc` job is gone because that image is unpullable too and the server creates its own private bucket. The volume-reset recipe is in the compose header.                                                                                                                                                      |
 | **The landing page claimed "M1 in progress"** for the whole of M2.                                                                                                                                                                                                                         | The badge is derived from the `MILESTONES` table the roadmap beneath it already renders, with a test pinning it.                                                                                                                                                                                                                                                       |
 | **CI could fail on a cold Postgres and never locally** — found after the M2 push, by reading the CI history rather than by a local run. See §5.1.                                                                                                                                          | `isConcurrentCatalogueUpdate` narrowly retries SQLSTATE 23505 on `pg_authid_rolname_index`, next to the XX000 retry that already existed for the sibling race.                                                                                                                                                                                                         |
+| **`pnpm db:migrate` deadlocked on every target**, including a developer's own database — an M2 regression that no suite could see, because every suite that migrates passes `max: 3`. See §5.2.                                                                                            | `migrate.ts` builds a `MIGRATION_MIN_POOL` pool, and `runMigrations` now refuses a smaller one with a message naming the cause instead of hanging.                                                                                                                                                                                                                     |
 
 ### 5.1 The cluster-wide role race (found after the push)
 
@@ -146,6 +147,37 @@ mutation-checked: dropping the 23505 clause fails the race test, and widening it
 violation fails the test that a genuine duplicate in a data migration must still fail loudly on the
 first attempt. The M2 push's own CI run passed this step — the race is probabilistic, and that run
 won the coin flip the M1 run lost.
+
+### 5.2 `pnpm db:migrate` deadlocked (found after the push)
+
+The CI run for the M2 push did not fail — it was **cancelled at the 30-minute job timeout**, having
+spent roughly 22 minutes on the `Database migrations run against a fresh PostgreSQL` step. Every step
+before it, including the full test suite, had passed.
+
+M2 gave the migrator an advisory lock, and `migrateOnce` holds it on a connection taken out of the
+pool with `reserve()`. Drizzle then asks the _same_ pool for a connection to apply the batch. In a
+`max: 1` pool that connection is the one the lock is sitting on, so the migration waits for it
+forever — and because nothing is in flight, neither `statement_timeout` nor the `lock_timeout` the
+migrator sets can abort it. `migrate.ts` passed exactly `max: 1`.
+
+**Why no test could have caught it.** Every suite that calls `runMigrations` builds its handle with
+`max: 3`; `max: 1` appears only in `migrate.ts` and in callers that never migrate (`seed.ts`, the
+login-role and readiness checks). The one broken caller is a CLI script no test runs. It was also not
+CI-specific: against the already-migrated local dev database it printed its target line and then hung
+just the same, so `pnpm db:migrate` was broken for ordinary development from the moment M2 landed.
+
+| Target                           | Before          | After                  |
+| -------------------------------- | --------------- | ---------------------- |
+| cold `postgres:17` container     | hung past 180 s | **1.95 s**, 7 recorded |
+| same container, second run       | —               | idempotent, 7 recorded |
+| `pnpm db:seed` twice, as CI does | —               | both exit 0            |
+| local dev database               | hung past 45 s  | **0.91 s**, 7 recorded |
+
+Fixed in two places, because the caller was only half the problem: `migrate.ts` now asks for
+`MIGRATION_MIN_POOL`, and `runMigrations` refuses any smaller pool outright with a message naming the
+cause. A deadlock is indistinguishable from a slow migration, which is how it cost a 30-minute CI job
+and a long diagnosis; the next caller that gets it wrong gets a sentence instead. Mutation-checked:
+removing the guard fails both refusal tests.
 
 Residual risks accepted for M2 and recorded in `docs/THREAT_MODEL.md`: **no malware scanning** (T35 —
 a signature-correct file carrying a malicious payload is accepted and stored, and from M4 would be
