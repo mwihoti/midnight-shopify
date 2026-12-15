@@ -32,6 +32,7 @@
     "@veilcommerce/db": "workspace:*",
     "@veilcommerce/payments": "workspace:*",
     "@veilcommerce/shared": "workspace:*",
+    "@veilcommerce/storage": "workspace:*",
     "dotenv": "18.0.10",
     "drizzle-orm": "0.45.4",
     "fastify": "5.12.8",
