@@ -27,13 +27,13 @@ export const MILESTONES: readonly Milestone[] = [
     id: 'M1',
     name: 'Multi-tenancy',
     summary: 'Auth, organizations, stores, slug uniqueness, merchant layout, publishing.',
-    status: 'in-progress',
+    status: 'done',
   },
   {
     id: 'M2',
     name: 'Product & storefront',
     summary: 'Product CRUD, private file upload, product pages, cart, exact pricing.',
-    status: 'planned',
+    status: 'in-progress',
   },
   {
     id: 'M3',
@@ -61,6 +61,27 @@ export const MILESTONES: readonly Milestone[] = [
     status: 'planned',
   },
 ];
+
+/**
+ * The milestone currently being built. Derived from {@link MILESTONES} rather than written out
+ * anywhere, because a hard-coded "M1 in progress" badge on the landing page is exactly the kind of
+ * claim that silently goes stale (it did, for the whole of M2's implementation).
+ */
+export function currentMilestone(): Milestone {
+  const current = MILESTONES.find((m) => m.status === 'in-progress');
+  if (current !== undefined) return current;
+  // Every milestone shipped: name the last done one rather than inventing a status.
+  const done = MILESTONES.filter((m) => m.status === 'done');
+  const last = done[done.length - 1];
+  if (last === undefined) throw new Error('No milestone is done or in progress');
+  return last;
+}
+
+/** Badge copy for the landing roadmap: `M2 in progress`, or `M6 complete` once everything is done. */
+export function currentMilestoneLabel(): string {
+  const current = currentMilestone();
+  return `${current.id} ${current.status === 'in-progress' ? 'in progress' : 'complete'}`;
+}
 
 export function getMilestone(id: MilestoneId): Milestone {
   const found = MILESTONES.find((m) => m.id === id);
