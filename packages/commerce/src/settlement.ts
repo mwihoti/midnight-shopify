@@ -56,3 +56,60 @@ export interface SettlementDecision {
  * Decide the next payment/order state from a provider report. Never regresses a `settled`
  * attempt (plan section 6, step 4: "out-of-order provider events must be reconciled ... rather than
  * overwriting state blindly" - `@veilcommerce/shared`'s `PAYMENT_TRANSITIONS` already makes
+ * `settled` terminal; this function short-circuits before even computing a desired state).
+ */
+export function decideSettlement(
+  attempt: SettlementAttemptState,
+  report: SettlementReport,
+): SettlementDecision {
+  if (attempt.status === 'settled') {
+    return { paymentStatus: 'settled', reason: 'already_settled' };
+  }
+
+  let desired: PaymentState;
+  let reason: SettlementDecision['reason'];
+  let settledAmountBaseUnits: string | undefined;
+
+  if (report.state === 'settled') {
+    if (!report.received) {
+      desired = 'exception';
+      reason = 'missing_received_amount';
+    } else if (
+      report.received.asset !== attempt.asset ||
+      report.received.network !== attempt.network
+    ) {
+      desired = 'exception';
+      reason = 'asset_or_network_mismatch';
+    } else if (report.received.amountBaseUnits !== attempt.expectedAmountBaseUnits) {
+      desired = 'exception';
+      reason =
+        report.received.amountBaseUnits < attempt.expectedAmountBaseUnits
+          ? 'underpaid'
+          : 'overpaid';
+    } else {
+      desired = 'settled';
+      reason = 'exact_match';
+      settledAmountBaseUnits = report.received.amountBaseUnits.toString();
+    }
+  } else {
+    desired = report.state;
+    reason = `provider_reported_${report.state}` as SettlementDecision['reason'];
+  }
+
+  if (!canTransitionPayment(attempt.status, desired)) {
+    if (canTransitionPayment(attempt.status, 'exception')) {
+      desired = 'exception';
+      reason = 'forced_exception_invalid_transition';
+    } else {
+      return { paymentStatus: attempt.status, reason: 'no_valid_transition' };
+    }
+  }
+
+  return {
+    paymentStatus: desired,
+    orderStatus:
+      desired === 'settled' ? 'paid' : desired === 'exception' ? 'payment_exception' : undefined,
+    settledAmountBaseUnits,
+    reason,
+  };
+}
