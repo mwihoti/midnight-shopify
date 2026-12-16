@@ -12,6 +12,9 @@ import {
   TableHeader,
   TableRow,
 } from '@veilcommerce/ui';
+import Link from 'next/link';
+
+import { orderDetailPath } from '@/lib/orders/routes';
 
 export interface OrderListProps {
   /** `GET /v1/stores/:id/orders` items; the API already scoped them to the caller's store. */
