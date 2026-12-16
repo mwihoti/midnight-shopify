@@ -454,3 +454,117 @@ describe.skipIf(!available)('M3 checkout / webhooks / orders against real Postgr
           amountBaseUnits: 1_000_000n,
           decimals: 6,
         },
+      },
+      {
+        label: 'overpaid',
+        received: {
+          asset: 'USDC',
+          network: 'fake-simulation',
+          amountBaseUnits: 99_000_000n,
+          decimals: 6,
+        },
+      },
+      {
+        label: 'wrong-asset',
+        received: {
+          asset: 'NIGHT',
+          network: 'fake-simulation',
+          amountBaseUnits: 25_000_000n,
+          decimals: 6,
+        },
+      },
+    ];
+
+    for (const { label, received } of cases) {
+      const key = `idem-${suffix}-${label}`;
+      const created = await checkout(checkoutBody({ idempotencyKey: key }));
+      expect(created.statusCode, created.body).toBe(201);
+      const { order, paymentAttempt } = created.json() as {
+        order: { id: string };
+        paymentAttempt: { payInstructions: { providerInvoiceId: string } };
+      };
+      const { rawBody, headers } = signWebhook({
+        eventId: `evt-${suffix}-${label}`,
+        providerInvoiceId: paymentAttempt.payInstructions.providerInvoiceId,
+        type: 'payment.settled',
+        state: 'settled',
+        received,
+      });
+      const response = await postWebhook(fakeWebhookUrl(), rawBody, headers);
+      expect(response.statusCode, `${label}: ${response.body}`).toBe(200);
+
+      const status = await call('GET', `/v1/public/stores/${shopSlug}/orders/${order.id}`);
+      const settled = status.json() as {
+        order: { status: string };
+        paymentAttempt: { status: string };
+      };
+      expect(settled.order.status, label).toBe('payment_exception');
+      expect(settled.paymentAttempt.status, label).toBe('exception');
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // No account, no adapter
+  // -------------------------------------------------------------------------
+
+  it('refuses checkout for a provider with no active payment account', async () => {
+    const response = await checkout(
+      checkoutBody({ idempotencyKey: `idem-${suffix}-noaccount`, provider: 'onchain-watcher' }),
+    );
+    expect(response.statusCode, response.body).toBe(503);
+    expect(response.json().error.code).toBe('UPSTREAM_UNAVAILABLE');
+  });
+
+  // -------------------------------------------------------------------------
+  // Orders: merchant + buyer projections
+  // -------------------------------------------------------------------------
+
+  it('lists and fetches the order from the merchant dashboard, with itemCount and storeId', async () => {
+    const created = await checkout(checkoutBody({ idempotencyKey: `idem-${suffix}-merchant` }));
+    const { order } = created.json() as { order: { id: string } };
+
+    const list = await call('GET', `/v1/stores/${shopId}/orders`, merchant());
+    expect(list.statusCode, list.body).toBe(200);
+    const page = list.json() as { items: Record<string, unknown>[]; nextCursor: string | null };
+    const found = page.items.find((item) => item.id === order.id);
+    expect(found).toMatchObject({ storeId: shopId, itemCount: 1, totalMinor: '2500' });
+
+    const detail = await call('GET', `/v1/stores/${shopId}/orders/${order.id}`, merchant());
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json()).toMatchObject({ id: order.id, storeId: shopId, itemCount: 1 });
+  });
+
+  it('answers the same 404 for an unknown order as for one that belongs to nobody', async () => {
+    const unknownId = '00000000-0000-0000-0000-000000000000';
+    const buyer = await call('GET', `/v1/public/stores/${shopSlug}/orders/${unknownId}`);
+    expect(buyer.statusCode).toBe(404);
+    expect(buyer.json().error.message).toBe('order not found');
+
+    const merchantSide = await call('GET', `/v1/stores/${shopId}/orders/${unknownId}`, merchant());
+    expect(merchantSide.statusCode).toBe(404);
+    expect(merchantSide.json().error.message).toBe('order not found');
+  });
+
+  // -------------------------------------------------------------------------
+  // Pricing and validation
+  // -------------------------------------------------------------------------
+
+  it('refuses a cart whose storeSlug disagrees with the path', async () => {
+    const response = await checkout(
+      checkoutBody({ idempotencyKey: `idem-${suffix}-mismatch`, storeSlug: `not-${shopSlug}` }),
+    );
+    expect(response.statusCode, response.body).toBe(400);
+    expect(response.json().error.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('refuses an unknown, draft or archived product line with a 404', async () => {
+    const response = await checkout(
+      checkoutBody({
+        idempotencyKey: `idem-${suffix}-unknown-line`,
+        lines: [{ productSlug: `never-${suffix}`, quantity: 1 }],
+      }),
+    );
+    expect(response.statusCode, response.body).toBe(404);
+    expect(response.json().error.message).toBe('product not found');
+  });
+});
