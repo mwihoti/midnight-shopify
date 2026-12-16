@@ -169,3 +169,89 @@ export const checkoutRoutes: FastifyPluginAsyncZod = async (app) => {
         throw new AppError('VALIDATION_FAILED', 'the cart belongs to a different store', {
           details: {
             issues: [{ path: '/storeSlug', message: 'the cart belongs to a different store' }],
+          },
+        });
+      }
+      const store = await resolvePublishedStore(app.db, request.params.slug);
+
+      // Idempotent retry: the same key always returns the pair created on the first call, never a
+      // second order or invoice. Only `checkout` ever creates the first (and, in M3, only) attempt
+      // for an order, so the oldest attempt IS the one this call originally produced.
+      const retried = await withServiceScope(app.db, async (scope) => {
+        const order = await ordersRepository.getByIdempotencyKey(
+          scope,
+          store.id,
+          body.idempotencyKey,
+        );
+        if (!order) return null;
+        const attempts = await paymentAttemptsRepository.listForOrder(scope, store.id, order.id);
+        const attempt = attempts[0];
+        if (!attempt) throw new Error('checkout: order has no payment attempt');
+        if (attempt.provider !== body.provider) {
+          throw new AppError(
+            'IDEMPOTENCY_CONFLICT',
+            'idempotencyKey was already used with a different payment provider',
+          );
+        }
+        return { order, attempt };
+      });
+      if (retried) {
+        return reply.status(201).send({
+          order: toOrderDto(retried.order),
+          paymentAttempt: toPaymentAttemptDto(retried.attempt),
+        });
+      }
+
+      const slugs = body.lines.map((line) => line.productSlug);
+      const rows = await withServiceScope(app.db, (scope) =>
+        checkoutCatalogRepository.resolveLines(scope, store.id, slugs),
+      );
+      const bySlug = new Map(rows.map((row) => [row.slug, row]));
+
+      const lines: CartLineInput[] = body.lines.map((line) => {
+        const row = bySlug.get(line.productSlug);
+        if (!row) throw productNotFound();
+        return {
+          productId: row.slug,
+          storeId: store.id,
+          unitPriceMinor: row.priceMinor,
+          currency: row.currency,
+          quantity: line.quantity,
+          // `checkoutCatalogRepository.resolveLines` hard-codes `status = 'published'` in SQL.
+          published: true,
+        };
+      });
+      let total;
+      try {
+        total = computeCartTotal(store.id, store.currency, lines);
+      } catch (error) {
+        throw cartQuoteFailure(error);
+      }
+
+      const items: NewOrderLineInput[] = body.lines.map((line) => {
+        // Already validated above while building `lines`.
+        const row = bySlug.get(line.productSlug) as NonNullable<ReturnType<typeof bySlug.get>>;
+        return {
+          productId: row.id,
+          assetVersion: row.assetVersion,
+          quantity: line.quantity,
+          titleSnapshot: row.title,
+          unitPriceMinorSnapshot: row.priceMinor,
+          currencySnapshot: row.currency,
+        };
+      });
+
+      let account: PaymentAccountRow | null = null;
+      if (body.provider !== 'fake') {
+        account = await withServiceScope(app.db, (scope) =>
+          paymentAccountsRepository.getActiveForProviderService(scope, store.id, body.provider),
+        );
+        if (!account) {
+          throw paymentAdapterUnavailable({
+            configured: false,
+            provider: body.provider,
+            reason: 'no active payment account for this store',
+          });
+        }
+      }
+
