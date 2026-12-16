@@ -88,3 +88,48 @@ async function probe(url: string): Promise<boolean> {
     ]);
     return true;
   } catch (error) {
+    console.warn(
+      '\n' +
+        '================================================================================\n' +
+        ' @veilcommerce/api M4 fulfillment integration tests SKIPPED: Postgres is not reachable.\n' +
+        ` DATABASE_URL (password redacted): ${url.replace(/:\/\/([^:]+):[^@]+@/, '://$1:***@')}\n` +
+        ' Start it with: docker compose -f infra/docker-compose.yml up -d postgres\n' +
+        ` Reason: ${error instanceof Error ? error.message : String(error)}\n` +
+        '================================================================================\n',
+    );
+    return false;
+  } finally {
+    await client.end({ timeout: 1 });
+  }
+}
+
+const available = await probe(adminUrl);
+if (!available && required) {
+  throw new Error(
+    '[apps/api fulfillment.integration.test] CI is set but Postgres is not reachable; the M4 suite must run in CI.',
+  );
+}
+
+const ORIGIN = 'http://localhost:3000';
+const suffix = randomBytes(4).toString('hex');
+const testDbName = `veilcommerce_api_fulfillment_test_${suffix}`;
+const PASSWORD = 'correct horse battery staple';
+const MERCHANT_IP = '203.0.113.33';
+
+interface CallOptions {
+  token?: string | undefined;
+  payload?: unknown;
+  headers?: Record<string, string> | undefined;
+  remoteAddress?: string | undefined;
+  withOrigin?: boolean;
+}
+
+describe.skipIf(!available)(
+  'M4 fulfilment / exceptions / refunds / downloads against real Postgres',
+  () => {
+    let admin: ReturnType<typeof postgres>;
+    let handle: DbHandle;
+    let testDbUrl: string;
+    let fsRoot: string;
+    let app: ApiServer;
+    let token: string;
