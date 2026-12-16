@@ -105,6 +105,35 @@ async function main(): Promise<void> {
   });
   poller.start();
 
+  // `fake` is the only provider the reconciliation sweep polls today; the same `nodeEnv`/`appEnv`
+  // guard `createFakeAdapter` itself enforces (APP_ENV=local or NODE_ENV=test) is what keeps this
+  // out of a real deployment's hands. Every other provider's attempts are logged and skipped - see
+  // `./reconcile/payment-sweep.js`'s file header and docs/M3_REPORT.md.
+  const fakeAdapter = createFakeAdapter({
+    webhookSecret: env.PAYMENT_WEBHOOK_SECRET,
+    appEnv: env.APP_ENV,
+    nodeEnv: env.NODE_ENV,
+  });
+  function resolveReconciliationAdapter(attempt: PaymentAttemptRow): ReconciliationAdapter | null {
+    if (attempt.provider !== 'fake') return null;
+    // `fake` has no `payment_accounts` row; `routes/v1/checkout.ts` / `routes/v1/webhooks.ts` use
+    // the store's own id as `accountRef` for it, and this sweep follows the same convention.
+    return { adapter: fakeAdapter, accountRef: attempt.storeId };
+  }
+
+  let sweeping = false;
+  const reconciliationTimer = setInterval(() => {
+    if (sweeping) return;
+    sweeping = true;
+    void runPaymentReconciliationSweep({ db, resolveAdapter: resolveReconciliationAdapter, logger })
+      .then((summary) => logger.debug(summary, 'reconciliation sweep'))
+      .catch((error: unknown) => logger.error({ err: error }, 'reconciliation sweep failed'))
+      .finally(() => {
+        sweeping = false;
+      });
+  }, RECONCILIATION_INTERVAL_MS);
+  reconciliationTimer.unref();
+
   let shuttingDown = false;
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
     if (shuttingDown) {
@@ -118,10 +147,12 @@ async function main(): Promise<void> {
     }, SHUTDOWN_GRACE_MS);
     forceExit.unref();
     try {
+      clearInterval(reconciliationTimer);
       await poller.stop();
       await Promise.all(workers.map((worker) => worker.close()));
       await Promise.all(Object.values(queues).map((queue) => queue.close()));
       await connection.quit();
+      await db.close();
       clearTimeout(forceExit);
       logger.info('worker stopped cleanly');
       process.exit(0);
@@ -134,8 +165,13 @@ async function main(): Promise<void> {
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
 
   logger.info(
-    { queues: ALL_QUEUE_NAMES, concurrency: env.WORKER_CONCURRENCY, backoff: DEFAULT_BACKOFF },
-    'worker started (M0 skeleton: processors acknowledge only)',
+    {
+      queues: ALL_QUEUE_NAMES,
+      concurrency: env.WORKER_CONCURRENCY,
+      backoff: DEFAULT_BACKOFF,
+      reconciliationIntervalMs: RECONCILIATION_INTERVAL_MS,
+    },
+    'worker started (delivery/credential queues: M0 skeleton, acknowledge only; payment reconciliation: M3, live)',
   );
 }
 
