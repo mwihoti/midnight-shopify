@@ -64,7 +64,7 @@ Midnight entitlements). Out of scope: physical fulfilment, custody, fiat, mainne
 [Browser: merchant dashboard] --(presigned PUT, bytes never through the API)--> [R2 private bucket]  (M2, s3 driver)
 [Browser: merchant dashboard] --(PUT /v1/uploads/:token, HMAC sink token, <=1 MiB)--> [apps/api] --> [local disk]  (M2, fs driver, APP_ENV=local only)
 [apps/api] --(SigV4 over R2_* credentials: head, get, delete, presign PUT; NEVER a public URL)--> [R2 private bucket]  (M2)
-[apps/api] --(signed GET URLs, only after an entitlement check)--> [R2 private bucket]  (M4, does not exist yet)
+[apps/api] --(GET /v1/public/downloads/:token, entitlement + token check, bytes streamed through StoragePort.read)--> [R2 private bucket]  (M4)
 [PostgreSQL outbox] --> [apps/worker (BullMQ/Redis)] --(internal network only)--> [apps/privacy-issuer]
 [apps/privacy-issuer] --(issuer key, test DUST)--> [Midnight node / proof server / indexer]
 [Browser: Lace wallet + claim UI] --(DApp Connector)--> [Midnight]  (separate from issuer wallet)
