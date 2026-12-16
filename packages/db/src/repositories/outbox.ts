@@ -32,3 +32,37 @@ async function enqueue(scope: ServiceScope, input: NewOutboxJobInput): Promise<v
   await scope.tx
     .insert(outboxJobs)
     .values({
+      storeId: input.storeId,
+      eventId: input.eventId,
+      type: input.type,
+      dedupeKey: input.dedupeKey,
+      payload: input.payload,
+    })
+    .onConflictDoNothing();
+}
+
+export interface FetchDueOutboxJobsInput {
+  now: Date;
+  limit: number;
+  /** Recorded on the claimed rows' `locked_by`, for operator visibility only. */
+  lockedBy: string;
+}
+
+async function fetchDue(
+  scope: ServiceScope,
+  input: FetchDueOutboxJobsInput,
+): Promise<OutboxJobRow[]> {
+  const claimable = await scope.tx
+    .select({ id: outboxJobs.id })
+    .from(outboxJobs)
+    .where(and(eq(outboxJobs.status, 'pending'), lte(outboxJobs.nextAttemptAt, input.now)))
+    .orderBy(asc(outboxJobs.nextAttemptAt), asc(outboxJobs.id))
+    .limit(input.limit)
+    .for('update', { skipLocked: true });
+  if (claimable.length === 0) return [];
+
+  const ids = claimable.map((row) => row.id);
+  await scope.tx
+    .update(outboxJobs)
+    .set({ status: 'processing', lockedAt: input.now, lockedBy: input.lockedBy })
+    .where(inArray(outboxJobs.id, ids));
