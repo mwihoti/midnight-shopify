@@ -131,6 +131,31 @@ export type {
   PaymentAttemptRow,
   PaymentState,
 } from './repositories/payment-attempts.js';
+export { entitlementsRepository } from './repositories/entitlements.js';
+export type {
+  EntitlementRow,
+  NewEntitlementLineInput,
+  SoldAssetRow,
+} from './repositories/entitlements.js';
+export {
+  DOWNLOAD_TOKEN_MAX_USES_DEFAULT,
+  DOWNLOAD_TOKEN_TTL_MS_DEFAULT,
+  downloadTokensRepository,
+} from './repositories/download-tokens.js';
+export type {
+  DownloadTokenRow,
+  MintDownloadTokenInput,
+  MintedDownloadToken,
+} from './repositories/download-tokens.js';
+export { outboxRepository } from './repositories/outbox.js';
+export type {
+  FetchDueOutboxJobsInput,
+  NewOutboxJobInput,
+  OutboxJobRow,
+  OutboxJobStatus,
+} from './repositories/outbox.js';
+export { fulfillmentRepository } from './repositories/fulfillment.js';
+export type { FulfillOrderResult } from './repositories/fulfillment.js';
 export { paymentAccountsRepository } from './repositories/payment-accounts.js';
 export type {
   NewPaymentAccountInput,
