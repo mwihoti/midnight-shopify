@@ -493,3 +493,48 @@ describe.skipIf(!available)(
       const entitlements = await entitlementsForOrder(orderId);
       expect(entitlements.length).toBeGreaterThan(0);
       const outboxRows = await outboxRowsForOrder(orderId);
+      expect(outboxRows.length).toBe(2);
+    });
+
+    it('cancel fails the attempt and cancels the order, with no entitlements or outbox rows', async () => {
+      const { orderId } = await checkoutAndUnderpay();
+
+      const response = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/exception`, {
+        ...merchant(),
+        payload: { decision: 'cancel' },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ status: 'cancelled' });
+
+      const buyerView = await call('GET', `/v1/public/stores/${shopSlug}/orders/${orderId}`);
+      expect((buyerView.json() as { order: { status: string } }).order.status).toBe('cancelled');
+      expect(
+        (buyerView.json() as { paymentAttempt: { status: string } }).paymentAttempt.status,
+      ).toBe('failed');
+
+      expect(await entitlementsForOrder(orderId)).toHaveLength(0);
+      expect(await outboxRowsForOrder(orderId)).toHaveLength(0);
+    });
+
+    it('refuses to resolve an exception on an order that is not in payment_exception', async () => {
+      const created = await checkout(checkoutBody());
+      expect(created.statusCode, created.body).toBe(201);
+      const { order } = created.json() as { order: { id: string } };
+
+      const response = await call('POST', `/v1/stores/${shopId}/orders/${order.id}/exception`, {
+        ...merchant(),
+        payload: { decision: 'cancel' },
+      });
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json().error.code).toBe('INVALID_STATE_TRANSITION');
+    });
+
+    it('refuses a non-manager member with 403', async () => {
+      const { orderId } = await checkoutAndUnderpay();
+
+      // No HTTP invite/membership route exists yet (checked apps/api/src/routes/v1: only
+      // auth/stores/products/assets/checkout/orders/webhooks/payment-accounts/uploads/meta). A
+      // second real user is registered through the HTTP route, then given a non-manager membership
+      // on the TARGET org directly through the already-exported `memberships` schema table under
+      // `withServiceScope` - the same "seed a shape no HTTP route produces" pattern
+      // `payment-sweep.integration.test.ts` already uses for orders/attempts.
