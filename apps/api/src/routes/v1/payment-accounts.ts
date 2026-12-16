@@ -88,3 +88,48 @@ export const paymentAccountRoutes: FastifyPluginAsyncZod = async (app) => {
           },
           { userId },
         ),
+      );
+      request.log.info(
+        { userId, storeId: store.id, accountId: account.id, provider: account.provider },
+        'payment account created',
+      );
+      return reply.status(201).send(toPaymentAccountDto(account));
+    },
+  );
+
+  app.patch(
+    '/stores/:id/payment-accounts/:accountId',
+    {
+      config: { rateLimit: PAYMENT_ACCOUNT_WRITE_RATE_LIMIT },
+      schema: {
+        params: accountParamsSchema,
+        body: updatePaymentAccountBodySchema,
+        response: { 200: paymentAccountDtoSchema },
+      },
+    },
+    async (request) => {
+      const { id: userId } = requireUser(request);
+      const store = await resolveStore(app.db, userId, request.params.id);
+      assertManager(store, 'manage payment accounts');
+      const body = request.body;
+      const secretRef =
+        body.apiKey === undefined
+          ? undefined
+          : sealSecret(body.apiKey, requireSecretEncryptionKey(app.env));
+      const account = await withStoreScope(app.db, store.id, (scope) =>
+        paymentAccountsRepository.update(
+          scope,
+          request.params.accountId,
+          { secretRef, settlementConfig: body.settlementConfig, status: body.status },
+          { userId },
+        ),
+      );
+      if (!account) throw paymentAccountNotFound();
+      request.log.info(
+        { userId, storeId: store.id, accountId: account.id },
+        'payment account updated',
+      );
+      return toPaymentAccountDto(account);
+    },
+  );
+};
