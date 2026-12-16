@@ -1,0 +1,45 @@
+/**
+ * Integration tests for the M4 fulfilment pipeline (docs/M4_DESIGN.md) against a real PostgreSQL,
+ * using the same harness as `checkout.integration.test.ts`.
+ *
+ * These stand behind the M4 acceptance gate: "a settled order delivers once logically; failure/
+ * retry and expired/unauthorized links are tested." Specifically proved here, driving entirely
+ * through HTTP routes plus direct repository reads for assertions:
+ *
+ *   - a settled webhook (reusing the exact checkout -> webhook pattern from
+ *     checkout.integration.test.ts) creates exactly one `active` entitlement per purchased unit and
+ *     exactly two outbox rows (`send_order_email`, `deliver_order`);
+ *   - calling `fulfillmentRepository.fulfillOrder` a second time for the same order creates NO
+ *     additional entitlements and NO additional outbox rows - "a settled order delivers once
+ *     logically";
+ *   - the merchant exception-resolution route (`confirm_paid`, `cancel`, the 409 outside
+ *     `payment_exception`, and the 403 for a non-manager member);
+ *   - the merchant refund route (`request` -> `confirm` revokes every entitlement; `reject`; a
+ *     disallowed `confirm` from `none` is a 409) and that a revoked entitlement disappears from the
+ *     buyer's `downloads` projection;
+ *   - the buyer-facing download route (`GET /v1/public/downloads/:token`): a real byte round-trip,
+ *     an unknown token, a single-use token exhausted after one redemption, an already-expired
+ *     token, and a token whose owning entitlement was later revoked by a refund - every failure
+ *     answers the byte-identical 404.
+ *
+ * `seedVerifiedAssetWithBytes` seeds REAL bytes through the `fs` storage driver's own
+ * `createUploadIntent` / `acceptSinkUpload` methods (the exact pair the dev upload sink route calls
+ * - docs/M4_DESIGN.md §5 and `assets.integration.test.ts`), rather than only writing the
+ * `product_assets` metadata row the way `checkout.integration.test.ts`'s own `seedVerifiedAsset`
+ * does: the download-route tests need the stored object to actually exist so the byte-for-byte
+ * assertion is real, not merely a shape assertion.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+import {
+  createDb,
+  type DbHandle,
+  downloadTokensRepository,
+  entitlementsRepository,
+  fulfillmentRepository,
+  memberships,
+  ordersRepository,
+  outboxJobs,
