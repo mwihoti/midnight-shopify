@@ -229,6 +229,7 @@ export const paymentAttemptsRepository = {
   getById,
   getByProviderInvoiceId,
   listForOrder,
+  getLatestForOrder,
   transition,
   listForReconciliation,
 } as const;
