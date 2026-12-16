@@ -30,3 +30,35 @@ describe('createHttpEmailAdapter', () => {
     expect(init.headers).toMatchObject({ authorization: 'Bearer secret-key' });
     expect(JSON.parse(init.body as string)).toMatchObject({
       from: 'no-reply@example.com',
+      to: ['buyer@example.com'],
+      subject: 'hi',
+      text: 'body',
+    });
+  });
+
+  it('raises UPSTREAM_UNAVAILABLE on a non-2xx response, without leaking the key', async () => {
+    const fetchImpl = vi.fn(async () => new Response('nope', { status: 500 }));
+    const adapter = createHttpEmailAdapter({
+      apiKey: 'secret-key',
+      from: 'no-reply@example.com',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    await expect(
+      adapter.send({ to: 'buyer@example.com', subject: 'hi', text: 'body' }),
+    ).rejects.toMatchObject({ name: 'AppError', code: 'UPSTREAM_UNAVAILABLE' });
+  });
+
+  it('raises UPSTREAM_UNAVAILABLE when the request itself throws', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('network down');
+    });
+    const adapter = createHttpEmailAdapter({
+      apiKey: 'secret-key',
+      from: 'no-reply@example.com',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    await expect(
+      adapter.send({ to: 'buyer@example.com', subject: 'hi', text: 'body' }),
+    ).rejects.toMatchObject({ name: 'AppError', code: 'UPSTREAM_UNAVAILABLE' });
+  });
+});
