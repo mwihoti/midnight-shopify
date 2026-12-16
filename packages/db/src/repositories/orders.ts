@@ -14,9 +14,10 @@
  * identically regardless of which scope called it.
  *
  * There is no `update` for arbitrary fields, by design: everything about an order after creation is
- * either immutable (the line-item snapshot) or a guarded state move (`transition`, using
- * `canTransitionOrder` from `@veilcommerce/shared`). `refundStatus` is plan section 6 scope but not
- * reachable until a refund flow exists (M4+); the column defaults to `none` and is not written here.
+ * either immutable (the line-item snapshot) or a guarded state move - `transition` for
+ * `orders.status` (`canTransitionOrder`) and `transitionRefund` for the separately-tracked
+ * `orders.refund_status` (`canTransitionRefund`), both from `@veilcommerce/shared` (M4 design,
+ * docs/M4_DESIGN.md §6).
  */
 import { AppError, type OrderState, canTransitionOrder } from '@veilcommerce/shared';
 import { type SQL, and, asc, desc, eq, getTableColumns, lt, sql } from 'drizzle-orm';
