@@ -9,17 +9,18 @@ import {
 } from './adapter.js';
 
 describe('payments package scaffold', () => {
-  it('labels every provider as either planned or implemented, and only hushh is implemented', () => {
+  it('labels every provider as either planned or implemented (M3: four implemented, two planned)', () => {
     for (const status of Object.values(PAYMENT_ADAPTER_IMPLEMENTATION_STATUS)) {
       expect(status).toMatch(/^(planned|implemented)\b/);
     }
-    expect(IMPLEMENTED_PAYMENT_PROVIDERS).toEqual<PaymentProviderId[]>(['hushh']);
+    expect([...IMPLEMENTED_PAYMENT_PROVIDERS].sort()).toEqual<PaymentProviderId[]>(
+      ['fake', 'hushh', 'onchain-watcher', 'request-network'].sort() as PaymentProviderId[],
+    );
     expect(PAYMENT_ADAPTER_IMPLEMENTATION_STATUS.hushh).toContain('@veilcommerce/payments-hushh');
     expect(PAYMENT_ADAPTER_IMPLEMENTATION_STATUS.hushh).toContain('no webhooks');
-    // The M3 adapters are still planned: adding hushh did not silently promote them.
-    expect(PAYMENT_ADAPTER_IMPLEMENTATION_STATUS.fake).toMatch(/planned/);
-    expect(PAYMENT_ADAPTER_IMPLEMENTATION_STATUS.coinbase).toMatch(/planned/);
-    expect(PAYMENT_ADAPTER_IMPLEMENTATION_STATUS.btcpay).toMatch(/planned/);
+    // coinbase is parked (ADR-0007 decision 4), btcpay is still P1 future work.
+    expect(PAYMENT_ADAPTER_IMPLEMENTATION_STATUS.coinbase).toMatch(/planned.*parked/);
+    expect(PAYMENT_ADAPTER_IMPLEMENTATION_STATUS.btcpay).toMatch(/^planned/);
   });
 
   it('type-checks a structural PaymentAdapter stub', () => {
