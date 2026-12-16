@@ -89,3 +89,93 @@ async function register(page: Page) {
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 }
+
+async function upload(page: Page, filePath: string) {
+  await page.getByLabel('Add a file').setInputFiles(filePath);
+  await page.getByRole('button', { name: 'Upload file' }).click();
+}
+
+interface SignedWebhook {
+  rawBody: Buffer;
+  headers: Record<string, string>;
+}
+
+function signSettlement(
+  providerInvoiceId: string,
+  eventId: string,
+  receivedBaseUnits: bigint,
+): SignedWebhook {
+  return signFakeWebhookPayload(PAYMENT_WEBHOOK_SECRET, {
+    eventId,
+    providerInvoiceId,
+    type: 'payment.settled',
+    state: 'settled',
+    received: {
+      asset: 'USDC',
+      network: 'fake-simulation',
+      amountBaseUnits: receivedBaseUnits,
+      decimals: 6,
+    },
+  });
+}
+
+test.describe('M3 gate (checkout, a signed webhook settles it, wrong amounts and replays cannot)', () => {
+  test.describe.configure({ timeout: 240_000 });
+
+  test('a merchant publishes a paid product; a buyer checks out and the right webhook settles it, the wrong one and a replay do not', async ({
+    browser,
+    request,
+  }) => {
+    const merchantContext = await browser.newContext();
+    const merchantPage = await merchantContext.newPage();
+    let storeId = '';
+
+    try {
+      await test.step('(a) merchant: register, publish a store, publish a product', async () => {
+        await register(merchantPage);
+
+        await merchantPage.goto('/dashboard/stores/new');
+        await merchantPage.getByLabel('Store name').fill(store.name);
+        await merchantPage.getByLabel('Slug').fill(store.slug);
+        await merchantPage.getByLabel('Currency').selectOption('USD');
+        await merchantPage.getByRole('button', { name: 'Create store' }).click();
+        await expect(merchantPage).toHaveURL(/\/dashboard\/[0-9a-f-]{36}\/settings\?created=1$/);
+        storeId = /\/dashboard\/([0-9a-f-]{36})\//.exec(merchantPage.url())?.[1] ?? '';
+        expect(storeId, 'the settings URL carries the store id').not.toBe('');
+
+        await merchantPage.getByRole('button', { name: 'Publish', exact: true }).click();
+        await expect(merchantPage).toHaveURL(/\/settings\?saved=1$/);
+
+        await merchantPage.goto(`/dashboard/${storeId}/products`);
+        await merchantPage.getByRole('link', { name: 'Create your first product' }).click();
+        await merchantPage.getByLabel('Product title').fill(product.title);
+        await merchantPage.getByLabel('Slug').fill(product.slug);
+        await merchantPage.getByLabel('Price').fill(product.price);
+        await merchantPage.getByLabel('Description').fill(product.description);
+        await merchantPage.getByRole('button', { name: 'Create product' }).click();
+        await expect(merchantPage).toHaveURL(/\?created=1$/);
+        const productUrl = merchantPage.url().replace(/\?created=1$/, '');
+
+        await upload(merchantPage, GOOD_PDF);
+        await expect(merchantPage.getByTestId('asset-upload-done')).toBeVisible({
+          timeout: 60_000,
+        });
+
+        await merchantPage.getByRole('button', { name: 'Publish', exact: true }).click();
+        await expect(merchantPage).toHaveURL(/\?saved=1$/);
+        expect(productUrl).toContain(storeId);
+      });
+    } finally {
+      await merchantContext.close();
+    }
+
+    const buyerContext = await browser.newContext();
+    const buyer = await buyerContext.newPage();
+
+    try {
+      async function addToCartAndCheckout(): Promise<void> {
+        await buyer.goto(`/s/${store.slug}/products/${product.slug}`);
+        await buyer.getByRole('button', { name: 'Add to cart' }).click();
+        await expect(buyer).toHaveURL(new RegExp(`/s/${store.slug}/cart\\?added=1$`));
+
+        await buyer.getByTestId('checkout-button').click();
