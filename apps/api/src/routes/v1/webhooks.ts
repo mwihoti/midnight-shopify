@@ -33,6 +33,7 @@
  * answers with an error, both before step 4 ever durably records anything.
  */
 import {
+  fulfillmentRepository,
   ordersRepository,
   paymentAccountsRepository,
   paymentAttemptsRepository,
