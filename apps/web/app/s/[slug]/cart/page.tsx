@@ -1,9 +1,4 @@
-import {
-  CART_COOKIE_NAME,
-  type CartQuoteBody,
-  type CartQuoteDto,
-  type PublicStoreDto,
-} from '@veilcommerce/shared';
+import { CART_COOKIE_NAME, type CartQuoteDto, type PublicStoreDto } from '@veilcommerce/shared';
 import { Alert, AlertDescription, AlertTitle } from '@veilcommerce/ui';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
@@ -13,6 +8,7 @@ import { cache } from 'react';
 import { StorefrontCart, StorefrontCartEmpty } from '@/components/storefront-cart';
 import { apiCall } from '@/lib/api/server';
 import { readCartCookie } from '@/lib/cart/cookie';
+import { loadCartQuote } from '@/lib/cart/quote';
 import { CART_ERROR_MESSAGES, parseCartFlags } from '@/lib/cart/routes';
 import { parsePublicSlugParam } from '@/lib/stores/routes';
 
