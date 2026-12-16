@@ -182,6 +182,50 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
         </Card>
       ) : null}
 
+      {isPaidNotYetFulfilled ? (
+        <Alert variant="info" data-testid="order-fulfilling-notice">
+          <AlertTitle>Your files are being prepared</AlertTitle>
+          <AlertDescription>
+            Payment was received. Download links appear here, and are also e-mailed, once your files
+            are ready — usually within a few minutes.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {downloads.length > 0 ? (
+        <Card data-slot="order-downloads" data-testid="order-downloads">
+          <CardHeader>
+            <CardTitle as="h2" className="text-lg">
+              Your files
+            </CardTitle>
+            <CardDescription>
+              Each link is single-use and can expire; reload this page for a fresh one if a link
+              stops working.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="divide-y divide-border" data-slot="order-download-list">
+              {downloads.map((download, index) => (
+                <li
+                  key={`${download.fileName}-${index}`}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                  data-testid="order-download-row"
+                >
+                  <span className="font-medium break-words">{download.fileName}</span>
+                  <Link
+                    href={download.url}
+                    className="font-medium underline-offset-4 hover:underline"
+                    data-testid="order-download-link"
+                  >
+                    Download
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ) : null}
+
       <p className="text-sm text-muted-foreground">
         <Link href={cartPath(slug)} className="underline-offset-4 hover:underline">
           Back to cart
