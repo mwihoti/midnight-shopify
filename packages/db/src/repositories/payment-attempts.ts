@@ -71,3 +71,76 @@ async function create(
         paymentAccountId: input.paymentAccountId,
         provider: input.provider as (typeof paymentAttempts.$inferInsert)['provider'],
         providerInvoiceId: input.providerInvoiceId,
+        expectedAmount: input.expectedAmount,
+        asset: input.asset,
+        network: input.network,
+        status: 'created',
+        idempotencyKey: input.idempotencyKey,
+        checkoutUrl: input.checkoutUrl ?? null,
+        providerData: input.providerData ?? null,
+        expiresAt: input.expiresAt,
+      })
+      .returning({ id: paymentAttempts.id });
+    insertedId = rows[0]?.id;
+  } catch (error) {
+    translatePgError(error, WRITE_ERRORS);
+  }
+  if (!insertedId) throw new Error('payment_attempts insert returned no row');
+  const created = await getById(scope, storeId, insertedId);
+  if (!created) throw new Error('created payment attempt is not visible to its creator');
+  await auditEventsRepository.record(scope, {
+    action: 'payment_attempt.create',
+    resourceId: created.id,
+    actorId: actor.userId ?? null,
+    ipHash: actor.ipHash ?? null,
+    metadata: { provider: created.provider, orderId: input.orderId },
+  });
+  return created;
+}
+
+async function getById(
+  scope: ServiceScope,
+  storeId: string,
+  attemptId: string,
+): Promise<PaymentAttemptRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(paymentAttempts)
+    .where(and(eq(paymentAttempts.storeId, storeId), eq(paymentAttempts.id, attemptId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** The durable webhook-ingress lookup: `(provider, providerInvoiceId)` is globally unique. */
+async function getByProviderInvoiceId(
+  scope: ServiceScope,
+  provider: string,
+  providerInvoiceId: string,
+): Promise<PaymentAttemptRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(paymentAttempts)
+    .where(
+      and(
+        eq(paymentAttempts.provider, provider as (typeof paymentAttempts.$inferInsert)['provider']),
+        eq(paymentAttempts.providerInvoiceId, providerInvoiceId),
+      ),
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+async function listForOrder(
+  scope: ServiceScope,
+  storeId: string,
+  orderId: string,
+): Promise<PaymentAttemptRow[]> {
+  return scope.tx
+    .select()
+    .from(paymentAttempts)
+    .where(and(eq(paymentAttempts.storeId, storeId), eq(paymentAttempts.orderId, orderId)))
+    .orderBy(asc(paymentAttempts.createdAt));
+}
+
+/**
+ * Guarded status move (plan section 6, step 4): never regresses a `settled` attempt, and an
