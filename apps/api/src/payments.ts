@@ -83,3 +83,88 @@ export function paymentAdapterUnavailable(result: UnconfiguredPaymentAdapter): A
     `payment provider "${result.provider}" is not configured: ${result.reason}`,
     { details: { reason: 'payment_adapter_not_configured', provider: result.provider } },
   );
+}
+
+/** The configured adapter, or the `503` of {@link paymentAdapterUnavailable}. */
+export function requirePaymentAdapter(result: ApiPaymentAdapter): PaymentAdapter {
+  if (!result.configured) throw paymentAdapterUnavailable(result);
+  return result.adapter;
+}
+
+/**
+ * DB-backed `HushhAccountResolver` (ADR-0009 M3 follow-up). Opens its own service-role transaction
+ * per call - `createHushhAdapter` calls `resolve` from inside `createInvoice`, which has no
+ * transaction of its own to join (the checkout route's own `withServiceScope` wraps the order/
+ * payment-attempt writes, not the adapter's read of the merchant's settlement config).
+ */
+export function createDbHushhAccountResolver(db: DbHandle): HushhAccountResolver {
+  return {
+    async resolve(accountRef) {
+      return withServiceScope(db, async (scope) => {
+        const account = await paymentAccountsRepository.getByProviderAndExternalRef(
+          scope,
+          'hushh',
+          accountRef,
+        );
+        if (!account || account.status !== 'active') return null;
+        const parsed = hushhSettlementConfigSchema.safeParse(account.settlementConfig);
+        if (!parsed.success) return null;
+        return parsed.data satisfies HushhAccountConfig;
+      });
+    },
+  };
+}
+
+export interface ResolvePaymentAdapterOptions {
+  env: ApiEnv;
+  db: DbHandle;
+  /** The store's ACTIVE `payment_accounts` row for this provider; null for `fake` (needs none). */
+  account: PaymentAccountRow | null;
+  clock?: (() => Date) | undefined;
+  fetchImpl?: typeof fetch | undefined;
+}
+
+function reasonOf(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) return error.message;
+  return 'payment adapter could not be configured';
+}
+
+/**
+ * Build the adapter for one checkout / webhook / reconciliation call. Never throws: a
+ * misconfiguration becomes `configured: false` (see file header).
+ */
+export function resolvePaymentAdapter(
+  provider: PaymentProviderId,
+  options: ResolvePaymentAdapterOptions,
+): ApiPaymentAdapter {
+  try {
+    switch (provider) {
+      case 'fake': {
+        if (!options.env.PAYMENT_WEBHOOK_SECRET) {
+          return unconfigured(provider, 'PAYMENT_WEBHOOK_SECRET is not set');
+        }
+        return configured(
+          createFakeAdapter({
+            webhookSecret: options.env.PAYMENT_WEBHOOK_SECRET,
+            appEnv: options.env.APP_ENV,
+            nodeEnv: options.env.NODE_ENV,
+            clock: options.clock,
+          }),
+        );
+      }
+      case 'hushh': {
+        const network = hushhNetworkFromEnv(options.env);
+        const reader = new HushhLedgerReader(
+          network,
+          createIndexerStateReader({
+            queryURL: options.env.HUSHH_INDEXER_URL,
+            subscriptionURL: options.env.HUSHH_INDEXER_WS_URL,
+          }),
+        );
+        return configured(
+          createHushhAdapter({
+            network,
+            reader,
+            accounts: createDbHushhAccountResolver(options.db),
+            appEnv: options.env.APP_ENV,
+          }),
