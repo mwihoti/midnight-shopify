@@ -99,9 +99,20 @@ async function main(): Promise<void> {
     ALL_QUEUE_NAMES.map((name) => [name, new BullmqQueue(name, { connection })]),
   ) as Record<QueueName, BullmqQueue>;
 
-  const workers = ALL_QUEUE_NAMES.map(
-    (name) =>
-      new Worker(
+  /** Marks the outbox row this job came from `succeeded`/`failed` - §3's "who moves it next" table. */
+  async function settleOutboxRow(job: Job, outcome: 'succeeded' | 'failed', error?: string) {
+    const outboxId = (job.data as { outboxId?: unknown })?.outboxId;
+    if (typeof outboxId !== 'string') return;
+    await withServiceScope(db, (scope) =>
+      outcome === 'succeeded'
+        ? outboxRepository.markSucceeded(scope, outboxId)
+        : outboxRepository.markFailed(scope, outboxId, { error: error ?? 'job failed' }),
+    );
+  }
+
+  const workers = ALL_QUEUE_NAMES.map((name) => {
+    if (name === QUEUE_NAMES.delivery) {
+      return new Worker(
         name,
         async (job: Job) => {
           logger.warn(
