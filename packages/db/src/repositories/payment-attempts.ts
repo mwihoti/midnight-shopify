@@ -143,6 +143,21 @@ async function listForOrder(
 }
 
 /**
+ * The most recent attempt under an order - same "most recent, not first" rule
+ * `routes/v1/orders.ts`'s buyer order-status route already documents. Used by the merchant
+ * exception-resolution route (M4 design, docs/M4_DESIGN.md §6) to find the attempt an operator is
+ * resolving, without the route having to decide which of possibly several attempts is "the" one.
+ */
+async function getLatestForOrder(
+  scope: ServiceScope,
+  storeId: string,
+  orderId: string,
+): Promise<PaymentAttemptRow | null> {
+  const attempts = await listForOrder(scope, storeId, orderId);
+  return attempts[attempts.length - 1] ?? null;
+}
+
+/**
  * Guarded status move (plan section 6, step 4): never regresses a `settled` attempt, and an
  * out-of-order or contradicting provider event lands in `exception` rather than overwriting a
  * terminal state. `settledAmount` is recorded only on the move into `settled`, so the authoritative
