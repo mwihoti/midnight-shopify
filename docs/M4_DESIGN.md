@@ -170,3 +170,46 @@ the API process rather than redirected straight to R2) is accepted for the same 
 `memory` drivers already proxy uploads through the API's own sink route: correctness and a single
 code path over a theoretical throughput win for a digital-goods MVP (plan §12's own pilot targets
 are 100 purchases, not a CDN-scale catalogue).
+
+Route logic, service-scoped (anonymous bearer-token access, like checkout and webhooks):
+
+1. Resolve the store by slug (`resolvePublishedStore`, existing).
+2. `sha256(token)` hex, look up `download_tokens` by `(storeId, tokenHash)`.
+3. Leak-nothing on every failure mode - missing token, wrong store, expired, exhausted
+   (`useCount >= maxUses`), or the owning `entitlements` row is `revoked` - all answer the exact
+   same `404 NOT_FOUND`, never a distinguishing message. This is the SAME convention
+   `docs/M3_DESIGN.md §10` deviation 7 already established for the order-status route ("the order
+   id IS the capability"): a download token is a bearer capability too, and telling an attacker
+   WHY a guess failed (expired vs. never existed vs. belongs to another store) is a free oracle for
+   nothing.
+4. On success, all inside the ONE transaction that validated the token (so the check and the
+   use-count increment are atomic - no separate read-then-write race): resolve the entitlement's
+   `order_item` -> `product_assets` row at the FROZEN `asset_version` the order snapshot recorded
+   (never "latest" - a merchant replacing a file after sale must not change what an already-sold
+   buyer receives), then `UPDATE ... SET use_count = use_count + 1 WHERE id = $1 AND use_count <
+max_uses` (the `WHERE` clause, not a prior read, is the actual single-use enforcement under
+   concurrent requests for the same token). Only once that transaction commits does the route call
+   `storage.read(objectKey)` and stream the bytes back with `content-disposition: attachment;
+filename="<fileName>"` and the stored `content-type` - reading a potentially large object is
+   kept OUTSIDE the transaction so a slow or failing stream never holds a database connection open
+   for the duration of the download; the accepted tradeoff is that a redemption which is recorded
+   but then fails to stream (e.g. the object genuinely went missing) still consumed one use, the
+   same way a successful download would have.
+
+## 6. Exception resolution and refunds (`apps/api/src/routes/v1/orders.ts`)
+
+Two new merchant routes, same `resolveStore` tenant-scoping convention every other merchant route
+in this file already uses:
+
+- `POST /v1/stores/:id/orders/:orderId/exception` body `{ decision: 'confirm_paid',
+settledAmount: string } | { decision: 'cancel' }`. Only valid while the order is
+  `payment_exception`. `confirm_paid` is an EXPLICIT OPERATOR OVERRIDE, not a re-verification by
+  this platform - `decideSettlement` (M3) already proved the automatic path cannot reach `settled`
+  on a mismatched amount, so a human taking this action is asserting "I checked the provider's own
+  dashboard/explorer myself and the money is actually there," and `settledAmount` is required
+  (never defaulted to `expectedAmount`) and audit-logged verbatim as
+  `payment_attempt.settled { operatorOverride: true }` - `docs/THREAT_MODEL.md` gets a new entry
+  for this (§8) because it is the one place in the system where a human, not a provider signature,
+  is the settlement authority. Resolves the order's most recent `exception` payment attempt to
+  `settled`, the order to `paid`, then calls `fulfillmentRepository.fulfillOrder` (§2) - the exact
+  same side effects an automatic settlement gets, because from here on it IS one. `cancel`
