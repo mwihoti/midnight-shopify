@@ -50,6 +50,20 @@
       "when": 1797270346517,
       "tag": "0006_catalog_assets_public_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797423711103,
+      "tag": "0007_request_network_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797424399204,
+      "tag": "0008_payment_accounts_active_unique",
+      "breakpoints": true
     }
   ]
 }
