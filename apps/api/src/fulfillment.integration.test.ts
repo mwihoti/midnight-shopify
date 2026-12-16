@@ -448,3 +448,48 @@ describe.skipIf(!available)(
       const outboxRows = await outboxRowsForOrder(orderId);
       const types = outboxRows.map((row) => row.type).sort();
       expect(types).toEqual(['deliver_order', 'send_order_email']);
+    });
+
+    it('calling fulfillOrder a second time mints no additional entitlements or outbox rows', async () => {
+      const { orderId } = await checkoutAndSettle();
+      const before = await entitlementsForOrder(orderId);
+      const outboxBefore = await outboxRowsForOrder(orderId);
+      expect(before).toHaveLength(1);
+      expect(outboxBefore).toHaveLength(2);
+
+      // Simulates a duplicate trigger (a webhook retry racing the reconciliation sweep, both
+      // reaching the same already-settled order): `fulfillOrder` must be safe to call again.
+      await withServiceScope(handle, (scope) =>
+        fulfillmentRepository.fulfillOrder(scope, shopId, orderId),
+      );
+
+      const after = await entitlementsForOrder(orderId);
+      const outboxAfter = await outboxRowsForOrder(orderId);
+      expect(after).toHaveLength(1);
+      expect(after[0]?.id).toBe(before[0]?.id);
+      expect(outboxAfter).toHaveLength(2);
+    });
+
+    // -------------------------------------------------------------------------
+    // Exception resolution (docs/M4_DESIGN.md §6, docs/THREAT_MODEL.md §8/boundary 12).
+    // -------------------------------------------------------------------------
+
+    it('confirm_paid resolves the exception, settles the order and fulfils it', async () => {
+      const { orderId, underpaidAmount } = await checkoutAndUnderpay();
+
+      const response = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/exception`, {
+        ...merchant(),
+        payload: { decision: 'confirm_paid', settledAmount: underpaidAmount },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ status: 'paid' });
+
+      const buyerView = await call('GET', `/v1/public/stores/${shopSlug}/orders/${orderId}`);
+      expect((buyerView.json() as { order: { status: string } }).order.status).toBe('paid');
+      expect(
+        (buyerView.json() as { paymentAttempt: { status: string } }).paymentAttempt.status,
+      ).toBe('settled');
+
+      const entitlements = await entitlementsForOrder(orderId);
+      expect(entitlements.length).toBeGreaterThan(0);
+      const outboxRows = await outboxRowsForOrder(orderId);
