@@ -221,3 +221,77 @@ export function createFakeAdapter(options: FakeAdapterOptions): PaymentAdapter {
     const now = clock();
     const expiresAt = new Date(token.expiresAt);
     const state: PaymentState = now > expiresAt ? 'expired' : 'created';
+    return {
+      provider: 'fake',
+      accountRef,
+      providerInvoiceId: invoiceId,
+      state,
+      expected: assetAmountOf(token.expected),
+      final: state === 'expired',
+      expiresAt,
+      fetchedAt: now,
+    };
+  }
+
+  return { provider: 'fake', isSimulation: true, createInvoice, verifyWebhook, getInvoice };
+}
+
+const fakeWebhookPayloadSchema = z.object({
+  eventId: z.string().min(1).max(256),
+  providerInvoiceId: z.string().min(1).max(4096),
+  type: z.string().min(1).max(128),
+  state: z.enum(PAYMENT_STATES),
+  occurredAt: z.iso.datetime(),
+  received: z
+    .object({
+      asset: z.string().min(1).max(32),
+      network: z.string().min(1).max(64),
+      amountBaseUnits: z.string().regex(/^\d+$/),
+      decimals: z.number().int().min(0).max(255),
+    })
+    .optional(),
+});
+
+export interface SignFakeWebhookInput {
+  eventId: string;
+  providerInvoiceId: string;
+  type: string;
+  state: PaymentState;
+  occurredAt?: Date | undefined;
+  received?:
+    { asset: string; network: string; amountBaseUnits: bigint; decimals: number } | undefined;
+}
+
+/**
+ * Build a signed fake webhook request. Stands in for "the provider" in tests and local demos: the
+ * caller decides the reported `state` (most commonly `settled`, with `received` matching the
+ * invoice's expected amount for the happy path, or diverging to exercise the exception flow).
+ */
+export function signFakeWebhookPayload(
+  secret: string,
+  input: SignFakeWebhookInput,
+): { rawBody: Buffer; headers: Record<string, string> } {
+  const body = {
+    eventId: input.eventId,
+    providerInvoiceId: input.providerInvoiceId,
+    type: input.type,
+    state: input.state,
+    occurredAt: (input.occurredAt ?? new Date()).toISOString(),
+    ...(input.received === undefined
+      ? {}
+      : {
+          received: {
+            asset: input.received.asset,
+            network: input.received.network,
+            amountBaseUnits: input.received.amountBaseUnits.toString(),
+            decimals: input.received.decimals,
+          },
+        }),
+  };
+  const rawBody = Buffer.from(JSON.stringify(body), 'utf8');
+  const signature = createHmac('sha256', secret).update(rawBody).digest('hex');
+  return {
+    rawBody,
+    headers: { 'content-type': 'application/json', 'x-fake-signature': signature },
+  };
+}
