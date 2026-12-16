@@ -82,3 +82,44 @@ export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
     '/stores/:id/orders',
     {
       schema: {
+        params: storeIdParamsSchema,
+        querystring: orderListQuerySchema,
+        response: { 200: merchantOrderListSchema },
+      },
+    },
+    async (request) => {
+      const { id: userId } = requireUser(request);
+      const store = await resolveStore(app.db, userId, request.params.id);
+      const { status, limit, cursor } = request.query;
+      const page = await withStoreScope(app.db, store.id, async (scope) => {
+        const result = await ordersRepository.listForStore(scope, { status, limit, cursor });
+        const items = [];
+        // One extra query per order for its item count, bounded by `ORDER_PAGE_LIMIT_MAX` (100) -
+        // acceptable for the M3 merchant dashboard; not worth a dedicated aggregate query yet.
+        for (const order of result.items) {
+          const orderItems = await ordersRepository.getItemsForOrder(scope, order.id);
+          items.push(toMerchantOrderDto(order, orderItems.length));
+        }
+        return { items, nextCursor: result.nextCursor };
+      });
+      return page;
+    },
+  );
+
+  app.get(
+    '/stores/:id/orders/:orderId',
+    { schema: { params: storeOrderParamsSchema, response: { 200: merchantOrderDtoSchema } } },
+    async (request) => {
+      const { id: userId } = requireUser(request);
+      const store = await resolveStore(app.db, userId, request.params.id);
+      const found = await withStoreScope(app.db, store.id, async (scope) => {
+        const order = await ordersRepository.getByIdForStore(scope, request.params.orderId);
+        if (!order) return null;
+        const orderItems = await ordersRepository.getItemsForOrder(scope, order.id);
+        return { order, itemCount: orderItems.length };
+      });
+      if (!found) throw orderNotFound();
+      return toMerchantOrderDto(found.order, found.itemCount);
+    },
+  );
+};
