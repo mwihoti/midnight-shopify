@@ -342,3 +342,42 @@ describe.skipIf(!available)('M4 delivery queue processors against real Postgres'
     await processDeliverOrder(depsWith(secondEmail), job);
     const secondTokens = tokensIn((secondEmail.sent[0] as EmailMessage).text);
     expect(secondTokens).toHaveLength(1);
+
+    expect(secondTokens[0]).not.toBe(firstTokens[0]);
+
+    const order = await withServiceScope(handle, (scope) =>
+      ordersRepository.getPublic(scope, storeId, orderId),
+    );
+    expect(order?.status).toBe('fulfilled');
+  });
+
+  it('skips a revoked entitlement entirely; if it was the only one, no e-mail is sent, but the order still fulfils', async () => {
+    const { orderId, entitlementIds } = await seedPaidOrder(1);
+    const items = await withServiceScope(handle, (scope) =>
+      ordersRepository.getItemsForOrder(scope, orderId, storeId),
+    );
+    await withServiceScope(handle, (scope) =>
+      entitlementsRepository.revokeForOrderItems(
+        scope,
+        storeId,
+        items.map((item) => item.id),
+        'test revocation',
+      ),
+    );
+
+    const email = createFakeEmailAdapter();
+    await processDeliverOrder(depsWith(email), {
+      type: 'deliver_order',
+      storeId,
+      orderId,
+      entitlementIds,
+    });
+
+    expect(email.sent).toHaveLength(0);
+
+    const order = await withServiceScope(handle, (scope) =>
+      ordersRepository.getPublic(scope, storeId, orderId),
+    );
+    expect(order?.status).toBe('fulfilled');
+  });
+});
