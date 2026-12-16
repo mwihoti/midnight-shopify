@@ -3,9 +3,11 @@
  * M4 design, docs/M4_DESIGN.md §6). Writes to `orders.status` otherwise happen only through checkout
  * (`routes/v1/checkout.ts`), webhook ingress and the reconciliation worker.
  *
- *   GET /v1/public/stores/:slug/orders/:orderId   200 CheckoutResultDto   buyer, no auth
- *   GET /v1/stores/:id/orders                      200 { items: MerchantOrderDto[], nextCursor }
- *   GET /v1/stores/:id/orders/:orderId             200 MerchantOrderDto
+ *   GET  /v1/public/stores/:slug/orders/:orderId        200 CheckoutResultDto   buyer, no auth
+ *   GET  /v1/stores/:id/orders                           200 { items: MerchantOrderDto[], nextCursor }
+ *   GET  /v1/stores/:id/orders/:orderId                  200 MerchantOrderDto
+ *   POST /v1/stores/:id/orders/:orderId/exception        200 MerchantOrderDto   manager only
+ *   POST /v1/stores/:id/orders/:orderId/refund           200 MerchantOrderDto   manager only
  *
  * The buyer route answers the SAME shape checkout's `201` does (`order` + `paymentAttempt`), not the
  * bare `OrderDto`: a buyer who reloads the pay page after a hosted-checkout redirect, or who closes
