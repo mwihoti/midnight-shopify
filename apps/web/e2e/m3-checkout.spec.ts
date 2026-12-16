@@ -179,3 +179,93 @@ test.describe('M3 gate (checkout, a signed webhook settles it, wrong amounts and
         await expect(buyer).toHaveURL(new RegExp(`/s/${store.slug}/cart\\?added=1$`));
 
         await buyer.getByTestId('checkout-button').click();
+        await expect(buyer).toHaveURL(new RegExp(`/s/${store.slug}/checkout$`));
+        await buyer
+          .getByTestId('checkout-email')
+          .fill(`buyer-${Math.random().toString(36).slice(2, 8)}@example.com`);
+        // "Simulated payment" is the default-selected option (`fake`); left as-is deliberately.
+        await buyer.getByTestId('checkout-submit').click();
+        await expect(buyer).toHaveURL(new RegExp(`/s/${store.slug}/orders/[0-9a-f-]{36}$`));
+      }
+
+      async function currentOrder(): Promise<{
+        orderId: string;
+        providerInvoiceId: string;
+        expectedBaseUnits: bigint;
+      }> {
+        const orderId = /\/orders\/([0-9a-f-]{36})$/.exec(buyer.url())?.[1] ?? '';
+        expect(orderId).not.toBe('');
+        const response = await request.get(`/api/v1/public/stores/${store.slug}/orders/${orderId}`);
+        expect(response.ok(), await response.text()).toBeTruthy();
+        const body = (await response.json()) as {
+          paymentAttempt: {
+            expected: { amountBaseUnits: string };
+            payInstructions: Record<string, string>;
+          };
+        };
+        return {
+          orderId,
+          providerInvoiceId: body.paymentAttempt.payInstructions['providerInvoiceId'] ?? '',
+          expectedBaseUnits: BigInt(body.paymentAttempt.expected.amountBaseUnits),
+        };
+      }
+
+      async function deliverWebhook(signed: SignedWebhook): Promise<void> {
+        const response = await request.post(`/api/v1/webhooks/fake/${storeId}`, {
+          data: signed.rawBody,
+          headers: signed.headers,
+        });
+        expect(response.ok(), await response.text()).toBeTruthy();
+        expect(await response.json()).toEqual({ received: true });
+      }
+
+      let wrongOrderId = '';
+      await test.step('(b)+(c) checkout #1, then a webhook reporting the wrong amount lands in exception, never paid', async () => {
+        await addToCartAndCheckout();
+        await expect(buyer.getByTestId('order-status-pill')).toHaveText('Pending payment');
+        await expect(buyer.getByTestId('order-simulated-notice')).toBeVisible();
+        await expect(buyer.getByTestId('order-pay-instructions')).toBeVisible();
+
+        const order = await currentOrder();
+        wrongOrderId = order.orderId;
+        expect(order.expectedBaseUnits).toBe(EXPECTED_USDC_BASE_UNITS);
+
+        const underpaid = order.expectedBaseUnits - 1_000_000n;
+        const signed = signSettlement(order.providerInvoiceId, `evt-${suffix}-wrong`, underpaid);
+        await deliverWebhook(signed);
+
+        await buyer.reload();
+        await expect(buyer.getByTestId('order-status-pill')).toHaveText('Payment exception');
+        await expect(buyer.getByTestId('order-pay-instructions')).toHaveCount(0);
+      });
+
+      let settledEventId = '';
+      let settledProviderInvoiceId = '';
+      await test.step('(d) checkout #2, settled by a webhook reporting the exact expected amount', async () => {
+        await addToCartAndCheckout();
+        const order = await currentOrder();
+        expect(order.orderId).not.toBe(wrongOrderId);
+
+        settledEventId = `evt-${suffix}-settle`;
+        settledProviderInvoiceId = order.providerInvoiceId;
+        await deliverWebhook(
+          signSettlement(settledProviderInvoiceId, settledEventId, order.expectedBaseUnits),
+        );
+
+        await buyer.reload();
+        await expect(buyer.getByTestId('order-status-pill')).toHaveText('Paid');
+        await expect(buyer.getByTestId('order-pay-instructions')).toHaveCount(0);
+      });
+
+      await test.step('(e) replaying the exact same webhook is acknowledged but settles nothing twice', async () => {
+        await deliverWebhook(
+          signSettlement(settledProviderInvoiceId, settledEventId, EXPECTED_USDC_BASE_UNITS),
+        );
+        await buyer.reload();
+        await expect(buyer.getByTestId('order-status-pill')).toHaveText('Paid');
+      });
+    } finally {
+      await buyerContext.close();
+    }
+  });
+});
