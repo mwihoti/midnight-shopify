@@ -57,3 +57,62 @@ async function insertIfAbsent(
       payloadDigest: input.payloadDigest,
     })
     .onConflictDoNothing({
+      target: [webhookEvents.provider, webhookEvents.accountRef, webhookEvents.eventId],
+    })
+    .returning();
+  const row = rows[0];
+  if (row) return { row, duplicate: false };
+
+  const existing = await getByNaturalKey(scope, input.provider, input.accountRef, input.eventId);
+  if (!existing)
+    throw new Error('webhook_events insertIfAbsent: conflict but no existing row found');
+  return { row: existing, duplicate: true };
+}
+
+async function getByNaturalKey(
+  scope: ServiceScope,
+  provider: string,
+  accountRef: string,
+  eventId: string,
+): Promise<WebhookEventRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(webhookEvents)
+    .where(
+      and(
+        eq(webhookEvents.provider, provider as (typeof webhookEvents.$inferInsert)['provider']),
+        eq(webhookEvents.accountRef, accountRef),
+        eq(webhookEvents.eventId, eventId),
+      ),
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** Mark the event handled. `error` null means success; a non-null value records why it was not. */
+async function markProcessed(
+  scope: ServiceScope,
+  id: string,
+  error: string | null = null,
+): Promise<void> {
+  await scope.tx
+    .update(webhookEvents)
+    .set({ processedAt: new Date(), processingError: error })
+    .where(eq(webhookEvents.id, id));
+}
+
+/** Rows still unprocessed, oldest first - for a worker sweep that retries failed processing. */
+async function listUnprocessed(scope: ServiceScope, limit = 100): Promise<WebhookEventRow[]> {
+  return scope.tx
+    .select()
+    .from(webhookEvents)
+    .where(isNull(webhookEvents.processedAt))
+    .orderBy(webhookEvents.receivedAt)
+    .limit(limit);
+}
+
+export const webhookEventsRepository = {
+  insertIfAbsent,
+  markProcessed,
+  listUnprocessed,
+} as const;
