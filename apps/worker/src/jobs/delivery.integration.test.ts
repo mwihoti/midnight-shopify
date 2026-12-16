@@ -84,3 +84,46 @@ async function probe(url: string): Promise<boolean> {
     ]);
     return true;
   } catch (error) {
+    console.warn(
+      '\n' +
+        '================================================================================\n' +
+        ' @veilcommerce/worker delivery integration tests SKIPPED: Postgres is not reachable.\n' +
+        ` DATABASE_URL (password redacted): ${url.replace(/:\/\/([^:]+):[^@]+@/, '://$1:***@')}\n` +
+        ' Start it with: docker compose -f infra/docker-compose.yml up -d postgres\n' +
+        ` Reason: ${error instanceof Error ? error.message : String(error)}\n` +
+        '================================================================================\n',
+    );
+    return false;
+  } finally {
+    await client.end({ timeout: 1 });
+  }
+}
+
+const available = await probe(adminUrl);
+if (!available && required) {
+  throw new Error(
+    '[apps/worker delivery.integration.test] CI is set but Postgres is not reachable; this suite must run in CI.',
+  );
+}
+
+/** `apps/api/src/plugins/session.ts`'s `SESSION_COOKIE`; not re-exported from `@veilcommerce/api/server`. */
+const SESSION_COOKIE = 'vc_session';
+
+const ORIGIN = 'http://localhost:3000';
+const suffix = randomBytes(4).toString('hex');
+const testDbName = `veilcommerce_worker_delivery_test_${suffix}`;
+const PASSWORD = 'correct horse battery staple';
+
+/**
+ * Matches `.env.example`'s `SECRET_ENCRYPTION_KEY` (64 zero hex chars, a valid 32-byte key) -
+ * fixed here rather than read off `app.env` so the deps object below does not have to depend on
+ * the HTTP-only `app` at all.
+ */
+const SECRET_ENCRYPTION_KEY = '0'.repeat(64);
+
+/** The last `/downloads/:token` segment out of a magic-link e-mail's plain-text body. */
+function tokensIn(text: string): string[] {
+  return [...text.matchAll(/\/downloads\/([0-9a-f]+)/g)].map((match) => match[1] ?? '');
+}
+
+describe.skipIf(!available)('M4 delivery queue processors against real Postgres', () => {
