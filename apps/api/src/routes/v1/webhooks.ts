@@ -90,6 +90,112 @@ export const webhookRoutes: FastifyPluginAsyncZod = async (app) => {
   // Replace JSON/text parsers with a Buffer parser for everything under this prefix.
   useRawBody(app);
 
-  // Handlers arrive in M3. Until then any request below /v1/webhooks falls through to the
-  // standard 404 envelope; nothing here acknowledges a provider event.
+  app.post(
+    '/:provider/:accountRef',
+    {
+      config: { rateLimit: WEBHOOK_RATE_LIMIT },
+      schema: { params: webhookParamsSchema, response: { 200: webhookAckSchema } },
+    },
+    async (request, reply) => {
+      const { provider, accountRef } = request.params;
+      const rawBody = request.rawBody ?? Buffer.alloc(0);
+      const headers = normalizeHeaders(request.headers);
+
+      let account: PaymentAccountRow | null = null;
+      if (provider !== 'fake') {
+        account = await withServiceScope(app.db, (scope) =>
+          paymentAccountsRepository.getByProviderAndExternalRef(scope, provider, accountRef),
+        );
+        if (!account) throw webhookAccountNotFound();
+      }
+
+      const resolved = resolvePaymentAdapter(provider, { env: app.env, db: app.db, account });
+      const adapter = requirePaymentAdapter(resolved);
+
+      // Throws `WEBHOOK_SIGNATURE_INVALID` (401) or `PAYMENT_WEBHOOKS_UNSUPPORTED` (405) on
+      // failure; nothing below this line ever runs for an unverified request.
+      const verified = await adapter.verifyWebhook(rawBody, headers, accountRef);
+
+      const outcome = await withServiceScope(app.db, async (scope) => {
+        const attempt = await paymentAttemptsRepository.getByProviderInvoiceId(
+          scope,
+          provider,
+          verified.providerInvoiceId,
+        );
+        const inserted = await webhookEventsRepository.insertIfAbsent(scope, {
+          provider,
+          accountRef,
+          eventId: verified.eventId,
+          storeId: attempt?.storeId ?? null,
+          eventType: verified.type,
+          payloadDigest: verified.payloadDigest,
+        });
+        if (inserted.duplicate) return 'duplicate' as const;
+        if (!attempt) {
+          await webhookEventsRepository.markProcessed(
+            scope,
+            inserted.row.id,
+            'no matching payment attempt',
+          );
+          return 'unmatched' as const;
+        }
+
+        const expected = parseStoredAssetAmount(
+          attempt.asset,
+          attempt.network,
+          attempt.expectedAmount,
+        );
+        const decision = decideSettlement(
+          {
+            status: attempt.status,
+            expectedAmountBaseUnits: expected.amountBaseUnits,
+            asset: attempt.asset,
+            network: attempt.network,
+          },
+          {
+            state: verified.state,
+            received: verified.received
+              ? {
+                  amountBaseUnits: verified.received.amountBaseUnits,
+                  asset: verified.received.asset,
+                  network: verified.received.network,
+                }
+              : undefined,
+          },
+        );
+
+        if (decision.paymentStatus !== attempt.status) {
+          await paymentAttemptsRepository.transition(
+            scope,
+            attempt.storeId,
+            attempt.id,
+            decision.paymentStatus,
+            {
+              settledAmount:
+                decision.paymentStatus === 'settled' && verified.received
+                  ? formatStoredAssetAmount(verified.received)
+                  : undefined,
+            },
+          );
+        }
+        if (decision.orderStatus) {
+          await ordersRepository.transition(
+            scope,
+            attempt.orderId,
+            decision.orderStatus,
+            {},
+            attempt.storeId,
+          );
+        }
+        await webhookEventsRepository.markProcessed(scope, inserted.row.id, null);
+        return decision.reason;
+      });
+
+      request.log.info(
+        { provider, accountRef, eventId: verified.eventId, outcome },
+        'webhook processed',
+      );
+      return reply.status(200).send({ received: true });
+    },
+  );
 };
