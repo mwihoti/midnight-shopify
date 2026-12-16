@@ -1,0 +1,85 @@
+/**
+ * Environment -> payment adapter, the one `resolvePaymentAdapter()` call site in the API (M3
+ * design, docs/M3_DESIGN.md), mirroring `apps/api/src/storage.ts`'s `resolveApiStorage` shape:
+ *
+ * 1. **Never throws.** A misconfigured provider becomes `{ configured: false, reason }` naming the
+ *    unset variable, exactly like `ApiStorage`'s `UnconfiguredStorage` - only the dependent route
+ *    (checkout / webhook / reconciliation) answers `503`, never a boot-time failure.
+ * 2. **`fake` needs no `payment_accounts` row** (`payment_attempts.payment_account_id` is "null
+ *    only for the labelled fake simulation adapter, which has no merchant account" -
+ *    `packages/db/src/schema/commerce.ts`); every other provider does, resolved by the caller via
+ *    `paymentAccountsRepository.getActiveForProviderService` and passed in as `account`.
+ * 3. **`hushh` is multi-tenant by construction** (`createHushhAdapter`'s own `HushhAccountResolver`
+ *    abstraction, ADR-0009): one adapter instance serves every store's Hushh account, resolved per
+ *    call by `accountRef`. `createDbHushhAccountResolver` is the DB-backed resolver ADR-0009
+ *    flagged as M3 follow-up work - it reads `payment_accounts.settlement_config`, never a secret.
+ * 4. **`request-network` / `onchain-watcher` are single-account adapters**: one instance is built
+ *    per resolved `payment_accounts` row, with that account's unsealed secret and settlement
+ *    config baked in at construction (see each adapter's own file header).
+ *
+ * OWNER-BLOCKED (docs/M3_REPORT.md): `request-network`, `onchain-watcher` and `hushh` have never
+ * been exercised against a live API / RPC / indexer in this environment - see each adapter's file
+ * header and ADR-0007 / ADR-0009's "Required confirmations".
+ */
+import type { ApiEnv } from '@veilcommerce/config';
+import {
+  type DbHandle,
+  type PaymentAccountRow,
+  paymentAccountsRepository,
+  withServiceScope,
+} from '@veilcommerce/db';
+import {
+  createFakeAdapter,
+  createOnchainWatcherAdapter,
+  createRequestNetworkAdapter,
+  fetchRequestNetworkTransport,
+  type PaymentAdapter,
+  type PaymentProviderId,
+} from '@veilcommerce/payments';
+import {
+  createHushhAdapter,
+  createIndexerStateReader,
+  HushhLedgerReader,
+  hushhNetworkFromEnv,
+  type HushhAccountConfig,
+  type HushhAccountResolver,
+} from '@veilcommerce/payments-hushh/server';
+import {
+  AppError,
+  hushhSettlementConfigSchema,
+  onchainWatcherSettlementConfigSchema,
+  openSecret,
+  requestNetworkSettlementConfigSchema,
+} from '@veilcommerce/shared';
+
+import { createJsonRpcTransferSource } from './onchain-watcher-rpc.js';
+
+export interface ConfiguredPaymentAdapter {
+  readonly configured: true;
+  readonly adapter: PaymentAdapter;
+}
+
+export interface UnconfiguredPaymentAdapter {
+  readonly configured: false;
+  readonly provider: PaymentProviderId;
+  /** Non-secret explanation naming the variable(s) to set. Never a key, URL or token. */
+  readonly reason: string;
+}
+
+export type ApiPaymentAdapter = ConfiguredPaymentAdapter | UnconfiguredPaymentAdapter;
+
+function unconfigured(provider: PaymentProviderId, reason: string): UnconfiguredPaymentAdapter {
+  return { configured: false, provider, reason };
+}
+
+function configured(adapter: PaymentAdapter): ConfiguredPaymentAdapter {
+  return { configured: true, adapter };
+}
+
+/** `503 UPSTREAM_UNAVAILABLE` naming the configuration, mirroring `storageUnavailable`. */
+export function paymentAdapterUnavailable(result: UnconfiguredPaymentAdapter): AppError {
+  return new AppError(
+    'UPSTREAM_UNAVAILABLE',
+    `payment provider "${result.provider}" is not configured: ${result.reason}`,
+    { details: { reason: 'payment_adapter_not_configured', provider: result.provider } },
+  );
