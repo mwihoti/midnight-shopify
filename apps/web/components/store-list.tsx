@@ -16,6 +16,7 @@ import {
 import Link from 'next/link';
 
 import { StoreStatusPill } from '@/components/store-status-pill';
+import { merchantOrdersPath } from '@/lib/orders/routes';
 import { storePath } from '@/lib/site';
 import { currencyLabel } from '@/lib/stores/currencies';
 import { NEW_STORE_PATH, storeSettingsPath } from '@/lib/stores/routes';
@@ -69,6 +70,9 @@ export function StoreList({ stores }: StoreListProps) {
               <div className="flex justify-end gap-2">
                 <Button asChild variant="outline" size="sm">
                   <Link href={storeSettingsPath(store.id)}>Settings</Link>
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link href={merchantOrdersPath(store.id)}>Orders</Link>
                 </Button>
                 {isPublished(store) ? (
                   <Button asChild variant="ghost" size="sm">
