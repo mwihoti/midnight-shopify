@@ -449,6 +449,9 @@ importers:
       '@veilcommerce/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@veilcommerce/email':
+        specifier: workspace:*
+        version: link:../../packages/email
       '@veilcommerce/payments':
         specifier: workspace:*
         version: link:../../packages/payments
