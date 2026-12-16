@@ -139,3 +139,74 @@ export function createOnchainWatcherAdapter(options: OnchainWatcherAdapterOption
       'VALIDATION_FAILED',
       'createOnchainWatcherAdapter: at least two independent rpcSources are required (ADR-0007)',
     );
+  }
+  const confirmationsRequired = options.confirmations ?? 2;
+  const clock = options.clock ?? (() => new Date());
+  const randomSalt =
+    options.randomSaltBaseUnits ?? (() => Math.floor(Math.random() * DEFAULT_SALT_RANGE));
+  const accountRef = options.accountRef;
+
+  function assertAccount(calledWith: string): void {
+    if (calledWith !== accountRef) {
+      throw new AppError('NOT_FOUND', 'this adapter instance is not scoped to the given account');
+    }
+  }
+
+  async function createInvoice(input: InvoiceInput, _idempotencyKey: string): Promise<Invoice> {
+    assertAccount(input.accountRef);
+    if (input.expected.asset.toUpperCase() !== 'USDC') {
+      throw new AppError('VALIDATION_FAILED', 'onchain-watcher settles USDC only in M3', {
+        details: { field: 'expected.asset' },
+      });
+    }
+    if (input.expected.network !== ONCHAIN_WATCHER_BASE_SEPOLIA_NETWORK) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        `expected.network must be "${ONCHAIN_WATCHER_BASE_SEPOLIA_NETWORK}"`,
+        { details: { field: 'expected.network' } },
+      );
+    }
+    const salted = input.expected.amountBaseUnits + BigInt(Math.max(0, Math.floor(randomSalt())));
+    const now = clock();
+    const token: OnchainInvoiceToken = {
+      v: 1,
+      accountRef,
+      payeeAddress: options.payeeAddress,
+      token: 'USDC',
+      amountBaseUnits: salted.toString(),
+      decimals: input.expected.decimals,
+      expiresAt: input.expiresAt.toISOString(),
+      createdAt: now.toISOString(),
+    };
+    const providerInvoiceId = encodeInvoiceId(token);
+    const expected: AssetAmount = { ...input.expected, amountBaseUnits: salted };
+    return {
+      provider: 'onchain-watcher',
+      accountRef,
+      providerInvoiceId,
+      paymentAttemptId: input.paymentAttemptId,
+      expected,
+      expiresAt: input.expiresAt,
+      payTo: {
+        address: options.payeeAddress,
+        asset: 'USDC',
+        network: ONCHAIN_WATCHER_BASE_SEPOLIA_NETWORK,
+        amountBaseUnits: salted,
+      },
+      state: 'created',
+      createdAt: now,
+      payInstructions: {
+        address: options.payeeAddress,
+        asset: 'USDC',
+        network: ONCHAIN_WATCHER_BASE_SEPOLIA_NETWORK,
+        amountBaseUnits: salted.toString(),
+        note: 'Send EXACTLY this amount of USDC to this address on Base Sepolia. A different amount cannot be matched to this order and will require manual support.',
+      },
+    };
+  }
+
+  async function verifyWebhook(): Promise<VerifiedEvent> {
+    throw new AppError(
+      'PAYMENT_WEBHOOKS_UNSUPPORTED',
+      'onchain-watcher has no provider webhooks; settlement is discovered by polling getInvoice',
+    );
