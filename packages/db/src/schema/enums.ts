@@ -7,6 +7,7 @@ import {
   CREDENTIAL_STATES,
   MEMBERSHIP_ROLES,
   ORDER_STATES,
+  PAYMENT_PROVIDER_IDS,
   PAYMENT_STATES,
   REFUND_STATES,
   STORE_STATUSES,
@@ -39,9 +40,15 @@ export const ASSET_STATES = ['pending', 'verified', 'quarantined'] as const;
  * `fake` is the visibly labelled SIMULATION adapter (M3); never enabled in production.
  * `hushh` is "Pay with Hushh - NIGHT on Midnight testnet" (`@veilcommerce/payments-hushh`,
  * `drizzle/0004_hushh_provider.sql`): test networks only, a CHECK on `payment_attempts` refuses a
- * `network` containing `mainnet` for this provider.
+ * `network` containing `mainnet` for this provider. `request-network` and `onchain-watcher` are
+ * the M3 USDC sandbox adapters (ADR-0007, `drizzle/0007_request_network_provider.sql`); `coinbase`
+ * is parked (ADR-0007 decision 4), declared but not implemented by `@veilcommerce/payments`.
+ *
+ * Imported from `@veilcommerce/shared` rather than declared here, unlike `PAYMENT_PROVIDERS` in
+ * `@veilcommerce/config` (which has no workspace dependencies by design and keeps its own literal
+ * copy instead; `packages/db/src/schema/enums.test.ts` pins the two equal).
  */
-export const PAYMENT_PROVIDER_KINDS = ['fake', 'coinbase', 'btcpay', 'hushh'] as const;
+export const PAYMENT_PROVIDER_KINDS = PAYMENT_PROVIDER_IDS;
 export const PAYMENT_ACCOUNT_STATUSES = ['pending', 'active', 'disabled'] as const;
 export const ENTITLEMENT_STATES = ['active', 'revoked'] as const;
 export const OUTBOX_STATUSES = ['pending', 'processing', 'succeeded', 'failed', 'dead'] as const;
