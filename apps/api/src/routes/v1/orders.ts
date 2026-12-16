@@ -124,7 +124,11 @@ export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
         return { order, attempt, downloads };
       });
       if (!found) throw orderNotFound();
-      return { order: toOrderDto(found.order), paymentAttempt: toPaymentAttemptDto(found.attempt) };
+      return {
+        order: toOrderDto(found.order),
+        paymentAttempt: toPaymentAttemptDto(found.attempt),
+        downloads: found.downloads,
+      };
     },
   );
 
