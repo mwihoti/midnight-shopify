@@ -65,6 +65,19 @@ const orderListQuerySchema = z.object({
   ...paginationQueryShape,
 });
 
+/** Integer asset base units, decimal digits only - same convention as `AssetAmountDto.amountBaseUnits`. */
+const assetBaseUnitsSchema = z.string().regex(/^\d+$/).min(1).max(64);
+
+const exceptionBodySchema = z.discriminatedUnion('decision', [
+  z.object({ decision: z.literal('confirm_paid'), settledAmount: assetBaseUnitsSchema }),
+  z.object({ decision: z.literal('cancel') }),
+]);
+
+const refundBodySchema = z.object({
+  action: z.enum(['request', 'confirm', 'reject']),
+  note: z.string().trim().min(1).max(2000).optional(),
+});
+
 /** Same body for a missing order, another tenant's order and an order RLS hides. */
 export function orderNotFound(): AppError {
   return new AppError('NOT_FOUND', 'order not found');
