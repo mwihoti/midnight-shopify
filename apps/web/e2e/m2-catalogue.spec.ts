@@ -362,10 +362,11 @@ test.describe('M2 gate (upload a PDF, publish, a buyer cannot reach the bytes)',
         expect(cookieValue).not.toContain('1250');
         expect(cookieValue.toLowerCase()).not.toContain('price');
 
-        // Checkout is M3: the control exists, is disabled and says why.
+        // Checkout is M3: a priced cart gets a working link to the checkout page.
         const checkout = buyer.getByTestId('checkout-button');
-        await expect(checkout).toBeDisabled();
-        await expect(checkout).toHaveText('Checkout — not available yet');
+        await expect(checkout).toBeEnabled();
+        await expect(checkout).toHaveText('Checkout');
+        await expect(checkout).toHaveAttribute('href', `/s/${store.slug}/checkout`);
 
         // The cart page is no download route either.
         const cartHtml = await buyer.content();
