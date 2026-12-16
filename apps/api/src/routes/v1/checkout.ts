@@ -339,6 +339,7 @@ export const checkoutRoutes: FastifyPluginAsyncZod = async (app) => {
       return reply.status(201).send({
         order: toOrderDto(created.order),
         paymentAttempt: toPaymentAttemptDto(created.attempt),
+        downloads: [],
       });
     },
   );
