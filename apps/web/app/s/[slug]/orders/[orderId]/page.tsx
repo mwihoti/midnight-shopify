@@ -82,6 +82,7 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
   }
   const { order, paymentAttempt, downloads } = result.data;
   const isPending = order.status === 'pending_payment';
+  const isPaidNotYetFulfilled = order.status === 'paid';
   const isSimulated = paymentAttempt.provider === 'fake';
 
   return (
