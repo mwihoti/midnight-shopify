@@ -13,15 +13,21 @@
  * - Every webhook is authenticated against the merchant account scope (`accountRef`) and must
  *   surface a durable `eventId` so duplicates can be rejected at the database level.
  */
-import type { PaymentState } from '@veilcommerce/shared';
+import type { PaymentProviderIdLiteral, PaymentState } from '@veilcommerce/shared';
 
 /**
  * Identifier of a supported provider implementation. `fake` is a SIMULATION for tests only.
  * `hushh` is "Pay with Hushh - NIGHT on Midnight testnet" (`@veilcommerce/payments-hushh`): a
  * chain-watched, non-custodial adapter for the Midnight test networks; NIGHT there has no monetary
- * value and the adapter refuses any network id containing `mainnet`.
+ * value and the adapter refuses any network id containing `mainnet`. `request-network` and
+ * `onchain-watcher` are the M3 USDC sandbox adapters (ADR-0007); `coinbase` is parked (ADR-0007
+ * decision 4), declared in the shared enum but not implemented by this package.
+ *
+ * Re-exported from `@veilcommerce/shared` (this package already depends on it for
+ * {@link PaymentState}) rather than hand-declared, so the two can never drift; see
+ * `packages/db/src/schema/enums.ts` for the same collapse on the database side.
  */
-export type PaymentProviderId = 'fake' | 'coinbase' | 'btcpay' | 'hushh';
+export type PaymentProviderId = PaymentProviderIdLiteral;
 
 /** Exact token/network amount. `amountBaseUnits` is in the asset's base units (e.g. 6 dp for USDC). */
 export interface AssetAmount {
@@ -171,8 +177,12 @@ export interface PaymentAdapter {
 
 /** Marker so callers can discover adapters at runtime without importing implementations. */
 export const PAYMENT_ADAPTER_IMPLEMENTATION_STATUS = {
-  fake: 'planned (M3, SIMULATION)',
-  coinbase: 'planned (M3, pending provider access decision)',
+  fake: 'implemented (SIMULATION, @veilcommerce/payments fake.ts) - deterministic, tests and local demos only',
+  'request-network':
+    'implemented (@veilcommerce/payments request-network.ts) against the documented Request Network API, Sepolia sandbox; never exercised against the live API (ADR-0007 owner confirmations pending)',
+  'onchain-watcher':
+    'implemented (@veilcommerce/payments onchain-watcher.ts) - exact-amount USDC transfer watcher over two independent RPC sources, Base Sepolia sandbox; never exercised against a live RPC endpoint',
+  coinbase: 'planned (parked, not rejected: ADR-0007 decision 4 - revisit if a US/SG entity forms)',
   btcpay: 'planned (P1)',
   hushh:
     'implemented for Midnight testnets (localnet/preprod) in @veilcommerce/payments-hushh - chain-watched, no webhooks',
