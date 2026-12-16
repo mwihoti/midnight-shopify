@@ -19,6 +19,7 @@ import {
   pgTable,
   text,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -70,6 +71,16 @@ export const paymentAccounts = pgTable(
     unique('payment_accounts_provider_external_ref_unique').on(t.provider, t.externalAccountRef),
     unique('payment_accounts_id_store_id_unique').on(t.id, t.storeId),
     index('payment_accounts_store_id_provider_idx').on(t.storeId, t.provider),
+    /**
+     * At most one ACTIVE account per (store, provider) (M3 design): a merchant must disable the
+     * old account before activating a new one for the same provider, so checkout's provider
+     * resolution is never ambiguous. `pending`/`disabled` rows are unconstrained - only `active`
+     * is exclusive. Enforced here rather than only in the repository because the repository's
+     * check-then-insert has a race window; the index is the actual guarantee.
+     */
+    uniqueIndex('payment_accounts_store_id_provider_active_unique')
+      .on(t.storeId, t.provider)
+      .where(sql`${t.status} = 'active'`),
   ],
 );
 
