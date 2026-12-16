@@ -41,3 +41,46 @@ code was written (`packages/db/src/schema/fulfillment.ts`, `ops.ts`, `commerce.t
 (`@veilcommerce/email`'s HTTP/Resend-shaped adapter) is built fully and correctly against the
 documented API, but has never been exercised against a live key (OWNER-BLOCKED: no sandbox
 `EMAIL_API_KEY`). `fake` is the only adapter this environment can run end to end, and it is what
+proves the gate, exactly like `docs/M3_DESIGN.md §1`'s `fake` payment adapter.
+
+## 2. Entitlements: created once, where settlement is decided
+
+An order becomes `paid` in exactly three call sites: webhook ingress
+(`routes/v1/webhooks.ts`), the worker's reconciliation sweep
+(`reconcile/payment-sweep.ts`), and the new merchant exception-resolution route (§6). All three
+now call one function, `fulfillmentRepository.fulfillOrder(scope, storeId, orderId)`
+(`packages/db/src/repositories/fulfillment.ts`), immediately after the order transitions to
+`paid`, inside the SAME transaction:
+
+1. Load `order_items` for the order.
+2. For each item, insert one `entitlements` row per unit of `quantity` (`sequenceNo` 1..quantity),
+   `ownerBinding = order.customerEmailHash` (the HMAC already computed at checkout for "find my
+   orders" - reusing it means no second HMAC key and no second touch of the plaintext e-mail at
+   settlement time). Insert uses `onConflictDoNothing` on
+   `entitlements_order_item_id_sequence_no_unique`, so a second call (a duplicate webhook that
+   slipped past `webhook_events` dedupe through a different code path, or the reconciliation sweep
+   racing the webhook, or an operator clicking "confirm paid" twice) mints nothing extra - the
+   unique constraint is the actual guarantee, not the caller's care (same philosophy as
+   `payment_accounts_store_id_provider_active_unique` in M3).
+3. Writes two `outbox_jobs` rows with deterministic dedupe keys -
+   `deliver_order/<orderId>` and `send_order_email/<orderId>/receipt` - via
+   `outboxRepository.enqueue`, which also uses `onConflictDoNothing` on
+   `outbox_jobs_dedupe_key_unique`. Same property: calling `fulfillOrder` twice enqueues nothing
+   twice.
+
+This is the gate's "delivers once logically": the ONCE is enforced by two unique indexes, not by
+auditing every call site to agree never to call the function twice.
+
+## 3. Outbox: a real Drizzle repository, not the M0 simulation
+
+`packages/db/src/repositories/outbox.ts` exports `outboxRepository`:
+
+- `enqueue(scope, input)` - insert, `onConflictDoNothing` on `dedupeKey` (§2).
+- `fetchDue(scope, { now, limit })` - `SELECT id FROM outbox_jobs WHERE status='pending' AND
+next_attempt_at <= now ORDER BY next_attempt_at, id LIMIT $limit FOR UPDATE SKIP LOCKED`, then an
+  `UPDATE ... SET status='processing', locked_at=now, locked_by=$workerId WHERE id = ANY($ids)`,
+  then a final `SELECT` of those rows - three statements in the one transaction the service scope
+  already opened, so two poller instances (or a future horizontally-scaled worker) can never claim
+  the same row. Built entirely with drizzle's typed query builder (`.for('update', { skipLocked:
+true })`, `inArray`) - no raw `sql` template touches a column or a `Date`, the exact bug class
+  `docs/M3_DESIGN.md §10` deviations 2-4 found three times.
