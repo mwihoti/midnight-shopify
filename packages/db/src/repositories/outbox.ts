@@ -100,3 +100,37 @@ async function markParked(
     .set({
       status: 'dead',
       attempts: sql`${outboxJobs.attempts} + 1`,
+      lastError: input.error,
+      completedAt: new Date(),
+    })
+    .where(eq(outboxJobs.id, id));
+}
+
+/** The job itself finished successfully (called by the processor, not the poller - docs/M4_DESIGN.md §3). */
+async function markSucceeded(scope: ServiceScope, id: string): Promise<void> {
+  await scope.tx
+    .update(outboxJobs)
+    .set({ status: 'succeeded', completedAt: new Date(), lastError: null })
+    .where(eq(outboxJobs.id, id));
+}
+
+/** The job exhausted BullMQ's own retry attempts (called from the `Worker`'s `'failed'` handler). */
+async function markFailed(
+  scope: ServiceScope,
+  id: string,
+  input: { error: string },
+): Promise<void> {
+  await scope.tx
+    .update(outboxJobs)
+    .set({ status: 'failed', completedAt: new Date(), lastError: input.error })
+    .where(eq(outboxJobs.id, id));
+}
+
+export const outboxRepository = {
+  enqueue,
+  fetchDue,
+  markRetry,
+  markParked,
+  markSucceeded,
+  markFailed,
+} as const;
