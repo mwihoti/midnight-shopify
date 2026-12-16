@@ -22,7 +22,7 @@ import {
 import Link from 'next/link';
 
 import { removeCartLineAction, updateCartLineAction } from '@/app/s/[slug]/cart/actions';
-import { NotImplementedBadge } from '@/components/labels';
+import { checkoutPath } from '@/lib/checkout/routes';
 import { storePath } from '@/lib/site';
 
 export interface StorefrontCartProps {
@@ -52,8 +52,9 @@ export interface StorefrontCartProps {
  * and a cookie cannot be set while a page renders. Two forms per row, side by side, because a form
  * cannot be nested in another.
  *
- * "Checkout" is deliberately inert: M3 owns payment, so the control is a disabled button carrying a
- * `NotImplementedBadge` rather than a link that would 404 or, worse, look like it took an order.
+ * "Checkout" links to `/s/[slug]/checkout` (M3), disabled only while the cart cannot be priced
+ * (`quote === null`): a cart the server refuses to cost cannot be checked out either, and the
+ * checkout page would have nothing to show.
  */
 /** One rendered row. `null` prices mean "the server would not price this cart". */
 interface CartRow {
@@ -201,12 +202,9 @@ export function StorefrontCart({ storeSlug, quote, lines, quoteError }: Storefro
 
       <Card data-slot="cart-checkout">
         <CardHeader>
-          <div className="flex flex-wrap items-center gap-2">
-            <CardTitle as="h2" className="text-lg">
-              Checkout
-            </CardTitle>
-            <NotImplementedBadge milestone="M3" />
-          </div>
+          <CardTitle as="h2" className="text-lg">
+            Checkout
+          </CardTitle>
           <CardDescription>
             Payment, orders and delivery are not built yet. Nothing on this page can take money, and
             no file is downloadable from a storefront in this milestone.
