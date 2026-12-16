@@ -41,3 +41,46 @@ import {
   runMigrations,
   withServiceScope,
   withStoreScope,
+} from '@veilcommerce/db';
+import { createFakeEmailAdapter, type EmailMessage } from '@veilcommerce/email';
+import { hmacHex, sealSecret } from '@veilcommerce/shared';
+import { config as loadDotenv, parse as parseDotenv } from 'dotenv';
+import postgres from 'postgres';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { type DeliveryJobDeps, processDeliverOrder, processSendOrderEmail } from './delivery.js';
+
+loadDotenv({ path: resolve(import.meta.dirname, '../../../../.env'), quiet: true });
+
+function testEnv(overrides: Record<string, string> = {}): ApiEnv {
+  const examplePath = resolve(import.meta.dirname, '../../../../.env.example');
+  const parsed = parseDotenv(readFileSync(examplePath, 'utf8'));
+  return loadApiEnv({ ...parsed, NODE_ENV: 'test', LOG_LEVEL: 'silent', ...overrides });
+}
+
+const DEFAULT_LOCAL_DATABASE_URL =
+  'postgres://veilcommerce:veilcommerce@localhost:5432/veilcommerce';
+
+const adminUrl =
+  process.env.DATABASE_URL && process.env.DATABASE_URL.length > 0
+    ? process.env.DATABASE_URL
+    : DEFAULT_LOCAL_DATABASE_URL;
+
+if (/neon\.tech|vercel|supabase\.co/i.test(adminUrl)) {
+  throw new Error(
+    '[apps/worker delivery.integration.test] DATABASE_URL points at a hosted Postgres; integration tests only run against the local Docker service.',
+  );
+}
+
+const required =
+  process.env.CI !== undefined && !['', '0', 'false'].includes(process.env.CI.toLowerCase());
+
+async function probe(url: string): Promise<boolean> {
+  const client = postgres(url, { max: 1, connect_timeout: 3, onnotice: () => {} });
+  try {
+    await Promise.race([
+      client`select 1`,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
+    ]);
+    return true;
+  } catch (error) {
