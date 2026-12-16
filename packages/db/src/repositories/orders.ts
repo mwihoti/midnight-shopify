@@ -19,7 +19,13 @@
  * `orders.refund_status` (`canTransitionRefund`), both from `@veilcommerce/shared` (M4 design,
  * docs/M4_DESIGN.md §6).
  */
-import { AppError, type OrderState, canTransitionOrder } from '@veilcommerce/shared';
+import {
+  AppError,
+  type OrderState,
+  type RefundState,
+  canTransitionOrder,
+  canTransitionRefund,
+} from '@veilcommerce/shared';
 import { type SQL, and, asc, desc, eq, getTableColumns, lt, sql } from 'drizzle-orm';
 
 import type { ServiceScope, StoreScope } from '../client.js';
