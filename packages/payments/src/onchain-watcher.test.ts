@@ -45,3 +45,49 @@ describe('createOnchainWatcherAdapter', () => {
         payeeAddress: '0xpayee',
         rpcSources: [source('a', null)],
       }),
+    ).toThrow(/two independent/);
+  });
+
+  it('salts the requested amount and returns it as payTo/expected', async () => {
+    const adapter = createOnchainWatcherAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      rpcSources: [source('a', null), source('b', null)],
+      randomSaltBaseUnits: () => 7,
+    });
+    const invoice = await adapter.createInvoice(invoiceInput(), 'idem-1');
+    expect(invoice.expected.amountBaseUnits).toBe(10_000_007n);
+    expect(invoice.payTo?.amountBaseUnits).toBe(10_000_007n);
+    expect(invoice.payTo?.address).toBe('0xpayee');
+  });
+
+  it('always rejects verifyWebhook: no provider webhooks exist', async () => {
+    const adapter = createOnchainWatcherAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      rpcSources: [source('a', null), source('b', null)],
+    });
+    await expect(adapter.verifyWebhook(new Uint8Array(), {}, ACCOUNT_REF)).rejects.toMatchObject({
+      code: 'PAYMENT_WEBHOOKS_UNSUPPORTED',
+    });
+  });
+
+  it('getInvoice stays pending when only ONE of two sources sees the transfer', async () => {
+    const observation: OnchainTransferObservation = {
+      txHash: '0xabc',
+      confirmations: 5,
+      occurredAt: new Date('2026-01-01T00:05:00Z'),
+    };
+    const adapter = createOnchainWatcherAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      rpcSources: [source('a', observation), source('b', null)],
+      randomSaltBaseUnits: () => 0,
+      clock: () => new Date('2026-01-01T00:10:00Z'),
+    });
+    const invoice = await adapter.createInvoice(
+      invoiceInput({ expiresAt: new Date('2027-01-01T00:00:00Z') }),
+      'idem-2',
+    );
+    const status = await adapter.getInvoice(ACCOUNT_REF, invoice.providerInvoiceId);
+    expect(status.state).toBe('pending');
