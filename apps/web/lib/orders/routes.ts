@@ -62,3 +62,92 @@ export function parseOrderIdParam(value: string | undefined): string | undefined
   const parsed = uuidSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }
+
+// ---------------------------------------------------------------------------
+// Order detail page (M4 design §8): exception resolution and refund actions.
+// ---------------------------------------------------------------------------
+
+export type OrderDetailErrorCode =
+  'forbidden' | 'not_found' | 'conflict' | 'invalid_amount' | 'failed';
+
+export interface OrderDetailFlags {
+  saved?: boolean | undefined;
+  error?: OrderDetailErrorCode | undefined;
+}
+
+/** Every flag resolved, as the order detail page consumes them. */
+export interface ParsedOrderDetailFlags {
+  saved: boolean;
+  error: OrderDetailErrorCode | undefined;
+}
+
+const ORDER_DETAIL_ERROR_CODES: ReadonlySet<string> = new Set<OrderDetailErrorCode>([
+  'forbidden',
+  'not_found',
+  'conflict',
+  'invalid_amount',
+  'failed',
+]);
+
+/** Human text for `?error=<code>` after an exception/refund action failed (shown in an Alert). */
+export const ORDER_DETAIL_ERROR_MESSAGES: Readonly<Record<OrderDetailErrorCode, string>> = {
+  forbidden:
+    'Only an owner or admin (manager) of the organisation can do that. Your role is member.',
+  not_found: 'This order is no longer visible to you.',
+  conflict:
+    'This order is no longer in a state that allows that action. Reload the page and try again.',
+  invalid_amount:
+    'Enter the settled amount as digits only (no decimal point or currency symbol) — the integer base units you verified were received.',
+  failed: 'The change could not be saved. Try again shortly.',
+};
+
+/** `/dashboard/<storeId>/orders/<orderId>` with optional one-shot flags. */
+export function orderDetailPath(
+  storeId: string,
+  orderId: string,
+  flags: OrderDetailFlags = {},
+): string {
+  const query = new URLSearchParams();
+  if (flags.saved) query.set('saved', '1');
+  if (flags.error !== undefined) query.set('error', flags.error);
+  const encoded = query.toString();
+  const base = `/dashboard/${encodeURIComponent(storeId)}/orders/${encodeURIComponent(orderId)}`;
+  return encoded === '' ? base : `${base}?${encoded}`;
+}
+
+/** Read the order detail banners from `searchParams`; unknown error codes are ignored. */
+export function parseOrderDetailFlags(searchParams: SearchParams): ParsedOrderDetailFlags {
+  const error = first(searchParams['error']);
+  return {
+    saved: first(searchParams['saved']) === '1',
+    error:
+      error !== undefined && ORDER_DETAIL_ERROR_CODES.has(error)
+        ? (error as OrderDetailErrorCode)
+        : undefined,
+  };
+}
+
+/** Map an API failure of an exception/refund action to the flag the redirect carries. */
+export function orderDetailErrorForStatus(status: number): OrderDetailErrorCode {
+  switch (status) {
+    case 403:
+      return 'forbidden';
+    case 404:
+      return 'not_found';
+    case 409:
+      return 'conflict';
+    default:
+      return 'failed';
+  }
+}
+
+/**
+ * Integer asset base units, digits only — the same shape the "confirm paid" form asks the
+ * merchant to type (and the API's own `assetBaseUnitsSchema` in `apps/api/src/routes/v1/orders.ts`
+ * validates server-side regardless). `undefined` for anything else, including a leading/trailing
+ * sign, a decimal point, or whitespace that was not trimmed.
+ */
+export function parseSettledAmountInput(value: string): string | undefined {
+  const trimmed = value.trim();
+  return /^\d{1,64}$/.test(trimmed) ? trimmed : undefined;
+}
