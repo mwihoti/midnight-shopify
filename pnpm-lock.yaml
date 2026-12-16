@@ -230,6 +230,18 @@ importers:
       '@fastify/under-pressure':
         specifier: 9.2.2
         version: 9.2.2
+      '@midnight-ntwrk/compact-runtime':
+        specifier: 0.21.0
+        version: 0.21.0
+      '@midnightntwrk/midnight-js-contracts':
+        specifier: 5.0.2
+        version: 5.0.2
+      '@midnightntwrk/midnight-js-indexer-public-data-provider':
+        specifier: 5.0.2
+        version: 5.0.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@noble/hashes':
+        specifier: 2.5.0
+        version: 2.5.0
       '@veilcommerce/commerce':
         specifier: workspace:*
         version: link:../../packages/commerce
@@ -242,6 +254,9 @@ importers:
       '@veilcommerce/payments':
         specifier: workspace:*
         version: link:../../packages/payments
+      '@veilcommerce/payments-hushh':
+        specifier: workspace:*
+        version: link:../../packages/payments-hushh
       '@veilcommerce/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -275,6 +290,9 @@ importers:
       tsx:
         specifier: 4.23.15
         version: 4.23.15
+      tweetnacl:
+        specifier: 1.0.3
+        version: 1.0.3
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -422,6 +440,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@veilcommerce/commerce':
+        specifier: workspace:*
+        version: link:../../packages/commerce
       '@veilcommerce/config':
         specifier: workspace:*
         version: link:../../packages/config
