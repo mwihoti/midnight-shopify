@@ -31,11 +31,16 @@ import type {
   StoreWithRole,
 } from '@veilcommerce/db';
 import {
+  type AssetAmountDto,
   type AuthUserDto,
   type CartQuoteDto,
   type MeDto,
   membershipRoleSchema,
+  type MerchantOrderDto,
+  type OrderDto,
   type OrgSummaryDto,
+  type PaymentAccountDto,
+  type PaymentAttemptDto,
   type ProductAssetDto,
   type ProductAssetListDto,
   productAssetStateSchema,
