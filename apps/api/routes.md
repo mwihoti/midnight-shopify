@@ -302,13 +302,55 @@ needs no `Origin`; every other mutating route does.
 
 ### M3 checkout, payment-accounts, orders and webhooks (implemented; `docs/M3_DESIGN.md`)
 
-The scope already replaces Fastify's JSON parser with a Buffer parser (`request.rawBody`, 512 KiB
-limit) so signatures are verified on the exact bytes the provider sent (plan section 6, step 3).
-The M3 handler must: resolve `(provider, accountRef)` to a payment account; call
-`adapter.verifyWebhook(rawBody, headers, accountRef)`; insert the event id into `webhook_events`
-(unique `provider, account, event_id`) before acknowledging; treat duplicates as no-ops; never
-fulfil from a redirect or an unverified event. Where the webhook ingress is hosted (the Vercel
-function, which preserves the raw body, or next to the worker) is an M3 decision (ADR-0010).
+| Method | Path                                         | Auth                              | Body / params                                                                                                                          | Success                                                                          | Errors                                                                                                                                                                                                                                                                                       |
+| ------ | -------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/v1/public/stores/:slug/checkout`           | none                              | `checkoutBodySchema`: `{ storeSlug, lines: [{productSlug, quantity}], customerEmail, provider, returnUrl, cancelUrl, idempotencyKey }` | 201 `CheckoutResultDto = { order: OrderDto, paymentAttempt: PaymentAttemptDto }` | 400 VALIDATION_FAILED (`storeSlug` mismatch, or the same cart-quote failure mapping); 404 (unknown/draft/archived product line, unknown store); 409 IDEMPOTENCY_CONFLICT (same key, different provider); 503 UPSTREAM_UNAVAILABLE (no active payment account, or the adapter itself refuses) |
+| GET    | `/v1/public/stores/:slug/orders/:orderId`    | none                              | none                                                                                                                                   | 200 `CheckoutResultDto` (MOST RECENT attempt)                                    | 404 (unknown order; byte-identical to the merchant-side 404)                                                                                                                                                                                                                                 |
+| GET    | `/v1/stores/:id/orders`                      | cookie                            | `?status&limit&cursor`                                                                                                                 | 200 `{ items: MerchantOrderDto[], nextCursor }`                                  | 401; 404                                                                                                                                                                                                                                                                                     |
+| GET    | `/v1/stores/:id/orders/:orderId`             | cookie                            | none                                                                                                                                   | 200 `MerchantOrderDto`                                                           | 401; 404                                                                                                                                                                                                                                                                                     |
+| POST   | `/v1/stores/:id/payment-accounts`            | cookie                            | `createPaymentAccountBodySchema`: `{ provider, externalAccountRef, secret?, settlementConfig? }`                                       | 201 `PaymentAccountDto`                                                          | 400; 401; 403 (role); 404; 409 CONFLICT (active duplicate)                                                                                                                                                                                                                                   |
+| GET    | `/v1/stores/:id/payment-accounts`            | cookie                            | none                                                                                                                                   | 200 `{ items: PaymentAccountDto[] }`                                             | 401; 404                                                                                                                                                                                                                                                                                     |
+| PATCH  | `/v1/stores/:id/payment-accounts/:accountId` | cookie                            | `updatePaymentAccountBodySchema`: partial, at least one field                                                                          | 200 `PaymentAccountDto`                                                          | 400; 401; 403; 404; 409                                                                                                                                                                                                                                                                      |
+| POST   | `/v1/webhooks/:provider/:accountRef`         | none (provider signature instead) | raw bytes, provider-specific signature header(s)                                                                                       | 200 `{ received: true }`                                                         | 401 WEBHOOK_SIGNATURE_INVALID; 405 PAYMENT_WEBHOOKS_UNSUPPORTED (chain-watched adapters: `onchain-watcher`, `hushh`); 404 (unknown `(provider, accountRef)`); 503                                                                                                                            |
+
+`CheckoutResultDto`/`OrderDto`/`PaymentAttemptDto`/`MerchantOrderDto`/`PaymentAccountDto`: see
+`apps/api/src/lib/dto.ts`. `PaymentAttemptDto.expected`/`payTo` carry amounts as decimal-string
+`AssetAmountDto` (`{ asset, network, amountBaseUnits, decimals }`); `payInstructions` is a flat
+string-keyed record of buyer-facing, non-secret values only (never anything that lets someone other
+than the merchant claim or redirect funds — see `Invoice.payInstructions`'s doc comment,
+`packages/payments/src/adapter.ts`).
+
+Idempotency: `body.idempotencyKey` governs both `orders` and `payment_attempts` via their own
+`unique(store_id, idempotency_key)` columns. A retry with the same key returns the pair already on
+record; the same key with a different `provider` is `409 IDEMPOTENCY_CONFLICT`, never a silent
+overwrite.
+
+The buyer order-status route deliberately returns the SAME `CheckoutResultDto` shape as checkout's
+own `201`, not a bare `OrderDto`, so a buyer reloading the page still sees `payTo`/`payInstructions`
+while the order is `pending_payment`. Unlike the plan's illustrative `GET /orders/:publicToken`, the
+path parameter is the order's own id (a random `gen_random_uuid()`, 128 bits, not sequential) rather
+than a separate opaque token column — the id already has the property a bearer token would add.
+
+`/v1/webhooks/*`'s scope replaces Fastify's JSON parser with a Buffer parser (`request.rawBody`,
+512 KiB limit) so a provider's signature is verified on the exact bytes it sent (plan section 6,
+step 3), registered in M0 and implemented in M3. In order: resolve `(provider, accountRef)` to a
+payment account (skipped for `fake`, which has none); `adapter.verifyWebhook(rawBody, headers,
+accountRef)` (a chain-watched adapter rejects every call here, `405`); look up the attempt by the
+globally-unique `(provider, providerInvoiceId)` — this is also where `storeId` comes from for
+everything downstream, never the path; `webhookEventsRepository.insertIfAbsent` durably records the
+event (via `onConflictDoNothing`, never a caught unique-violation — see `docs/M3_DESIGN.md` §10
+deviation 3) BEFORE any state change, so a redelivery is a no-op; `decideSettlement`
+(`@veilcommerce/commerce`) turns the verified report into a transition. Every outcome — settled,
+exception, unmatched, duplicate — still acknowledges `200`; only an unverifiable signature (`401`)
+or a misconfigured provider (`503`) answers with an error, both before anything is durably
+recorded. A worker-side reconciliation sweep (`apps/worker/src/reconcile/payment-sweep.ts`) applies
+the identical decision from `adapter.getInvoice` polling, for missed webhooks and for the two
+providers (`onchain-watcher`, `hushh`) that have no webhooks at all; see `docs/M3_DESIGN.md` §7.
+
+`fake` — a visibly labelled SIMULATION, never a provider — is the only adapter this environment has
+ever exercised end to end. `request-network`, `onchain-watcher` and `hushh` are implemented against
+their documented contracts but OWNER-BLOCKED from live exercise (no sandbox credentials, no funded
+test wallet, no reachable RPC/indexer) — see `docs/M3_REPORT.md`.
 
 ## Not an API concern
 
