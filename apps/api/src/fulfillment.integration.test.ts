@@ -133,3 +133,48 @@ describe.skipIf(!available)(
     let fsRoot: string;
     let app: ApiServer;
     let token: string;
+    let webhookSecret: string;
+
+    async function call(
+      method: InjectOptions['method'],
+      url: string,
+      options: CallOptions = {},
+    ): Promise<LightMyRequestResponse> {
+      const headers: Record<string, string> = { ...(options.headers ?? {}) };
+      if (options.withOrigin !== false) headers.origin = ORIGIN;
+      return app.inject({
+        method,
+        url,
+        headers,
+        ...(options.token !== undefined ? { cookies: { [SESSION_COOKIE]: options.token } } : {}),
+        ...(options.payload !== undefined ? { payload: options.payload as string } : {}),
+        ...(options.remoteAddress !== undefined ? { remoteAddress: options.remoteAddress } : {}),
+      });
+    }
+
+    function merchant(options: CallOptions = {}): CallOptions {
+      return { token, remoteAddress: MERCHANT_IP, ...options };
+    }
+
+    async function postWebhook(
+      url: string,
+      rawBody: Buffer,
+      headers: Record<string, string>,
+    ): Promise<LightMyRequestResponse> {
+      return app.inject({ method: 'POST', url, headers, payload: rawBody });
+    }
+
+    function fakeWebhookUrl(): string {
+      return `/v1/webhooks/fake/${shopId}`;
+    }
+
+    function signWebhook(input: Parameters<typeof signFakeWebhookPayload>[1]) {
+      return signFakeWebhookPayload(webhookSecret, input);
+    }
+
+    async function createStore(slug: string, currency: string): Promise<string> {
+      const response = await call('POST', '/v1/stores', {
+        ...merchant(),
+        payload: { name: slug, slug, currency },
+      });
+      expect(response.statusCode, response.body).toBe(201);
