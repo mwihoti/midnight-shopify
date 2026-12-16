@@ -23,6 +23,7 @@ import { sinkPortOf } from '../../storage.js';
 import { assetRoutes } from './assets.js';
 import { authRoutes } from './auth.js';
 import { checkoutRoutes } from './checkout.js';
+import { downloadRoutes } from './downloads.js';
 import { metaRoutes } from './meta.js';
 import { orderRoutes } from './orders.js';
 import { paymentAccountRoutes } from './payment-accounts.js';
