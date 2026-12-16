@@ -59,3 +59,64 @@ export const checkoutBodySchema = cartQuoteBodySchema.extend({
   returnUrl: httpUrlSchema,
   cancelUrl: httpUrlSchema,
 });
+export type CheckoutBody = z.infer<typeof checkoutBodySchema>;
+export type CheckoutBodyInput = z.input<typeof checkoutBodySchema>;
+
+/**
+ * `POST /v1/stores/:id/payment-accounts` and `PATCH .../:accountId`. `settlementConfig` is
+ * provider-specific and NEVER secret (payment_accounts.settlement_config comment); `apiKey` is
+ * the one field that IS secret and is sealed into `secret_ref` by the route, never persisted in
+ * plain form and never read back by any GET.
+ */
+export const hushhSettlementConfigSchema = z.strictObject({
+  recipient: z.string().trim().min(1).max(256),
+  /** Canonical decimal string; validated again by `quoteNight`'s `parseDecimalRate`. */
+  nightPerCurrencyUnit: z.string().trim().min(1).max(32),
+  displayName: z.string().trim().min(1).max(256).optional(),
+});
+export type HushhSettlementConfig = z.infer<typeof hushhSettlementConfigSchema>;
+
+export const requestNetworkSettlementConfigSchema = z.strictObject({
+  /** Merchant-owned payee wallet address the invoice settles to; never a platform address. */
+  payeeAddress: z.string().trim().min(1).max(128),
+});
+export type RequestNetworkSettlementConfig = z.infer<typeof requestNetworkSettlementConfigSchema>;
+
+export const onchainWatcherSettlementConfigSchema = z.strictObject({
+  payeeAddress: z.string().trim().min(1).max(128),
+});
+export type OnchainWatcherSettlementConfig = z.infer<typeof onchainWatcherSettlementConfigSchema>;
+
+/**
+ * `externalAccountRef` is the provider's own account identifier and is NOT secret (plan section 4:
+ * "merchant-owned account identifier at the provider"): a Request Network Client ID, a Hushh
+ * `.night` name holder's registry name, a BTCPay store id. `apiKey` is optional because `hushh`
+ * needs none (the chain itself is the credential) while `request-network` does.
+ */
+export const createPaymentAccountBodySchema = z.object({
+  provider: paymentProviderIdSchema,
+  externalAccountRef: z.string().trim().min(1).max(256),
+  /** Sealed server-side into `secret_ref`; this field is write-only and never returned. */
+  apiKey: z.string().trim().min(1).max(4096).optional(),
+  settlementConfig: z
+    .union([
+      hushhSettlementConfigSchema,
+      requestNetworkSettlementConfigSchema,
+      onchainWatcherSettlementConfigSchema,
+    ])
+    .optional(),
+});
+export type CreatePaymentAccountBody = z.infer<typeof createPaymentAccountBodySchema>;
+
+export const updatePaymentAccountBodySchema = z.object({
+  apiKey: z.string().trim().min(1).max(4096).optional(),
+  settlementConfig: z
+    .union([
+      hushhSettlementConfigSchema,
+      requestNetworkSettlementConfigSchema,
+      onchainWatcherSettlementConfigSchema,
+    ])
+    .optional(),
+  status: z.enum(['pending', 'active', 'disabled']).optional(),
+});
+export type UpdatePaymentAccountBody = z.infer<typeof updatePaymentAccountBodySchema>;
