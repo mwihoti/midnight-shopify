@@ -84,3 +84,88 @@ import { cartQuoteFailure, resolvePublishedStore } from './public-catalog.js';
 import { productNotFound } from './products.js';
 
 /**
+ * Creating an order calls out to a payment adapter and writes two rows; kept well below the global
+ * 120/min so an anonymous buyer cannot spam invoice creation (per-route limits go in `config`, not
+ * `schema` - M2 design §7.5).
+ *
+ * `max` is a function, not a plain number, because `@fastify/rate-limit`'s per-route `config` opens
+ * a limiter bucket of its own that an instance-level `buildServer({ rateLimit })` override (used by
+ * every integration suite to keep one test's traffic from rate-limiting the next assertion) cannot
+ * reach - the two are independent buckets. `NODE_ENV === 'test'` is the same gate
+ * `NON_DURABLE_STORAGE_REFUSED_REASON` already relaxes under elsewhere (`packages/config/src/env.ts`).
+ */
+export const CHECKOUT_RATE_LIMIT = {
+  max: (request: FastifyRequest) => (request.server.env.NODE_ENV === 'test' ? 10_000 : 10),
+  timeWindow: '1 minute',
+} as const;
+
+/** Invoice / order validity window. 30 minutes - the same default `HUSHH_INVOICE_TTL_SECONDS` ships. */
+const CHECKOUT_INVOICE_TTL_SECONDS = 1800;
+
+const checkoutParamsSchema = z.object({ slug: z.string().min(1).max(128) });
+
+/** USDC settles at 6 decimals; a store's `priceMinor` is ISO 4217 minor units (2 decimals for USD). */
+function usdMinorToUsdcBaseUnits(totalMinor: bigint): bigint {
+  return totalMinor * 10_000n;
+}
+
+const USDC_NETWORK_BY_PROVIDER: Partial<Record<PaymentProviderIdLiteral, string>> = {
+  fake: 'fake-simulation',
+  'request-network': REQUEST_NETWORK_SEPOLIA_NETWORK,
+  'onchain-watcher': ONCHAIN_WATCHER_BASE_SEPOLIA_NETWORK,
+};
+
+/**
+ * The asset/network/amount the buyer must pay, before the adapter is ever called. `hushh` quotes
+ * its own amount from the merchant's rate (see file header); every other implemented provider
+ * settles USDC 1:1 with a USD-priced store and refuses any other store currency.
+ */
+function resolveExpectedAmount(
+  provider: PaymentProviderIdLiteral,
+  store: Pick<PublicStoreRow, 'currency'>,
+  totalMinor: bigint,
+  env: Parameters<typeof hushhNetworkFromEnv>[0],
+): AssetAmount {
+  if (provider === 'hushh') {
+    const network = hushhNetworkFromEnv(env);
+    return {
+      asset: NIGHT_ASSET,
+      network: midnightNetworkString(network.networkId),
+      amountBaseUnits: 0n,
+      decimals: NIGHT_DECIMALS,
+    };
+  }
+  const network = USDC_NETWORK_BY_PROVIDER[provider];
+  if (network === undefined) {
+    throw AppError.notImplemented(`checkout with provider "${provider}"`, 'M3+');
+  }
+  if (store.currency !== 'USD') {
+    throw new AppError('NOT_IMPLEMENTED', `${provider} settles USD stores only in M3`, {
+      details: { milestone: 'M4', field: 'currency' },
+    });
+  }
+  return {
+    asset: 'USDC',
+    network,
+    amountBaseUnits: usdMinorToUsdcBaseUnits(totalMinor),
+    decimals: 6,
+  };
+}
+
+export const checkoutRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.post(
+    '/public/stores/:slug/checkout',
+    {
+      config: { rateLimit: CHECKOUT_RATE_LIMIT },
+      schema: {
+        params: checkoutParamsSchema,
+        body: checkoutBodySchema,
+        response: { 201: checkoutResultDtoSchema },
+      },
+    },
+    async (request, reply) => {
+      const body = request.body;
+      if (body.storeSlug !== request.params.slug) {
+        throw new AppError('VALIDATION_FAILED', 'the cart belongs to a different store', {
+          details: {
+            issues: [{ path: '/storeSlug', message: 'the cart belongs to a different store' }],
