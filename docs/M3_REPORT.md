@@ -139,3 +139,73 @@ This review pass ran BEFORE the gate evidence in §3, which is why the e2e gate 
 separate, unrelated environment bug (§5.3) rather than either of these two.
 
 ### 5.3 The developer's local `.env` had silently drifted from `.env.example`
+
+Writing `apps/web/e2e/m3-checkout.spec.ts` (the gate's strongest evidence, §3) was the first thing
+in this milestone to run the real built app against the developer's own `.env` rather than a
+synthetic test env (every integration suite builds its own `testEnv()`, never reading `.env`
+directly for secrets). The spec failed with every checkout — regardless of provider, including
+`fake` — answering `503 UPSTREAM_UNAVAILABLE: SECRET_ENCRYPTION_KEY is not set`.
+
+`SECRET_ENCRYPTION_KEY` (added to `.env.example` earlier in this milestone, for sealing the buyer's
+email per ADR-0013) had never been copied into the tracked-out local `.env`, which predates M3.
+`requireSecretEncryptionKey` is called unconditionally in `checkout.ts` before any provider-specific
+logic, so the gap broke every provider, not just the ones this environment cannot reach live.
+
+| Target                                                            | Before                                    | After                          |
+| ----------------------------------------------------------------- | ----------------------------------------- | ------------------------------ |
+| `apps/web/e2e/m3-checkout.spec.ts`                                | 1 failed (503 on every checkout)          | **1 passed**                   |
+| `CI=1 pnpm test:e2e` (full suite)                                 | n/a (new spec not yet added)              | **17/17 passed**               |
+| A manual `curl` checkout against the locally running `next start` | `503`, `SECRET_ENCRYPTION_KEY is not set` | `201`, order + invoice created |
+
+**Why no suite could have caught it until now.** `apps/api`'s own integration tests build a
+synthetic env (`testEnv()`) that always sets `SECRET_ENCRYPTION_KEY`, so they never read the real
+`.env` and never exercised the gap. CI copies `.env.example` to `.env` fresh every run, so CI was
+never exposed either — this was purely a local-development-environment staleness issue, found only
+because the new e2e spec is the first thing in this project to run the production build against the
+developer's own unmodified `.env`. Fixed by copying the missing keys' placeholder values from
+`.env.example` into `.env` (no real secret was ever in either file; both carry the same all-zero
+placeholder `.env.example` ships).
+
+Residual risks accepted for M3 and recorded in `docs/THREAT_MODEL.md`: the live-exercise gap on
+`request-network` / `onchain-watcher` / `hushh` (every claim about them is "implemented, never
+live-exercised" until the owner provides sandbox credentials, a funded test wallet, or a reachable
+RPC/indexer); the worker reconciliation sweep polling only `fake`; no merchant refund/exception UI
+(M4); no merchant payment-accounts settings page in `apps/web` (deferred, §1).
+
+## 6. Deployment state
+
+Unchanged from M2 in topology, and **not yet exercised against the live deployment**: every
+`*.vercel.app` host still times out at TCP connect from this network (the M1/M2 open item, still
+open). M3's gate evidence in §3 rests entirely on local suites. Migration 0007/0008 have not been
+applied to Neon.
+
+| Step                                           | State                                                                              |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Migrations 0007/0008 applied to Neon           | **NOT DONE** — owner step, needs the direct endpoint (RUNBOOK §10.2)               |
+| M3 gate on the live deployment                 | **NOT DONE** — see §7                                                              |
+| Real sandbox credentials for any live provider | **NOT DONE** — owner step; every non-`fake` adapter stays OWNER-BLOCKED until then |
+
+## 7. Open items for M4
+
+1. **The M1/M2 live-check item is still open and now covers M3 too.** Every `*.vercel.app` host
+   times out at TCP connect from this network. The owner should run the RUNBOOK §10.1 post-deploy
+   list, which should grow an M3 gate entry, from an unrestricted network.
+2. **Rotate the Neon owner password** (pasted into a chat on 2026-12-12; RUNBOOK §10.2) — still
+   outstanding, now a third milestone old.
+3. Provide real sandbox credentials/wallets/RPC access for `request-network`, `onchain-watcher` and
+   `hushh` so their adapters can finally be live-exercised, not just unit-tested against their
+   documented contracts.
+4. Wire worker-side reconciliation polling for the three OWNER-BLOCKED providers once they are
+   live-exercisable (§1 deviation 6) — the `resolveAdapter` injection point in
+   `apps/worker/src/reconcile/payment-sweep.ts` already anticipates this.
+5. Build the merchant payment-accounts settings page in `apps/web` (deferred, §1) — the API route
+   already exists and is usable directly.
+6. The merchant refund/exception UI for `payment_exception` orders (M4 scope per the plan).
+7. Keep `.env` and `.env.example` in sync going forward (§5.3) — consider a CI check that fails on
+   a key present in one but not the other, so this class of local-only staleness surfaces
+   immediately instead of silently, the next time a milestone adds required configuration.
+8. A cold-cluster / concurrent-migration style reproduction for the three raw-`sql` bugs in §5.1
+   would be a stronger regression guard than the integration tests alone; consider a lint rule or
+   a `grep`-based CI check flagging `sql\`...\``fragments that interpolate a`Column` or a non-
+   primitive JS value, the same way the M2 report's open items flagged a cold-cluster migration
+   test.
