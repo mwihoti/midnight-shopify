@@ -30,3 +30,34 @@ export interface ParsedOrderListFlags {
   cursor: string | undefined;
 }
 
+/** `/dashboard/<storeId>/orders` with an optional pagination cursor. */
+export function merchantOrdersPath(storeId: string, flags: OrderListFlags = {}): string {
+  const query = new URLSearchParams();
+  if (flags.cursor !== undefined && flags.cursor !== '') query.set('cursor', flags.cursor);
+  const encoded = query.toString();
+  return `/dashboard/${encodeURIComponent(storeId)}/orders${encoded === '' ? '' : `?${encoded}`}`;
+}
+
+type SearchParams = Record<string, string | string[] | undefined>;
+
+function first(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+/** Read the pagination cursor from `searchParams`; an overlong or empty value is dropped. */
+export function parseOrderListFlags(searchParams: SearchParams): ParsedOrderListFlags {
+  const cursor = first(searchParams['cursor'])?.trim();
+  return {
+    cursor:
+      cursor === undefined || cursor === '' || cursor.length > ORDER_CURSOR_MAX_LENGTH
+        ? undefined
+        : cursor,
+  };
+}
+
+/** The `[orderId]` segment as a lowercase UUID, or `undefined` when it cannot be an order id. */
+export function parseOrderIdParam(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const parsed = uuidSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
