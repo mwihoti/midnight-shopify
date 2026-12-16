@@ -141,9 +141,20 @@ async function main(): Promise<void> {
     );
   });
   for (const worker of workers) {
-    worker.on('failed', (job, error) =>
-      logger.error({ queue: worker.name, jobId: job?.id, err: error }, 'job failed'),
-    );
+    worker.on('failed', (job, error) => {
+      logger.error({ queue: worker.name, jobId: job?.id, err: error }, 'job failed');
+      // Only once BullMQ has exhausted its own `attempts` (set at enqueue time, `poller.ts`) -
+      // short of that, BullMQ itself retries the job and the outbox row must stay `processing`.
+      if (
+        worker.name === QUEUE_NAMES.delivery &&
+        job &&
+        job.attemptsMade >= (job.opts.attempts ?? 1)
+      ) {
+        void settleOutboxRow(job, 'failed', error.message).catch((settleError: unknown) =>
+          logger.error({ err: settleError, jobId: job.id }, 'failed to mark outbox row failed'),
+        );
+      }
+    });
     worker.on('error', (error) => logger.error({ queue: worker.name, err: error }, 'worker error'));
   }
 
