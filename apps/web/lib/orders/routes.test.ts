@@ -8,6 +8,7 @@ import {
   parseOrderDetailFlags,
   parseOrderIdParam,
   parseOrderListFlags,
+  parseSettledAmountInput,
 } from './routes';
 
 const VALID_ORDER_ID = '11111111-1111-4111-8111-111111111111';
