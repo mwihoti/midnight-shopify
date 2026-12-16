@@ -37,3 +37,41 @@ export function createHttpEmailAdapter(options: HttpEmailAdapterOptions): EmailA
   const doFetch = options.fetchImpl ?? globalThis.fetch;
   if (typeof doFetch !== 'function') {
     throw new AppError(
+      'UPSTREAM_UNAVAILABLE',
+      'no fetch implementation is available for the http email adapter',
+    );
+  }
+
+  async function send(message: EmailMessage): Promise<SendResult> {
+    let response: Response;
+    try {
+      response = await doFetch(`${apiBaseUrl}/emails`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${options.apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: options.from,
+          to: [message.to],
+          subject: message.subject,
+          text: message.text,
+          ...(message.html === undefined ? {} : { html: message.html }),
+        }),
+      });
+    } catch (cause) {
+      // Never put the recipient or the key in the message.
+      throw new AppError('UPSTREAM_UNAVAILABLE', 'email provider request failed', { cause });
+    }
+    if (!response.ok) {
+      throw new AppError(
+        'UPSTREAM_UNAVAILABLE',
+        `email provider responded with status ${response.status}`,
+      );
+    }
+    const body = (await response.json().catch(() => ({}))) as ResendResponse;
+    return { provider: 'http', providerMessageId: body.id };
+  }
+
+  return { provider: 'http', isSimulation: false, send };
+}
