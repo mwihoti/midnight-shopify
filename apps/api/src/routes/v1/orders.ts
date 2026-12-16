@@ -1,7 +1,7 @@
 /**
- * Order read routes (M3 design, docs/BUILD_MVP_PLAN.md section 6). Writes to an order happen only
- * through checkout (`routes/v1/checkout.ts`) and, eventually, webhook ingress / the reconciliation
- * worker (M3, not yet written) - nothing here ever moves `orders.status`.
+ * Order read/write routes (M3 design, docs/BUILD_MVP_PLAN.md section 6; exception/refund routes are
+ * M4 design, docs/M4_DESIGN.md §6). Writes to `orders.status` otherwise happen only through checkout
+ * (`routes/v1/checkout.ts`), webhook ingress and the reconciliation worker.
  *
  *   GET /v1/public/stores/:slug/orders/:orderId   200 CheckoutResultDto   buyer, no auth
  *   GET /v1/stores/:id/orders                      200 { items: MerchantOrderDto[], nextCursor }
