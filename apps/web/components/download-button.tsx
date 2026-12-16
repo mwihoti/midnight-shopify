@@ -33,3 +33,38 @@ export function fileNameFromContentDisposition(header: string | null): string | 
  * this page would exhaust a perfectly valid link. Fetching the bytes ourselves (rather than a plain
  * `<a href>` to the API route) also means an expired/exhausted/unknown token's `404 {"error":...}`
  * JSON never replaces this page in the browser — it becomes the same kind of plain-language
+ * message this app already shows for other 404s, instead of a raw JSON document taking over the tab.
+ */
+export function DownloadButton({ token }: DownloadButtonProps) {
+  const [state, setState] = useState<DownloadState>('idle');
+  const [error, setError] = useState<string | undefined>(undefined);
+
+  async function onDownload() {
+    setState('loading');
+    setError(undefined);
+
+    let response: Response;
+    try {
+      response = await fetch(apiUrl(`/v1/public/downloads/${encodeURIComponent(token)}`), {
+        method: 'GET',
+        credentials: 'same-origin',
+      });
+    } catch {
+      setError(GENERIC_NETWORK_MESSAGE);
+      setState('error');
+      return;
+    }
+
+    if (!response.ok) {
+      setError(DOWNLOAD_LINK_INVALID_MESSAGE);
+      setState('error');
+      return;
+    }
+
+    const fileName = fileNameFromContentDisposition(response.headers.get('content-disposition'));
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = fileName ?? 'download';
+    document.body.appendChild(link);
