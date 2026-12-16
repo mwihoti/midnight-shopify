@@ -49,3 +49,54 @@ describe('resolvePaymentAdapter', () => {
 
   it('request-network: unconfigured with no payment account', () => {
     const env = testEnv();
+    const result = resolvePaymentAdapter('request-network', { env, db: stubDb(), account: null });
+    expect(result.configured).toBe(false);
+    if (!result.configured) expect(result.reason).toMatch(/no active payment account/);
+  });
+
+  it('request-network: unconfigured when settlementConfig has no payeeAddress', () => {
+    const env = testEnv();
+    const result = resolvePaymentAdapter('request-network', {
+      env,
+      db: stubDb(),
+      account: account({ settlementConfig: null }),
+    });
+    expect(result.configured).toBe(false);
+    if (!result.configured) expect(result.reason).toMatch(/payeeAddress/);
+  });
+
+  it('request-network: unconfigured when SECRET_ENCRYPTION_KEY is unset', () => {
+    const env = testEnv({ SECRET_ENCRYPTION_KEY: '' });
+    const result = resolvePaymentAdapter('request-network', {
+      env,
+      db: stubDb(),
+      account: account({ settlementConfig: { payeeAddress: '0xpayee' }, secretRef: 'v1.x.y.z' }),
+    });
+    expect(result.configured).toBe(false);
+    if (!result.configured) expect(result.reason).toMatch(/SECRET_ENCRYPTION_KEY/);
+  });
+
+  it('request-network: configured once account, settlementConfig and secret are present', () => {
+    const key = '0'.repeat(64);
+    const env = testEnv({ SECRET_ENCRYPTION_KEY: key });
+    // Build a real sealed secret so `openSecret` succeeds during construction.
+    const sealed = sealSecret('rn-webhook-secret', key);
+    const result = resolvePaymentAdapter('request-network', {
+      env,
+      db: stubDb(),
+      account: account({ settlementConfig: { payeeAddress: '0xpayee' }, secretRef: sealed }),
+    });
+    expect(result.configured).toBe(true);
+    if (result.configured) expect(result.adapter.provider).toBe('request-network');
+  });
+
+  it('onchain-watcher: unconfigured when fewer than two RPC urls are configured', () => {
+    const env = testEnv({
+      ONCHAIN_WATCHER_RPC_URLS: 'https://rpc.example/one',
+      ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS: `0x${'a'.repeat(40)}`,
+    });
+    const result = resolvePaymentAdapter('onchain-watcher', {
+      env,
+      db: stubDb(),
+      account: account({
+        provider: 'onchain-watcher',
