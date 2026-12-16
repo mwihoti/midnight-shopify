@@ -84,3 +84,46 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
 
   return (
     <section className="space-y-6" data-slot="order-detail-page" data-order-id={order.id}>
+      <div className="space-y-1">
+        <p className="text-sm text-muted-foreground">
+          <Link href="/dashboard" className="underline-offset-4 hover:underline">
+            Stores
+          </Link>{' '}
+          /{' '}
+          <Link href={storeSettingsPath(store.id)} className="underline-offset-4 hover:underline">
+            {store.name}
+          </Link>{' '}
+          /{' '}
+          <Link href={merchantOrdersPath(store.id)} className="underline-offset-4 hover:underline">
+            Orders
+          </Link>
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Order <code className="font-mono text-lg">{order.id.slice(0, 8)}</code>
+          </h1>
+          <StatusPill kind="order" status={order.status} data-testid="order-detail-status-pill" />
+          {order.refundStatus === 'none' ? null : (
+            <StatusPill
+              kind="refund"
+              status={order.refundStatus}
+              data-testid="order-detail-refund-pill"
+            />
+          )}
+        </div>
+      </div>
+
+      {flags.saved ? (
+        <Alert variant="success" data-testid="banner-saved">
+          <AlertTitle>Saved</AlertTitle>
+          <AlertDescription>The order was updated.</AlertDescription>
+        </Alert>
+      ) : null}
+      {flags.error !== undefined ? (
+        <Alert variant="destructive" data-testid="banner-error">
+          <AlertTitle>Could not change the order</AlertTitle>
+          <AlertDescription>{ORDER_DETAIL_ERROR_MESSAGES[flags.error]}</AlertDescription>
+        </Alert>
+      ) : null}
+      {!canManage && (hasExceptionAction || hasRefundAction) ? (
+        <Alert variant="info" data-testid="read-only-note">
