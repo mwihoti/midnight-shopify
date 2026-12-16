@@ -213,3 +213,46 @@ settledAmount: string } | { decision: 'cancel' }`. Only valid while the order is
   is the settlement authority. Resolves the order's most recent `exception` payment attempt to
   `settled`, the order to `paid`, then calls `fulfillmentRepository.fulfillOrder` (§2) - the exact
   same side effects an automatic settlement gets, because from here on it IS one. `cancel`
+  resolves the attempt to `failed` and the order to `cancelled`.
+- `POST /v1/stores/:id/orders/:orderId/refund` body `{ action: 'request' | 'confirm' | 'reject',
+note?: string }`, guarded by `canTransitionRefund` (`@veilcommerce/shared`, already written in
+  M0 and unused until now): `request` (`none`/`refund_rejected` -> `refund_pending`), `confirm`
+  (`refund_pending` -> `refunded`), `reject` (`refund_pending` -> `refund_rejected`). `confirm`
+  ALSO revokes every `entitlements` row for the order (`state='revoked'`, `revokedReason='refund
+confirmed'`) in the same transaction - a `download_tokens` row needs no separate action because
+  the download route already re-checks the owning entitlement's state on every redemption (§5
+  step 3), so revocation takes effect immediately without hunting down and expiring tokens one by
+  one. Per the plan's non-custodial design (merchant-direct settlement, no platform custody of
+  funds), this route is a RECORD of a refund the merchant executed off-platform through whatever
+  rail they paid the buyer back on - it moves no money itself, exactly like `payment_accounts`
+  never holds merchant funds either.
+
+Both routes reuse `ordersRepository.transition` / `paymentAttemptsRepository.transition` (M3) for
+the state moves already covered by `ORDER_TRANSITIONS`/`PAYMENT_TRANSITIONS`, and add one new
+function, `ordersRepository.transitionRefund`, for the refund-status column, which is INTENTIONALLY
+orthogonal to `orders.status` (schema comment, M3: "Refund lifecycle is tracked separately from
+delivery") - a `fulfilled` order can still be refunded without un-fulfilling it.
+
+## 7. `@veilcommerce/email` (new package)
+
+Mirrors `@veilcommerce/payments`'s shape exactly, one provider family instead of a per-merchant
+account model (there is exactly one platform-wide sender, unlike payments):
+
+- `src/adapter.ts` - `EmailAdapter { provider, isSimulation, send(message): Promise<SendResult> }`,
+  `EmailMessage { to, subject, text, html? }`. No template engine: `src/templates.ts` exports pure
+  functions (`receiptEmail`, `magicLinkEmail`) returning `{ subject, text }` - no PII beyond the
+  one address the caller already resolved to send to (never persisted queue-side, per
+  `delivery.ts`'s own M0 header: "a leaked queue dump exposes nothing personal").
+- `src/fake.ts` - `createFakeEmailAdapter`, the same `APP_ENV=local`/`NODE_ENV=test` construction
+  guard as `@veilcommerce/payments`' `createFakeAdapter`. Records every send in an in-process array
+  (`.sent`) instead of delivering anything, so tests assert on exact message content without a
+  network.
+- `src/http.ts` - a real HTTP adapter against the documented Resend API
+  (`POST https://api.resend.com/emails`, Bearer `EMAIL_API_KEY`, `from: EMAIL_FROM`). Implemented
+  fully and correctly against the documented contract; never exercised live (§1).
+- `resolveEmailAdapter(env)` lives in `apps/worker/src/email.ts` (not the package itself, since it
+  only ever needs process env, unlike payments' per-merchant-account resolution) and picks `fake`
+  vs. `http` off a new `EMAIL_PROVIDER` var (`packages/config`, default `fake` - added alongside
+  the already-existing `EMAIL_API_KEY`/`EMAIL_FROM`, which were server-schema scaffolding from
+  before M4 with nothing yet reading them).
+
