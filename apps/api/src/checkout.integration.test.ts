@@ -226,3 +226,117 @@ describe.skipIf(!available)('M3 checkout / webhooks / orders against real Postgr
 
   function checkout(body: Record<string, unknown>) {
     return call('POST', `/v1/public/stores/${shopSlug}/checkout`, { payload: body });
+  }
+
+  function signWebhook(input: Parameters<typeof signFakeWebhookPayload>[1]) {
+    return signFakeWebhookPayload(webhookSecret, input);
+  }
+
+  /** `fake` has no `payment_accounts` row; `routes/v1/checkout.ts` uses the store id as accountRef. */
+  function fakeWebhookUrl(): string {
+    return `/v1/webhooks/fake/${shopId}`;
+  }
+
+  beforeAll(async () => {
+    admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
+    await admin.unsafe(`CREATE DATABASE "${testDbName}"`);
+    const url = new URL(adminUrl);
+    url.pathname = `/${testDbName}`;
+    testDbUrl = url.toString();
+    handle = createDb(testDbUrl, { max: 3 });
+    await runMigrations(handle);
+
+    app = await buildServer({
+      env: testEnv({ DATABASE_URL: testDbUrl, APP_BASE_URL: ORIGIN, REDIS_URL: '' }),
+      db: handle,
+      rateLimit: { max: 10_000, timeWindow: '1 minute' },
+    });
+    await app.ready();
+    webhookSecret = app.env.PAYMENT_WEBHOOK_SECRET ?? '';
+    expect(webhookSecret.length).toBeGreaterThan(0);
+
+    const registered = await call('POST', '/v1/auth/register', {
+      payload: {
+        email: `merchant-${suffix}@example.com`,
+        password: PASSWORD,
+        orgName: 'Checkout Org',
+      },
+      remoteAddress: MERCHANT_IP,
+    });
+    expect(registered.statusCode, registered.body).toBe(201);
+    token = registered.cookies.find((cookie) => cookie.name === SESSION_COOKIE)?.value ?? '';
+
+    shopId = await createStore(shopSlug, 'USD');
+    await setStoreStatus(shopId, 'published');
+    widgetId = await createProduct(shopId, widgetSlug, '2500');
+    await seedVerifiedAsset(shopId, widgetId, 'widget.pdf');
+    await publishProduct(shopId, widgetId);
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await handle?.close();
+    if (admin) {
+      await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
+      await admin.end({ timeout: 2 });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Happy path: checkout, then a matching webhook settles it.
+  // -------------------------------------------------------------------------
+
+  it('prices USDC 1:1 from a USD store and creates a pending order + attempt', async () => {
+    const response = await checkout(checkoutBody());
+    expect(response.statusCode, response.body).toBe(201);
+    const body = response.json() as {
+      order: Record<string, unknown>;
+      paymentAttempt: Record<string, unknown>;
+    };
+    expect(body.order).toMatchObject({
+      status: 'pending_payment',
+      totalMinor: '2500',
+      currency: 'USD',
+      paidAt: null,
+    });
+    expect(body.paymentAttempt).toMatchObject({
+      provider: 'fake',
+      status: 'created',
+      checkoutUrl: null,
+      payTo: null,
+      expected: {
+        asset: 'USDC',
+        network: 'fake-simulation',
+        amountBaseUnits: '25000000',
+        decimals: 6,
+      },
+    });
+    expect(body.paymentAttempt.payInstructions).toMatchObject({ mode: 'simulation' });
+  });
+
+  it('settles on a webhook reporting the exact expected amount, and fulfils the order', async () => {
+    const key = `idem-${suffix}-settle`;
+    const created = await checkout(checkoutBody({ idempotencyKey: key }));
+    expect(created.statusCode, created.body).toBe(201);
+    const { order, paymentAttempt } = created.json() as {
+      order: { id: string };
+      paymentAttempt: {
+        id: string;
+        expected: { amountBaseUnits: string };
+        payInstructions: { providerInvoiceId: string };
+      };
+    };
+
+    const { rawBody, headers } = signWebhook({
+      eventId: `evt-${suffix}-settle`,
+      providerInvoiceId: paymentAttempt.payInstructions.providerInvoiceId,
+      type: 'payment.settled',
+      state: 'settled',
+      received: {
+        asset: 'USDC',
+        network: 'fake-simulation',
+        amountBaseUnits: BigInt(paymentAttempt.expected.amountBaseUnits),
+        decimals: 6,
+      },
+    });
+    const webhookResponse = await postWebhook(fakeWebhookUrl(), rawBody, headers);
