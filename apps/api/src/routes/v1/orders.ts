@@ -40,3 +40,45 @@ import {
 } from '../../lib/dto.js';
 import { resolvePublishedStore } from './public-catalog.js';
 import { paginationQueryShape } from './products.js';
+import { requireUser } from '../../plugins/session.js';
+import { resolveStore } from '../../lib/store-scope.js';
+
+const publicOrderParamsSchema = z.object({
+  slug: z.string().min(1).max(128),
+  orderId: uuidSchema,
+});
+const storeIdParamsSchema = z.object({ id: uuidSchema });
+const storeOrderParamsSchema = storeIdParamsSchema.extend({ orderId: uuidSchema });
+const orderListQuerySchema = z.object({
+  status: z.enum(ORDER_STATES).optional(),
+  ...paginationQueryShape,
+});
+
+/** Same body for a missing order, another tenant's order and an order RLS hides. */
+export function orderNotFound(): AppError {
+  return new AppError('NOT_FOUND', 'order not found');
+}
+
+export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.get(
+    '/public/stores/:slug/orders/:orderId',
+    { schema: { params: publicOrderParamsSchema, response: { 200: checkoutResultDtoSchema } } },
+    async (request) => {
+      const store = await resolvePublishedStore(app.db, request.params.slug);
+      const found = await withServiceScope(app.db, async (scope) => {
+        const order = await ordersRepository.getPublic(scope, store.id, request.params.orderId);
+        if (!order) return null;
+        const attempts = await paymentAttemptsRepository.listForOrder(scope, store.id, order.id);
+        const attempt = attempts[attempts.length - 1];
+        if (!attempt) throw new Error('orders: order has no payment attempt');
+        return { order, attempt };
+      });
+      if (!found) throw orderNotFound();
+      return { order: toOrderDto(found.order), paymentAttempt: toPaymentAttemptDto(found.attempt) };
+    },
+  );
+
+  app.get(
+    '/stores/:id/orders',
+    {
+      schema: {
