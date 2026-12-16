@@ -158,6 +158,12 @@ export interface OrderDto {
   paidAt: string | null;
 }
 
+/** One redeemable download (M4 design, docs/M4_DESIGN.md §5/§8): never an object key, always a token URL. */
+export interface DownloadLinkDto {
+  fileName: string;
+  url: string;
+}
+
 export interface CheckoutResultDto {
   order: OrderDto;
   paymentAttempt: PaymentAttemptDto;
