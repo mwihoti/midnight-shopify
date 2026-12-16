@@ -6,4 +6,6 @@ export * from './schemas/cart.js';
 export * from './schemas/products.js';
 export * from './schemas/stores.js';
 export * from './money.js';
+export * from './schemas/payments.js';
+export * from './secret-box.js';
 export * from './states.js';
