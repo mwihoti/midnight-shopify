@@ -256,3 +256,42 @@ account model (there is exactly one platform-wide sender, unlike payments):
   the already-existing `EMAIL_API_KEY`/`EMAIL_FROM`, which were server-schema scaffolding from
   before M4 with nothing yet reading them).
 
+## 8. Web (`apps/web`)
+
+- `/downloads/[token]` (new) - a thin page that calls `GET /v1/public/downloads/:token` and
+  streams the response back to the browser (a `<a>`/redirect cannot carry the bearer token more
+  safely than this - the page exists only so the magic-link e-mail can point somewhere human).
+- `/s/[slug]/orders/[orderId]` (M3) is extended: once `order.status === 'fulfilled'`, the response
+  from `GET /public/stores/:slug/orders/:orderId` now also carries `downloads: { fileName: string,
+url: string }[]` (`url` pointing at `/downloads/:token`), minting one fresh token per entitlement
+  on every call that asks for it (§4's
+  "mint, never reuse" rule applies here too - the route cannot know a usable token already exists
+  without the raw secret, so it does not try). This is IN ADDITION to the magic-link e-mail (§4),
+  not a replacement for it: showing a working link on the page the buyer already has open removes a
+  dependency on `fake`'s non-delivery in this environment ever reaching anything resembling an
+  inbox, which is what actually lets the M4 e2e gate spec prove delivery without inspecting
+  worker-internal state. The tradeoff - reloading the order page repeatedly mints one more token
+  each time - is accepted for the same reason §4 accepts it for retries: harmless, bounded by
+  actual page views, and no stronger guarantee is possible once only a hash is ever persisted.
+- `/dashboard/[storeId]/orders/[orderId]` (new) - merchant order detail: line items, the payment
+  attempt's state, and, only when applicable, the exception-resolution form (`payment_exception`)
+  or the refund action buttons (§6), posting through new Next.js server actions
+  (`apps/web/lib/orders/actions.ts`) that call the two new API routes.
+
+## 9. Threat model addendum
+
+`docs/THREAT_MODEL.md` gets one new entry: the exception "confirm paid" override (§6) is a
+deliberate human-in-the-loop trust boundary - a merchant operator can mark an order settled
+without the provider's own signature ever matching. Mitigated by: restricted to the store's own
+authenticated membership (same `resolveStore` auth every merchant route already requires),
+mandatory `settledAmount` (no silent default), and an unredacted audit-log entry naming the actor
+and the override. Accepted because the alternative - an order permanently stuck in
+`payment_exception` whenever a provider's webhook and on-chain reality disagree in the buyer's
+favour (e.g. an indexer lag) - has no automatic resolution that is not itself a trust decision.
+
+## 10. Out of scope for M4 (explicitly)
+
+`privacy_credentials` issuance/revocation and the `credential-issuance` queue's processors (M5).
+The `reconciliation` queue's own job types, `reconcile_payment`/`reconcile_credential` (§1,
+deferred pending a concrete per-item trigger). A presigned direct-to-R2 download redirect (§5 -
+deliberately not built; streaming through the API is the chosen design, not a placeholder for one).
