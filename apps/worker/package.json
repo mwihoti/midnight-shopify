@@ -17,6 +17,7 @@
     "@veilcommerce/commerce": "workspace:*",
     "@veilcommerce/config": "workspace:*",
     "@veilcommerce/db": "workspace:*",
+    "@veilcommerce/email": "workspace:*",
     "@veilcommerce/payments": "workspace:*",
     "@veilcommerce/shared": "workspace:*",
     "bullmq": "6.7.13",
