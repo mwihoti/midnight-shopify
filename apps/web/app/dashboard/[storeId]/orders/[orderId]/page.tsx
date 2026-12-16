@@ -127,3 +127,46 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
       ) : null}
       {!canManage && (hasExceptionAction || hasRefundAction) ? (
         <Alert variant="info" data-testid="read-only-note">
+          <AlertTitle>Read-only</AlertTitle>
+          <AlertDescription>
+            Your role in this organisation is <strong>member</strong>. Only owners and admins can
+            resolve a payment exception or manage a refund; the API refuses other changes (403).
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+        <Card data-slot="order-facts">
+          <CardHeader>
+            <CardTitle as="h2">Details</CardTitle>
+            <CardDescription>
+              Read-only — orders are written only by checkout, webhooks, the reconciliation worker,
+              and the actions on this page.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
+              <dt className="text-muted-foreground">Total</dt>
+              <dd className="tabular-nums" data-testid="order-detail-total">
+                {formatMoney(money(order.totalMinor, order.currency))}
+              </dd>
+              <dt className="text-muted-foreground">Items</dt>
+              <dd className="tabular-nums">{order.itemCount}</dd>
+              <dt className="text-muted-foreground">Placed</dt>
+              <dd>{new Date(order.createdAt).toISOString().replace('T', ' ').slice(0, 16)} UTC</dd>
+              <dt className="text-muted-foreground">Paid</dt>
+              <dd>
+                {order.paidAt === null
+                  ? 'not yet'
+                  : `${new Date(order.paidAt).toISOString().replace('T', ' ').slice(0, 16)} UTC`}
+              </dd>
+              <dt className="text-muted-foreground">Expires</dt>
+              <dd>{new Date(order.expiresAt).toISOString().replace('T', ' ').slice(0, 16)} UTC</dd>
+            </dl>
+          </CardContent>
+        </Card>
+
+        {hasExceptionAction || hasRefundAction ? (
+          <div className="space-y-6">
+            {hasExceptionAction ? (
+              <Card data-slot="order-exception">
