@@ -68,3 +68,38 @@ async function listByOrderItemIds(
   return scope.tx
     .select()
     .from(entitlements)
+    .where(
+      and(eq(entitlements.storeId, storeId), inArray(entitlements.orderItemId, [...orderItemIds])),
+    );
+}
+
+/**
+ * Revoke every active entitlement for the given order items (a refund confirmation, docs/
+ * M4_DESIGN.md §6). A `download_tokens` row needs no separate action: the download route
+ * re-checks the owning entitlement's state on every redemption.
+ */
+async function revokeForOrderItems(
+  scope: ServiceScope,
+  storeId: string,
+  orderItemIds: readonly string[],
+  reason: string,
+): Promise<void> {
+  if (orderItemIds.length === 0) return;
+  await scope.tx
+    .update(entitlements)
+    .set({ state: 'revoked', revokedAt: new Date(), revokedReason: reason })
+    .where(
+      and(
+        eq(entitlements.storeId, storeId),
+        inArray(entitlements.orderItemId, [...orderItemIds]),
+        eq(entitlements.state, 'active'),
+      ),
+    );
+}
+
+/**
+ * The exact asset version an entitlement's order item was SOLD with - never "latest" (docs/
+ * M4_DESIGN.md §5 step 4): a merchant replacing a file after sale must not change what an
+ * already-sold buyer receives. Two separate, properly-scoped queries joined in JS, not a raw `sql`
+ * correlated subquery across `order_items`/`product_assets` - the exact bug class `docs/
+ * M3_DESIGN.md §10` deviation 2 found reconciling similarly shaped tables.
