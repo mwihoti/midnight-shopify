@@ -43,7 +43,7 @@ import {
 } from './jobs/delivery.js';
 import { createLogger } from './logger.js';
 import { BullmqQueue } from './outbox/bullmq-queue.js';
-import { IN_MEMORY_OUTBOX_LABEL, InMemoryOutboxStore } from './outbox/in-memory-store.js';
+import { createDbOutboxStore } from './outbox/db-store.js';
 import { OutboxPoller } from './outbox/poller.js';
 import { ALL_QUEUE_NAMES, type QueueName, type QueueRegistry } from './queues.js';
 import {
