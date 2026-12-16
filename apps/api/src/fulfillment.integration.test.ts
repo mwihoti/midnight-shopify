@@ -673,3 +673,43 @@ describe.skipIf(!available)(
 
       const second = await call('GET', `/v1/public/downloads/${rawToken}`);
       expect(second.statusCode).toBe(404);
+      expect(second.json()).toMatchObject({
+        error: { code: 'NOT_FOUND', message: 'download link not found' },
+      });
+    });
+
+    it('an already-expired token answers 404', async () => {
+      const { rawToken } = await mintTokenForFreshOrder({
+        expiresAt: new Date(Date.now() - 60_000),
+      });
+
+      const response = await call('GET', `/v1/public/downloads/${rawToken}`);
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toMatchObject({
+        error: { code: 'NOT_FOUND', message: 'download link not found' },
+      });
+    });
+
+    it('a token whose entitlement was revoked by a refund answers 404', async () => {
+      const { orderId, rawToken } = await mintTokenForFreshOrder();
+
+      const requested = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/refund`, {
+        ...merchant(),
+        payload: { action: 'request' },
+      });
+      expect(requested.statusCode, requested.body).toBe(200);
+      const confirmed = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/refund`, {
+        ...merchant(),
+        payload: { action: 'confirm' },
+      });
+      expect(confirmed.statusCode, confirmed.body).toBe(200);
+
+      // The token itself is still unexpired and unexhausted - only the owning entitlement changed.
+      const response = await call('GET', `/v1/public/downloads/${rawToken}`);
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toMatchObject({
+        error: { code: 'NOT_FOUND', message: 'download link not found' },
+      });
+    });
+  },
+);
