@@ -195,3 +195,102 @@ function stateFromStatus(status: RequestNetworkStatus): PaymentState {
   switch (status) {
     case 'confirmed':
       return 'settled';
+    case 'expired':
+      return 'expired';
+    case 'cancelled':
+      return 'failed';
+    case 'partially_paid':
+      // Never automatic fulfilment on a partial payment (ADR-0007 decision 1).
+      return 'exception';
+    case 'pending':
+      return 'pending';
+  }
+}
+
+export function createRequestNetworkAdapter(options: RequestNetworkAdapterOptions): PaymentAdapter {
+  const chainId = options.chainId ?? REQUEST_NETWORK_SEPOLIA_CHAIN_ID;
+  if (chainId !== REQUEST_NETWORK_SEPOLIA_CHAIN_ID) {
+    throw new AppError(
+      'FORBIDDEN',
+      `createRequestNetworkAdapter: M3 pins chainId to Sepolia (${REQUEST_NETWORK_SEPOLIA_CHAIN_ID}); got ${chainId}`,
+      { details: { provider: 'request-network', chainId } },
+    );
+  }
+  if (options.webhookSecret.length === 0) {
+    throw new AppError(
+      'VALIDATION_FAILED',
+      'createRequestNetworkAdapter: webhookSecret is required',
+    );
+  }
+  const transport = options.transport ?? fetchRequestNetworkTransport();
+  const clock = options.clock ?? (() => new Date());
+  const accountRef = options.accountRef;
+
+  function assertAccount(calledWith: string): void {
+    if (calledWith !== accountRef) {
+      throw new AppError('NOT_FOUND', 'this adapter instance is not scoped to the given account');
+    }
+  }
+
+  async function createInvoice(input: InvoiceInput, idempotencyKey: string): Promise<Invoice> {
+    assertAccount(input.accountRef);
+    if (input.expected.asset.toUpperCase() !== 'USDC') {
+      throw new AppError('VALIDATION_FAILED', 'request-network settles USDC only in M3', {
+        details: { field: 'expected.asset' },
+      });
+    }
+    if (input.expected.network !== REQUEST_NETWORK_SEPOLIA_NETWORK) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        `expected.network must be "${REQUEST_NETWORK_SEPOLIA_NETWORK}"`,
+        {
+          details: { field: 'expected.network' },
+        },
+      );
+    }
+    if (input.expected.decimals !== 6) {
+      throw new AppError('VALIDATION_FAILED', 'USDC has 6 decimals', {
+        details: { field: 'expected.decimals' },
+      });
+    }
+    const result = await transport.createPaymentRequest({
+      accountRef,
+      apiKey: options.apiKey,
+      payeeAddress: options.payeeAddress,
+      chainId,
+      amountBaseUnits: input.expected.amountBaseUnits.toString(),
+      token: 'USDC',
+      reference: input.paymentAttemptId,
+      returnUrl: input.returnUrl,
+      cancelUrl: input.cancelUrl,
+      idempotencyKey,
+    });
+    return {
+      provider: 'request-network',
+      accountRef,
+      providerInvoiceId: result.requestId,
+      paymentAttemptId: input.paymentAttemptId,
+      expected: input.expected,
+      expiresAt: input.expiresAt,
+      hostedUrl: result.payLink,
+      state: 'created',
+      createdAt: clock(),
+      providerData:
+        result.protocolFee === undefined
+          ? undefined
+          : { requestId: result.requestId, protocolFee: result.protocolFee },
+    };
+  }
+
+  async function verifyWebhook(
+    rawBody: Uint8Array,
+    headers: Record<string, string>,
+    accountRefArg: string,
+  ): Promise<VerifiedEvent> {
+    assertAccount(accountRefArg);
+    const signature =
+      headers['x-request-network-signature'] ?? headers['X-Request-Network-Signature'];
+    const deliveryId =
+      headers['x-request-network-delivery'] ?? headers['X-Request-Network-Delivery'];
+    if (typeof signature !== 'string' || signature.length === 0) {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'missing x-request-network-signature header');
