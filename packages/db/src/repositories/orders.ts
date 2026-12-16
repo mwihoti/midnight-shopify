@@ -88,3 +88,92 @@ const ORDER_ITEM_WRITE_ERRORS = { check: ORDER_ITEM_CHECKS } as const;
 
 /** `scope.storeId` for a `StoreScope`, the explicit argument for a `ServiceScope`. */
 function resolveStoreId(scope: StoreScope | ServiceScope, explicitStoreId?: string): string {
+  if ('storeId' in scope) return scope.storeId;
+  if (!explicitStoreId) {
+    throw new Error('ordersRepository: storeId is required when called under a ServiceScope');
+  }
+  return explicitStoreId;
+}
+
+const ORDER_CURSOR_AT = sql<string>`to_char(${orders.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/** Opaque keyset cursor on `(created_at, id)` DESCENDING - newest order first for the dashboard. */
+function encodeOrderCursor(position: { cursorAt: string; id: string }): string {
+  return Buffer.from(`${position.cursorAt}${CURSOR_SEPARATOR}${position.id}`, 'utf8').toString(
+    'base64url',
+  );
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function orderCursorCondition(cursor: string): SQL {
+  let decoded: string;
+  try {
+    decoded = Buffer.from(cursor, 'base64url').toString('utf8');
+  } catch {
+    return invalidCursor();
+  }
+  const separator = decoded.indexOf(CURSOR_SEPARATOR);
+  if (separator <= 0) return invalidCursor();
+  const cursorAt = decoded.slice(0, separator);
+  const id = decoded.slice(separator + 1);
+  if (!CURSOR_AT_PATTERN.test(cursorAt) || !UUID_PATTERN.test(id)) return invalidCursor();
+  // DESC pagination: the next page is strictly BEFORE the last row's position.
+  return sql`(${orders.createdAt}, ${orders.id}) < (${cursorAt}::timestamptz, ${id}::uuid)`;
+}
+
+/**
+ * Create the order and its line-item snapshot atomically. Callers MUST check
+ * `getByIdempotencyKey` first (plan section 6, step 2 idempotency) - this function does not, so a
+ * second call with a key already in use surfaces as `CONFLICT { field: 'idempotencyKey' }` rather
+ * than silently returning the first order.
+ */
+async function create(
+  scope: ServiceScope,
+  storeId: string,
+  input: NewOrderInput,
+  actor: AuditActor = {},
+): Promise<OrderRow> {
+  let insertedId: string | undefined;
+  try {
+    const rows = await scope.tx
+      .insert(orders)
+      .values({
+        ...(input.id === undefined ? {} : { id: input.id }),
+        storeId,
+        customerEmailEncrypted: input.customerEmailEncrypted,
+        customerEmailHash: input.customerEmailHash,
+        totalMinor: input.totalMinor,
+        currency: input.currency,
+        status: 'pending_payment',
+        idempotencyKey: input.idempotencyKey,
+        expiresAt: input.expiresAt,
+      })
+      .returning({ id: orders.id });
+    insertedId = rows[0]?.id;
+  } catch (error) {
+    translatePgError(error, ORDER_WRITE_ERRORS);
+  }
+  if (!insertedId) throw new Error('orders insert returned no row');
+
+  try {
+    if (input.items.length > 0) {
+      await scope.tx.insert(orderItems).values(
+        input.items.map((item) => ({
+          orderId: insertedId as string,
+          storeId,
+          productId: item.productId,
+          assetVersion: item.assetVersion,
+          quantity: item.quantity,
+          titleSnapshot: item.titleSnapshot,
+          unitPriceMinorSnapshot: item.unitPriceMinorSnapshot,
+          currencySnapshot: item.currencySnapshot,
+        })),
+      );
+    }
+  } catch (error) {
+    translatePgError(error, ORDER_ITEM_WRITE_ERRORS);
+  }
+
+  const created = await getPublic(scope, storeId, insertedId);
+  if (!created) throw new Error('created order is not visible to its creator');
