@@ -179,3 +179,93 @@ describe.skipIf(!available)('M3 payment reconciliation sweep against real Postgr
     expect(token.length).toBeGreaterThan(0);
 
     const createdStore = await app.inject({
+      method: 'POST',
+      url: '/v1/stores',
+      headers: { origin: ORIGIN },
+      cookies: { [SESSION_COOKIE]: token },
+      payload: {
+        name: `reconcile-shop-${suffix}`,
+        slug: `reconcile-shop-${suffix}`,
+        currency: 'USD',
+      },
+    });
+    expect(createdStore.statusCode, createdStore.body).toBe(201);
+    storeId = createdStore.json().id as string;
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await handle?.close();
+    if (admin) {
+      await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
+      await admin.end({ timeout: 2 });
+    }
+  });
+
+  let orderCounter = 0;
+
+  /** An order + one payment attempt under it, written directly (no HTTP route allows these shapes). */
+  async function seedOrderWithAttempt(input: {
+    orderExpiresAt: Date;
+    attemptExpiresAt: Date;
+    provider: string;
+    attemptStatus?: 'created' | 'pending';
+  }): Promise<{ order: OrderRow; attempt: PaymentAttemptRow }> {
+    orderCounter += 1;
+    const key = `reconcile-${suffix}-${orderCounter}`;
+    return withServiceScope(handle, async (scope) => {
+      const order = await ordersRepository.create(scope, storeId, {
+        customerEmailEncrypted: 'ciphertext-not-checked-by-this-test',
+        customerEmailHash: 'hash-not-checked-by-this-test',
+        totalMinor: 2500n,
+        currency: 'USD',
+        idempotencyKey: key,
+        expiresAt: input.orderExpiresAt,
+        items: [],
+      });
+      let attempt = await paymentAttemptsRepository.create(scope, storeId, {
+        orderId: order.id,
+        paymentAccountId: null,
+        provider: input.provider,
+        providerInvoiceId: `inv-${key}`,
+        expectedAmount: formatStoredAssetAmount({
+          asset: 'USDC',
+          network: 'fake-simulation',
+          amountBaseUnits: 25_000_000n,
+          decimals: 6,
+        }),
+        asset: 'USDC',
+        network: 'fake-simulation',
+        idempotencyKey: key,
+        expiresAt: input.attemptExpiresAt,
+      });
+      if (input.attemptStatus === 'pending') {
+        attempt =
+          (await paymentAttemptsRepository.transition(scope, storeId, attempt.id, 'pending')) ??
+          attempt;
+      }
+      return { order, attempt };
+    });
+  }
+
+  async function reloadOrder(orderId: string): Promise<OrderRow | null> {
+    return withServiceScope(handle, (scope) => ordersRepository.getPublic(scope, storeId, orderId));
+  }
+
+  async function reloadAttempt(attemptId: string): Promise<PaymentAttemptRow | null> {
+    return withServiceScope(handle, (scope) =>
+      paymentAttemptsRepository.getById(scope, storeId, attemptId),
+    );
+  }
+
+  it('expires an abandoned order and its still-open payment attempt', async () => {
+    const past = new Date(Date.now() - 60_000);
+    const { order, attempt } = await seedOrderWithAttempt({
+      orderExpiresAt: past,
+      attemptExpiresAt: past,
+      provider: 'fake',
+    });
+
+    const summary = await runPaymentReconciliationSweep({
+      db: handle,
+      resolveAdapter: () => null,
