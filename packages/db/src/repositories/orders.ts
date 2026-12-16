@@ -267,3 +267,92 @@ async function listForStore(
 }
 
 /**
+ * Guarded status move. `storeId` is explicit for a `ServiceScope` caller (webhook ingress, the
+ * reconciliation worker) and implicit for a `StoreScope` caller (merchant exception resolution).
+ * Repeating the current status is a no-op; anything `canTransitionOrder` refuses is
+ * `INVALID_STATE_TRANSITION` (409). Stamps `paidAt` / `fulfilledAt` on the move into that status.
+ */
+async function transition(
+  scope: StoreScope | ServiceScope,
+  orderId: string,
+  status: OrderStatus,
+  actor: AuditActor = {},
+  explicitStoreId?: string,
+): Promise<OrderRow | null> {
+  const storeId = resolveStoreId(scope, explicitStoreId);
+  const rows = await scope.tx
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, storeId), eq(orders.id, orderId)))
+    .limit(1);
+  const current = rows[0];
+  if (!current) return null;
+  if (current.status === status) return current;
+  if (!canTransitionOrder(current.status, status)) {
+    throw new AppError(
+      'INVALID_STATE_TRANSITION',
+      `an order cannot go from ${current.status} to ${status}`,
+      {
+        details: { field: 'status', from: current.status, to: status },
+      },
+    );
+  }
+
+  const set: Partial<typeof orders.$inferInsert> = { status, updatedAt: new Date() };
+  if (status === 'paid' && current.paidAt === null) set.paidAt = new Date();
+  if (status === 'fulfilled' && current.fulfilledAt === null) set.fulfilledAt = new Date();
+
+  await scope.tx
+    .update(orders)
+    .set(set)
+    .where(and(eq(orders.storeId, storeId), eq(orders.id, orderId)));
+
+  await auditEventsRepository.record(scope, {
+    action: `order.${status}`,
+    resourceId: orderId,
+    actorId: actor.userId ?? null,
+    ipHash: actor.ipHash ?? null,
+    metadata: { from: current.status, to: status },
+  });
+
+  const updated = await scope.tx
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, storeId), eq(orders.id, orderId)))
+    .limit(1);
+  return updated[0] ?? null;
+}
+
+/**
+ * `pending_payment` orders past `expiresAt`, for the worker's periodic sweep (plan section 6: an
+ * abandoned checkout must not stay payable forever). Service-role only: the sweep is cross-tenant.
+ *
+ * Uses drizzle's typed `lt()`, not a raw `sql` fragment with `now` interpolated directly: a bare
+ * `Date` dropped into a `sql` template skips the column's driver-value mapping and reaches
+ * `postgres.js`'s unprepared (`unsafe`) execution path as an untyped placeholder, which cannot
+ * serialize it ("the \"string\" argument must be of type string ... Received an instance of
+ * Date") - `lt()` goes through the normal typed query builder, which maps it correctly.
+ */
+async function listExpiredPending(
+  scope: ServiceScope,
+  now: Date,
+  limit = 100,
+): Promise<OrderRow[]> {
+  return scope.tx
+    .select()
+    .from(orders)
+    .where(and(eq(orders.status, 'pending_payment'), lt(orders.expiresAt, now)))
+    .orderBy(asc(orders.expiresAt))
+    .limit(limit);
+}
+
+export const ordersRepository = {
+  create,
+  getByIdempotencyKey,
+  getPublic,
+  getByIdForStore,
+  getItemsForOrder,
+  listForStore,
+  transition,
+  listExpiredPending,
+} as const;
