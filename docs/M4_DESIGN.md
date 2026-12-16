@@ -127,3 +127,46 @@ outbox validates against before enqueueing (the file header's own plan, unchange
   1. Load the `entitlements` rows for `job.entitlementIds`, re-checking `storeId` on every row
      (tenant isolation, same rule the poller itself already enforces on the payload before
      enqueueing - defence in depth, not redundant, since a processor must never trust a queue
+     payload more than the outbox row that produced it).
+  2. For each entitlement, mint a fresh `download_tokens` row: `randomBytes(32)` as the bearer
+     secret, `sha256(token)` hex as `token_hash` (the only thing ever written to `packages/db`, per
+     the schema's own comment); 7-day `expires_at`, `max_uses = 5` - a buyer re-downloading their
+     own purchase a handful of times across devices is normal, unbounded reuse of a leaked link is
+     not. There is no uniqueness constraint tying one token to one entitlement, and deliberately so:
+     once a bearer secret is minted the raw value is NEVER stored (only its hash), so a retry
+     cannot "reuse" an earlier token - it can only mint another one. A retried `deliver_order` job
+     therefore mints one additional, harmless, independently-expiring token per entitlement rather
+     than duplicating any STATE change; possession of a token is the only authorization check (§5),
+     so an extra valid token nobody was ever given is not a security concern, only a bounded
+     (BullMQ's own `attempts` ceiling) amount of table growth.
+  3. Build one magic-link e-mail (`@veilcommerce/email`'s `magicLinkEmail`) listing every
+     entitlement's download URL (`${APP_BASE_URL}/downloads/:token` - no store slug, §5) and send it.
+  4. `ordersRepository.transition(scope, orderId, 'fulfilled', ...)` - a no-op if already
+     `fulfilled` (existing `transition` behaviour, M3 §6), so a retried job cannot fail on this
+     step alone.
+
+Steps 1-4 are each idempotent by construction (re-check-before-mint, no-op transition), so BullMQ
+retrying `deliver_order` after a partial failure (e.g. the email provider timed out after tokens
+were already minted) re-runs safely rather than duplicating entitlements, tokens, or e-mails -
+this is what makes "failure/retry tested" (the gate) provable rather than assumed: the integration
+test for this milestone (`apps/worker/src/jobs/delivery.integration.test.ts`) runs the processor
+twice against the same job and asserts exactly one token per entitlement and one `fulfilled`
+transition.
+
+## 5. Signed downloads: no new `StoragePort` surface
+
+`packages/storage/src/port.ts`'s header anticipated "a signed-download method arrives in M4
+beside the entitlement check that guards it." M4 does NOT add one. Instead,
+`GET /v1/public/downloads/:token` (new, `apps/api/src/routes/v1/downloads.ts` - no `:slug`
+segment, unlike every other public route: `download_tokens.token_hash` is already GLOBALLY
+unique, so the token alone is the full lookup key and resolves its own store, the same way webhook
+ingress discovers `storeId` from the payment attempt it looks up rather than from the URL)
+resolves the token server-side and STREAMS the stored bytes back through the existing
+`StoragePort.read()` - there is still no public-URL concept anywhere in the storage package, for
+ANY driver (`memory`/`fs`/`s3` alike), which is a strictly stronger version of "no download
+address, by construction" than a presigned-GET method would have been, and it needed no changes
+to `@veilcommerce/storage`, `sigv4.ts`, or any driver at all. The tradeoff (egress proxied through
+the API process rather than redirected straight to R2) is accepted for the same reason the `fs`/
+`memory` drivers already proxy uploads through the API's own sink route: correctness and a single
+code path over a theoretical throughput win for a digital-goods MVP (plan §12's own pilot targets
+are 100 purchases, not a CDN-scale catalogue).
