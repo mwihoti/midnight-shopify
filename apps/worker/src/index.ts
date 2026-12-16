@@ -82,6 +82,19 @@ async function main(): Promise<void> {
 
   const db = createDb(env.DATABASE_URL, { max: DB_POOL_MAX });
 
+  if (!env.SECRET_ENCRYPTION_KEY) {
+    logger.warn(
+      'SECRET_ENCRYPTION_KEY is not set; send_order_email and deliver_order jobs will fail until it is',
+    );
+  }
+  const emailAdapter = resolveEmailAdapter(env);
+  const deliveryDeps: DeliveryJobDeps = {
+    db,
+    email: emailAdapter,
+    secretEncryptionKey: env.SECRET_ENCRYPTION_KEY,
+    appBaseUrl: env.APP_BASE_URL.replace(/\/+$/, ''),
+  };
+
   const queues = Object.fromEntries(
     ALL_QUEUE_NAMES.map((name) => [name, new BullmqQueue(name, { connection })]),
   ) as Record<QueueName, BullmqQueue>;
