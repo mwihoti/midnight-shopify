@@ -176,4 +176,132 @@ export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
       return toMerchantOrderDto(found.order, found.itemCount);
     },
   );
+
+  app.post(
+    '/stores/:id/orders/:orderId/exception',
+    {
+      schema: {
+        params: storeOrderParamsSchema,
+        body: exceptionBodySchema,
+        response: { 200: merchantOrderDtoSchema },
+      },
+    },
+    async (request) => {
+      const { id: userId } = requireUser(request);
+      const store = await resolveStore(app.db, userId, request.params.id);
+      assertManager(store, 'resolve a payment exception');
+      const body = request.body;
+      const result = await withServiceScope(app.db, async (scope) => {
+        const order = await ordersRepository.getPublic(scope, store.id, request.params.orderId);
+        if (!order) return null;
+        if (order.status !== 'payment_exception') {
+          throw new AppError(
+            'INVALID_STATE_TRANSITION',
+            'only an order in payment_exception can be resolved this way',
+            { details: { field: 'status', from: order.status } },
+          );
+        }
+        const attempt = await paymentAttemptsRepository.getLatestForOrder(
+          scope,
+          store.id,
+          order.id,
+        );
+        if (!attempt || attempt.status !== 'exception') {
+          throw new AppError(
+            'INVALID_STATE_TRANSITION',
+            "the order's most recent payment attempt is not in exception",
+          );
+        }
+
+        if (body.decision === 'confirm_paid') {
+          // Explicit operator override (docs/M4_DESIGN.md §6, docs/THREAT_MODEL.md §8): the
+          // automatic path (`decideSettlement`) already cannot reach `settled` on a mismatched
+          // amount, so a human taking this action is asserting they checked the provider's own
+          // dashboard/explorer themselves - `settledAmount` is required, never defaulted.
+          await paymentAttemptsRepository.transition(
+            scope,
+            store.id,
+            attempt.id,
+            'settled',
+            { settledAmount: body.settledAmount },
+            { userId },
+          );
+          await auditEventsRepository.record(scope, {
+            action: 'payment_attempt.settled',
+            resourceId: attempt.id,
+            actorId: userId,
+            metadata: { operatorOverride: true, settledAmount: body.settledAmount },
+          });
+          await ordersRepository.transition(scope, order.id, 'paid', { userId }, store.id);
+          await fulfillmentRepository.fulfillOrder(scope, store.id, order.id);
+        } else {
+          await paymentAttemptsRepository.transition(
+            scope,
+            store.id,
+            attempt.id,
+            'failed',
+            {},
+            { userId },
+          );
+          await ordersRepository.transition(scope, order.id, 'cancelled', { userId }, store.id);
+        }
+
+        const orderItems = await ordersRepository.getItemsForOrder(scope, order.id, store.id);
+        const updated = await ordersRepository.getPublic(scope, store.id, order.id);
+        if (!updated) throw new Error('orders: order vanished mid-transaction');
+        return { order: updated, itemCount: orderItems.length };
+      });
+      if (!result) throw orderNotFound();
+      return toMerchantOrderDto(result.order, result.itemCount);
+    },
+  );
+
+  app.post(
+    '/stores/:id/orders/:orderId/refund',
+    {
+      schema: {
+        params: storeOrderParamsSchema,
+        body: refundBodySchema,
+        response: { 200: merchantOrderDtoSchema },
+      },
+    },
+    async (request) => {
+      const { id: userId } = requireUser(request);
+      const store = await resolveStore(app.db, userId, request.params.id);
+      assertManager(store, 'manage a refund');
+      const body = request.body;
+      const target =
+        body.action === 'request'
+          ? 'refund_pending'
+          : body.action === 'confirm'
+            ? 'refunded'
+            : 'refund_rejected';
+      const result = await withServiceScope(app.db, async (scope) => {
+        const order = await ordersRepository.getPublic(scope, store.id, request.params.orderId);
+        if (!order) return null;
+        const updated = await ordersRepository.transitionRefund(
+          scope,
+          order.id,
+          target,
+          { userId },
+          store.id,
+        );
+        if (!updated) throw new Error('orders: order vanished mid-transaction');
+        const orderItems = await ordersRepository.getItemsForOrder(scope, order.id, store.id);
+        if (body.action === 'confirm') {
+          // Per the plan's non-custodial design, this route only RECORDS a refund the merchant
+          // already executed off-platform - it moves no money itself (docs/M4_DESIGN.md §6).
+          await entitlementsRepository.revokeForOrderItems(
+            scope,
+            store.id,
+            orderItems.map((item) => item.id),
+            'refund confirmed',
+          );
+        }
+        return { order: updated, itemCount: orderItems.length };
+      });
+      if (!result) throw orderNotFound();
+      return toMerchantOrderDto(result.order, result.itemCount);
+    },
+  );
 };
