@@ -177,7 +177,9 @@ reset until M4.
 | `POST /v1/webhooks/:provider/:accountRef`                          | Authenticate provider event on raw bytes           | M3        | implemented (M3)      |
 | `GET /v1/stores/:id/orders`                                        | Scoped merchant orders (paginated)                 | M3        | implemented (M3)      |
 | `GET /v1/stores/:id/orders/:orderId`                               | One order the caller's store owns                  | M3        | implemented (M3)      |
-| `POST /v1/entitlements/:id/download`                               | Authorized short-lived signed URL                  | M4        | not implemented (404) |
+| `GET /v1/public/downloads/:token`                                  | Redeem a single-use magic-link download token      | M4        | implemented (M4)      |
+| `POST /v1/stores/:id/orders/:orderId/exception`                    | Operator override: confirm paid, or cancel         | M4        | implemented (M4)      |
+| `POST /v1/stores/:id/orders/:orderId/refund`                       | Record a refund (request/confirm/reject)           | M4        | implemented (M4)      |
 | `POST /v1/entitlements/:id/credential-claim`                       | Verify entitlement + holder binding, enqueue issue | M5        | not implemented (404) |
 | `POST /v1/credentials/challenge`                                   | One-time verification nonce                        | M5        | not implemented (404) |
 | `POST /v1/credentials/verify`                                      | Validate proof against the current challenge       | M5        | not implemented (404) |
