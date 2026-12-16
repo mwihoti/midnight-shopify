@@ -115,11 +115,15 @@ async function main(): Promise<void> {
       return new Worker(
         name,
         async (job: Job) => {
-          logger.warn(
-            { queue: name, jobId: job.id, type: job.name, storeId: job.data?.storeId },
-            'processor not implemented (M4); job acknowledged without side effects',
-          );
-          return { skipped: true, reason: 'not implemented (M4)' };
+          if (job.name === 'send_order_email') {
+            await processSendOrderEmail(deliveryDeps, job.data);
+          } else if (job.name === 'deliver_order') {
+            await processDeliverOrder(deliveryDeps, job.data);
+          } else {
+            throw new Error(`delivery queue: unknown job name "${job.name}"`);
+          }
+          await settleOutboxRow(job, 'succeeded');
+          return { ok: true };
         },
         { connection, concurrency: env.WORKER_CONCURRENCY },
       ),
