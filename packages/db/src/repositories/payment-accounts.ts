@@ -135,3 +135,71 @@ async function getByProviderAndExternalRef(
   provider: string,
   externalAccountRef: string,
 ): Promise<PaymentAccountRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(paymentAccounts)
+    .where(
+      and(
+        eq(paymentAccounts.provider, provider as (typeof paymentAccounts.$inferInsert)['provider']),
+        eq(paymentAccounts.externalAccountRef, externalAccountRef),
+      ),
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * Field / status patch. Activating a second account for a provider that already has one ACTIVE is
+ * `CONFLICT { field: 'status' }` from the partial unique index, not a pre-check - see the file
+ * header. A `CONFLICT` on `externalAccountRef` instead means another store already registered that
+ * same provider account, which the merchant cannot resolve by disabling anything of their own.
+ */
+async function update(
+  scope: StoreScope,
+  accountId: string,
+  patch: PaymentAccountPatch,
+  actor: AuditActor = {},
+): Promise<PaymentAccountRow | null> {
+  const current = await getById(scope, accountId);
+  if (!current) return null;
+
+  const set: Partial<typeof paymentAccounts.$inferInsert> = {};
+  if (patch.secretRef !== undefined) set.secretRef = patch.secretRef;
+  if (patch.settlementConfig !== undefined) set.settlementConfig = patch.settlementConfig;
+  if (patch.status !== undefined) set.status = patch.status;
+  if (Object.keys(set).length === 0) return current;
+  const fields = Object.keys(set);
+  set.updatedAt = new Date();
+
+  try {
+    await scope.tx
+      .update(paymentAccounts)
+      .set(set)
+      .where(and(tenant(scope), eq(paymentAccounts.id, accountId)));
+  } catch (error) {
+    translatePgError(error, WRITE_ERRORS);
+  }
+  await auditEventsRepository.record(scope, {
+    action: 'payment_account.update',
+    resourceId: accountId,
+    actorId: actor.userId ?? null,
+    ipHash: actor.ipHash ?? null,
+    metadata: { fields, provider: current.provider },
+  });
+  const updated = await getById(scope, accountId);
+  if (!updated) {
+    throw new AppError('FORBIDDEN', 'the caller may not edit this payment account', {
+      details: { reason: 'rls' },
+    });
+  }
+  return updated;
+}
+
+export const paymentAccountsRepository = {
+  create,
+  getById,
+  list,
+  getActiveForProviderService,
+  getByProviderAndExternalRef,
+  update,
+} as const;
