@@ -158,10 +158,8 @@ async function main(): Promise<void> {
     worker.on('error', (error) => logger.error({ queue: worker.name, err: error }, 'worker error'));
   }
 
-  // IN-MEMORY SIMULATION - not for production. Replaced by the @veilcommerce/db outbox
-  // repository in M4. Starts empty, so the poller simply idles.
-  const store = new InMemoryOutboxStore();
-  logger.warn({ store: IN_MEMORY_OUTBOX_LABEL }, 'outbox store is a simulation; real store is M4');
+  // Real transactional outbox (M4, docs/M4_DESIGN.md §3) - replaces the M0 in-memory simulation.
+  const store = createDbOutboxStore(db);
 
   const poller = new OutboxPoller({
     store,
