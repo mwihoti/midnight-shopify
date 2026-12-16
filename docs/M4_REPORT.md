@@ -78,3 +78,43 @@ unused, and deleted before it ever had a caller.
 
 ## 3. Acceptance gate evidence
 
+The gate is asserted at two levels, both against a real Postgres (and, for the worker suite, a real
+email adapter double and real stored bytes).
+
+- **`apps/api/src/fulfillment.integration.test.ts`** (14 tests) — a settled webhook creates exactly
+  one `active` entitlement per purchased unit and exactly two outbox rows (`send_order_email`,
+  `deliver_order`); calling `fulfillmentRepository.fulfillOrder` a SECOND time for the same order
+  (simulating a webhook retry racing a reconciliation sweep reaching the same order) mints NO
+  additional entitlements and NO additional outbox rows — **the gate's "delivers once logically"
+  proved directly, at the repository layer that actually enforces it**; the exception route's
+  `confirm_paid` (fulfils the order), `cancel` (no entitlements/outbox rows), the 409 outside
+  `payment_exception`, and a 403 for a non-manager member; the refund route's `request -> confirm`
+  (revokes every entitlement and empties the buyer's `downloads` projection even on an otherwise-
+  fulfilled order), `reject`, and a 409 on `confirm` from `none`; and the download route's real
+  byte-for-byte round trip, an unknown token, a single-use token that works once then answers `404`,
+  an already-expired token, and a token whose owning entitlement was later revoked by a refund —
+  every failure mode answering the exact same body.
+- **`apps/worker/src/jobs/delivery.integration.test.ts`** (4 tests) — `processSendOrderEmail` sends
+  exactly one receipt to the buyer's real (encrypted-then-decrypted) address; `processDeliverOrder`
+  mints one token per active entitlement, sends one magic-link email, and transitions the order to
+  `fulfilled`; **retrying `processDeliverOrder` against an already-`fulfilled` order is a safe no-op
+  on order state but still mints a fresh, different token each time** — the "failure/retry" half of
+  the gate, proved directly; a revoked entitlement is skipped entirely (no link, and no e-mail at
+  all if it was the only one), while the order still fulfils.
+
+Both suites also run as part of the ordinary `apps/api`/`apps/worker` `pnpm test` runs reported in
+§4; they are called out here because together they are the gate's evidence, the same role
+`checkout.integration.test.ts` and `payment-sweep.integration.test.ts` played for M3.
+
+## 4. Verification
+
+Infrastructure: `docker compose -f infra/docker-compose.yml` postgres/redis healthy on 127.0.0.1.
+**No test suite was pointed at the Neon database.**
+
+| Command                                        | Result                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm turbo run typecheck lint build --force`  | VERIFIED: 41/41 tasks                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `pnpm turbo run test --concurrency=1 --force`  | VERIFIED: 26/26 tasks, **1,324 tests passed, 8 skipped** (the skips are the MinIO suite, same as M2/M3): shared 146, config 67, contracts-purchase-entitlement 24, email 9 (new package), ui 49, commerce 21, storage 153, payments 21, db 56, midnight 13, payments-hushh 214, privacy-issuer 19, api 191 (+14 new), web 311 (+12 new), worker 30 (+4 new)                                                            |
+| `pnpm format:check`                            | VERIFIED: "All matched files use Prettier code style!" (after one `prettier --write` pass over files touched across this milestone's several contributors)                                                                                                                                                                                                                                                             |
+| `pnpm e2e` (Playwright, `apps/web` dev server) | VERIFIED: **17/17 passed**. (One transient run showed two failures caused by a leftover `apps/worker` process from manual UI verification still polling the shared dev database mid-suite — killing it and re-running produced a clean 17/17; a third, unrelated flake under 4-worker parallelism on `m2-catalogue.spec.ts` reproduced as a pass in isolation and on the next full run. Neither was an M4 regression.) |
+| Secrets grep over every changed/untracked file | VERIFIED: no match for a private key marker, a Neon connection string, or an `sk-`/`AKIA`-shaped token outside test fixtures' own well-known AWS example key and `.env`/`.env.example`'s placeholders                                                                                                                                                                                                                  |
