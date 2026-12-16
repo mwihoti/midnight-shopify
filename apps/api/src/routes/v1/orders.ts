@@ -95,7 +95,33 @@ export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
         const attempts = await paymentAttemptsRepository.listForOrder(scope, store.id, order.id);
         const attempt = attempts[attempts.length - 1];
         if (!attempt) throw new Error('orders: order has no payment attempt');
-        return { order, attempt };
+        const downloads: DownloadLinkDto[] = [];
+        if (order.status === 'fulfilled') {
+          const orderItems = await ordersRepository.getItemsForOrder(scope, order.id, store.id);
+          const entitlements = await entitlementsRepository.listByOrderItemIds(
+            scope,
+            store.id,
+            orderItems.map((item) => item.id),
+          );
+          // A fresh token is minted on every call (docs/M4_DESIGN.md §4/§8): the raw bearer secret
+          // is never stored, so there is no earlier token this could reuse.
+          for (const entitlement of entitlements) {
+            if (entitlement.state !== 'active') continue;
+            const asset = await entitlementsRepository.resolveSoldAsset(
+              scope,
+              store.id,
+              entitlement.orderItemId,
+            );
+            const { rawToken } = await downloadTokensRepository.mint(scope, store.id, {
+              entitlementId: entitlement.id,
+            });
+            downloads.push({
+              fileName: asset?.fileName ?? 'your file',
+              url: `${app.env.APP_BASE_URL.replace(/\/+$/, '')}/downloads/${rawToken}`,
+            });
+          }
+        }
+        return { order, attempt, downloads };
       });
       if (!found) throw orderNotFound();
       return { order: toOrderDto(found.order), paymentAttempt: toPaymentAttemptDto(found.attempt) };
