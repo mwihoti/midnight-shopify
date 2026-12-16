@@ -175,6 +175,8 @@ export interface CheckoutResultDto {
 export interface MerchantOrderDto extends OrderDto {
   storeId: string;
   itemCount: number;
+  /** Tracked separately from delivery (M4 design, docs/M4_DESIGN.md §6). */
+  refundStatus: string;
 }
 
 export interface PaymentAccountDto {
