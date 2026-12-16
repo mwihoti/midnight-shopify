@@ -66,3 +66,37 @@ async function fetchDue(
     .update(outboxJobs)
     .set({ status: 'processing', lockedAt: input.now, lockedBy: input.lockedBy })
     .where(inArray(outboxJobs.id, ids));
+
+  return scope.tx.select().from(outboxJobs).where(inArray(outboxJobs.id, ids));
+}
+
+/** Enqueue attempt failed (e.g. Redis down); stays `pending` so the poller retries it itself. */
+async function markRetry(
+  scope: ServiceScope,
+  id: string,
+  input: { error: string; nextAttemptAt: Date },
+): Promise<void> {
+  await scope.tx
+    .update(outboxJobs)
+    .set({
+      status: 'pending',
+      attempts: sql`${outboxJobs.attempts} + 1`,
+      nextAttemptAt: input.nextAttemptAt,
+      lastError: input.error,
+      lockedAt: null,
+      lockedBy: null,
+    })
+    .where(eq(outboxJobs.id, id));
+}
+
+/** Enqueue attempts exhausted, or a poisoned payload. Never retried automatically. */
+async function markParked(
+  scope: ServiceScope,
+  id: string,
+  input: { error: string },
+): Promise<void> {
+  await scope.tx
+    .update(outboxJobs)
+    .set({
+      status: 'dead',
+      attempts: sql`${outboxJobs.attempts} + 1`,
