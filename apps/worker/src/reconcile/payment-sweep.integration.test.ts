@@ -89,3 +89,93 @@ async function probe(url: string): Promise<boolean> {
   } finally {
     await client.end({ timeout: 1 });
   }
+}
+
+const available = await probe(adminUrl);
+if (!available && required) {
+  throw new Error(
+    '[apps/worker payment-sweep.integration.test] CI is set but Postgres is not reachable; this suite must run in CI.',
+  );
+}
+
+/** `apps/api/src/plugins/session.ts`'s `SESSION_COOKIE`; not re-exported from `@veilcommerce/api/server`. */
+const SESSION_COOKIE = 'vc_session';
+
+const ORIGIN = 'http://localhost:3000';
+const suffix = randomBytes(4).toString('hex');
+const testDbName = `veilcommerce_worker_reconcile_test_${suffix}`;
+const PASSWORD = 'correct horse battery staple';
+
+/** Builds an `InvoiceStatus`-returning stub; the sweep only ever reads `.state` / `.received`. */
+function statusAdapter(
+  state: InvoiceStatus['state'],
+  received?: InvoiceStatus['received'],
+): PaymentAdapter {
+  const status: InvoiceStatus = {
+    provider: 'fake',
+    accountRef: 'acct',
+    providerInvoiceId: 'inv',
+    state,
+    expected: {
+      asset: 'USDC',
+      network: 'fake-simulation',
+      amountBaseUnits: 25_000_000n,
+      decimals: 6,
+    },
+    received,
+    final: state === 'settled' || state === 'failed' || state === 'expired',
+    expiresAt: new Date(Date.now() + 60_000),
+    fetchedAt: new Date(),
+  };
+  return {
+    provider: 'fake',
+    isSimulation: true,
+    createInvoice: () => {
+      throw new Error('statusAdapter: createInvoice is not used by the reconciliation sweep');
+    },
+    verifyWebhook: () => {
+      throw new Error('statusAdapter: verifyWebhook is not used by the reconciliation sweep');
+    },
+    getInvoice: async () => status,
+  };
+}
+
+describe.skipIf(!available)('M3 payment reconciliation sweep against real Postgres', () => {
+  let admin: ReturnType<typeof postgres>;
+  let handle: DbHandle;
+  let testDbUrl: string;
+  let app: ApiServer;
+  let token: string;
+  let storeId: string;
+
+  beforeAll(async () => {
+    admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
+    await admin.unsafe(`CREATE DATABASE "${testDbName}"`);
+    const url = new URL(adminUrl);
+    url.pathname = `/${testDbName}`;
+    testDbUrl = url.toString();
+    handle = createDb(testDbUrl, { max: 3 });
+    await runMigrations(handle);
+
+    app = await buildServer({
+      env: testEnv({ DATABASE_URL: testDbUrl, APP_BASE_URL: ORIGIN, REDIS_URL: '' }),
+      db: handle,
+      rateLimit: { max: 10_000, timeWindow: '1 minute' },
+    });
+    await app.ready();
+
+    const registered = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/register',
+      headers: { origin: ORIGIN },
+      payload: {
+        email: `merchant-${suffix}@example.com`,
+        password: PASSWORD,
+        orgName: 'Reconcile Org',
+      },
+    });
+    expect(registered.statusCode, registered.body).toBe(201);
+    token = registered.cookies.find((cookie) => cookie.name === SESSION_COOKIE)?.value ?? '';
+    expect(token.length).toBeGreaterThan(0);
+
+    const createdStore = await app.inject({
