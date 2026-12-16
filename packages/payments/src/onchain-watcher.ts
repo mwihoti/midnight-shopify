@@ -69,3 +69,73 @@ export interface OnchainWatcherAdapterOptions {
   accountRef: string;
   payeeAddress: string;
   /** Base Sepolia only in M3 (ADR-0007); any other value throws at construction. */
+  chainId?: number | undefined;
+  /** At least two, cross-checked on every `getInvoice` call (ADR-0007). */
+  rpcSources: readonly OnchainWatcherRpcSource[];
+  /** Confirmations required before a sighting is treated as settled. Defaults to 2. */
+  confirmations?: number | undefined;
+  /** Random salt added to the requested amount, in base units; defaults to `[0, 999]`. */
+  randomSaltBaseUnits?: (() => number) | undefined;
+  clock?: (() => Date) | undefined;
+}
+
+const ONCHAIN_INVOICE_ID_PREFIX = 'onchain_';
+const DEFAULT_SALT_RANGE = 1000;
+
+interface OnchainInvoiceToken {
+  v: 1;
+  accountRef: string;
+  payeeAddress: string;
+  token: string;
+  amountBaseUnits: string;
+  decimals: number;
+  expiresAt: string;
+  createdAt: string;
+}
+
+function encodeInvoiceId(token: OnchainInvoiceToken): string {
+  return `${ONCHAIN_INVOICE_ID_PREFIX}${Buffer.from(JSON.stringify(token), 'utf8').toString('base64url')}`;
+}
+
+function decodeInvoiceId(invoiceId: string): OnchainInvoiceToken {
+  if (!invoiceId.startsWith(ONCHAIN_INVOICE_ID_PREFIX)) {
+    throw new AppError('NOT_FOUND', 'unknown onchain-watcher invoice id');
+  }
+  try {
+    const json = Buffer.from(
+      invoiceId.slice(ONCHAIN_INVOICE_ID_PREFIX.length),
+      'base64url',
+    ).toString('utf8');
+    const parsed = JSON.parse(json) as Partial<OnchainInvoiceToken>;
+    if (
+      parsed.v !== 1 ||
+      typeof parsed.accountRef !== 'string' ||
+      typeof parsed.payeeAddress !== 'string' ||
+      typeof parsed.token !== 'string' ||
+      typeof parsed.amountBaseUnits !== 'string' ||
+      typeof parsed.decimals !== 'number' ||
+      typeof parsed.expiresAt !== 'string' ||
+      typeof parsed.createdAt !== 'string'
+    ) {
+      throw new Error('malformed onchain-watcher invoice token');
+    }
+    return parsed as OnchainInvoiceToken;
+  } catch {
+    throw new AppError('NOT_FOUND', 'unknown onchain-watcher invoice id');
+  }
+}
+
+export function createOnchainWatcherAdapter(options: OnchainWatcherAdapterOptions): PaymentAdapter {
+  const chainId = options.chainId ?? ONCHAIN_WATCHER_BASE_SEPOLIA_CHAIN_ID;
+  if (chainId !== ONCHAIN_WATCHER_BASE_SEPOLIA_CHAIN_ID) {
+    throw new AppError(
+      'FORBIDDEN',
+      `createOnchainWatcherAdapter: M3 pins chainId to Base Sepolia (${ONCHAIN_WATCHER_BASE_SEPOLIA_CHAIN_ID}); got ${chainId}`,
+      { details: { provider: 'onchain-watcher', chainId } },
+    );
+  }
+  if (options.rpcSources.length < 2) {
+    throw new AppError(
+      'VALIDATION_FAILED',
+      'createOnchainWatcherAdapter: at least two independent rpcSources are required (ADR-0007)',
+    );
