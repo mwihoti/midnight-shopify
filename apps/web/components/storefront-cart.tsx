@@ -206,13 +206,19 @@ export function StorefrontCart({ storeSlug, quote, lines, quoteError }: Storefro
             Checkout
           </CardTitle>
           <CardDescription>
-            Payment, orders and delivery are not built yet. Nothing on this page can take money, and
-            no file is downloadable from a storefront in this milestone.
+            You will enter your email and choose a payment method on the next page. Payment settles
+            with the merchant&rsquo;s own provider.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">
-          <Button type="button" disabled aria-disabled="true" data-testid="checkout-button">
-            Checkout — not available yet
+          <Button asChild data-testid="checkout-button">
+            <Link
+              href={checkoutPath(storeSlug)}
+              aria-disabled={quote === null}
+              tabIndex={quote === null ? -1 : undefined}
+            >
+              Checkout
+            </Link>
           </Button>
           <Button asChild variant="ghost" size="sm">
             <Link href={storePath(storeSlug)}>Continue shopping</Link>
