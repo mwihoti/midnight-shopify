@@ -11,6 +11,7 @@ import {
   parseSettledAmountInput,
 } from './routes';
 
+const STORE_ID = '0b5f8a1e-6b1d-4a3a-9f3a-0d2b6c7e8f90';
 const VALID_ORDER_ID = '11111111-1111-4111-8111-111111111111';
 
 describe('merchantOrdersPath', () => {
