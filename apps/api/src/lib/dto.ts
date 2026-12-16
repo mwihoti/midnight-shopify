@@ -34,6 +34,8 @@ import {
   type AssetAmountDto,
   type AuthUserDto,
   type CartQuoteDto,
+  type CheckoutResultDto,
+  type DownloadLinkDto,
   type MeDto,
   membershipRoleSchema,
   type MerchantOrderDto,
