@@ -45,3 +45,50 @@ async function rpcCall<T>(
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
   if (!response.ok) {
+    throw new Error(`onchain-watcher JSON-RPC ${method} failed (${response.status})`);
+  }
+  const body = (await response.json()) as { result?: T; error?: { message: string } };
+  if (body.error)
+    throw new Error(`onchain-watcher JSON-RPC ${method} error: ${body.error.message}`);
+  if (body.result === undefined)
+    throw new Error(`onchain-watcher JSON-RPC ${method} returned no result`);
+  return body.result;
+}
+
+export function createJsonRpcTransferSource(
+  options: JsonRpcTransferSourceOptions,
+): OnchainWatcherRpcSource {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const lookback = options.lookbackBlocks ?? 5000;
+  return {
+    label: options.label,
+    async findExactTransfer(payeeAddress, _token, amountBaseUnits) {
+      const latestHex = await rpcCall<string>(options.rpcUrl, fetchImpl, 'eth_blockNumber', []);
+      const latest = Number.parseInt(latestHex, 16);
+      const fromBlock = Math.max(0, latest - lookback);
+      const logs = await rpcCall<JsonRpcLog[]>(options.rpcUrl, fetchImpl, 'eth_getLogs', [
+        {
+          address: options.usdcContractAddress,
+          topics: [ERC20_TRANSFER_TOPIC, null, addressTopic(payeeAddress)],
+          fromBlock: `0x${fromBlock.toString(16)}`,
+          toBlock: 'latest',
+        },
+      ]);
+      const match = logs.find((log) => BigInt(log.data) === amountBaseUnits);
+      if (!match) return null;
+      const blockNumber = Number.parseInt(match.blockNumber, 16);
+      const block = await rpcCall<{ timestamp: string } | null>(
+        options.rpcUrl,
+        fetchImpl,
+        'eth_getBlockByNumber',
+        [match.blockNumber, false],
+      );
+      const observation: OnchainTransferObservation = {
+        txHash: match.transactionHash,
+        confirmations: Math.max(0, latest - blockNumber),
+        occurredAt: block ? new Date(Number.parseInt(block.timestamp, 16) * 1000) : new Date(),
+      };
+      return observation;
+    },
+  };
+}
