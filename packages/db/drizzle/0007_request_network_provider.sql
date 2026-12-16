@@ -9,3 +9,14 @@
 -- `provider::text` in the CHECKs, not the enum literal: the migrator applies pending files inside
 -- ONE transaction and Postgres refuses to use an enum value added in that same transaction
 -- (SQLSTATE 55P04, "unsafe use of new value") - the same reason 0004's Hushh CHECK casts to text.
+-- ILIKE so the refusal is case-insensitive, matching isMainnetNetworkId() in packages/config.
+--
+-- Both providers are non-custodial sandbox rails (plan section 1: no mainnet funds before
+-- provider onboarding, legal review and security gates). Settlement always goes to a
+-- merchant-owned address in `payment_accounts.settlement_config.payeeAddress`; the platform never
+-- holds funds or keys for either.
+
+ALTER TYPE "public"."payment_provider" ADD VALUE IF NOT EXISTS 'request-network';--> statement-breakpoint
+ALTER TYPE "public"."payment_provider" ADD VALUE IF NOT EXISTS 'onchain-watcher';--> statement-breakpoint
+ALTER TABLE "payment_attempts" ADD CONSTRAINT "payment_attempts_request_network_no_mainnet_check" CHECK ("payment_attempts"."provider"::text <> 'request-network' OR "payment_attempts"."network" NOT ILIKE '%mainnet%');--> statement-breakpoint
+ALTER TABLE "payment_attempts" ADD CONSTRAINT "payment_attempts_onchain_watcher_no_mainnet_check" CHECK ("payment_attempts"."provider"::text <> 'onchain-watcher' OR "payment_attempts"."network" NOT ILIKE '%mainnet%');
