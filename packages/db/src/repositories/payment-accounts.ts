@@ -67,3 +67,71 @@ async function create(
         externalAccountRef: input.externalAccountRef,
         status: 'pending',
         secretRef: input.secretRef ?? null,
+        settlementConfig: input.settlementConfig ?? null,
+      })
+      .returning({ id: paymentAccounts.id });
+    insertedId = rows[0]?.id;
+  } catch (error) {
+    translatePgError(error, WRITE_ERRORS);
+  }
+  if (!insertedId) throw new Error('payment_accounts insert returned no row');
+  const created = await getById(scope, insertedId);
+  if (!created) throw new Error('created payment account is not visible to its creator');
+  await auditEventsRepository.record(scope, {
+    action: 'payment_account.create',
+    resourceId: created.id,
+    actorId: actor.userId ?? null,
+    ipHash: actor.ipHash ?? null,
+    metadata: { provider: created.provider },
+  });
+  return created;
+}
+
+async function getById(scope: StoreScope, accountId: string): Promise<PaymentAccountRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(paymentAccounts)
+    .where(and(tenant(scope), eq(paymentAccounts.id, accountId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+async function list(scope: StoreScope): Promise<PaymentAccountRow[]> {
+  return scope.tx
+    .select()
+    .from(paymentAccounts)
+    .where(tenant(scope))
+    .orderBy(paymentAccounts.createdAt);
+}
+
+/** Checkout's lookup: the store's ACTIVE account for one provider, before any tenant scope exists. */
+async function getActiveForProviderService(
+  scope: ServiceScope,
+  storeId: string,
+  provider: string,
+): Promise<PaymentAccountRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(paymentAccounts)
+    .where(
+      and(
+        eq(paymentAccounts.storeId, storeId),
+        eq(paymentAccounts.provider, provider as (typeof paymentAccounts.$inferInsert)['provider']),
+        eq(paymentAccounts.status, 'active'),
+      ),
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * Webhook ingress's lookup: the account is identified by the provider and ITS OWN account ref
+ * (the `:accountRef` path segment, plan section 6 step 3), before the store is known at all - this
+ * is the one read in the package that is not scoped by `storeId`, because resolving `storeId` is
+ * exactly what this call is for.
+ */
+async function getByProviderAndExternalRef(
+  scope: ServiceScope,
+  provider: string,
+  externalAccountRef: string,
+): Promise<PaymentAccountRow | null> {
