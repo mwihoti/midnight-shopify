@@ -126,8 +126,20 @@ async function main(): Promise<void> {
           return { ok: true };
         },
         { connection, concurrency: env.WORKER_CONCURRENCY },
-      ),
-  );
+      );
+    }
+    return new Worker(
+      name,
+      async (job: Job) => {
+        logger.warn(
+          { queue: name, jobId: job.id, type: job.name, storeId: job.data?.storeId },
+          'processor not implemented; job acknowledged without side effects (M5 scope)',
+        );
+        return { skipped: true, reason: 'not implemented' };
+      },
+      { connection, concurrency: env.WORKER_CONCURRENCY },
+    );
+  });
   for (const worker of workers) {
     worker.on('failed', (job, error) =>
       logger.error({ queue: worker.name, jobId: job?.id, err: error }, 'job failed'),
