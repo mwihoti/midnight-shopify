@@ -455,6 +455,14 @@ export const serverEnvSchema = z
      */
     ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS: optionalString.pipe(evmAddressHex.optional()),
 
+    /**
+     * `fake` is the visibly labelled SIMULATION email adapter (M4, `@veilcommerce/email`); never
+     * enabled in production. `http` is the real Resend-shaped adapter, implemented fully and
+     * correctly against the documented API but never live-exercised in this environment (no
+     * sandbox `EMAIL_API_KEY`) - the same OWNER-BLOCKED gap `PAYMENT_PROVIDER`'s non-`fake`
+     * members carry.
+     */
+    EMAIL_PROVIDER: z.enum(['fake', 'http']).default('fake'),
     EMAIL_API_KEY: requiredString,
     EMAIL_FROM: z.email().default('no-reply@example.com'),
 
