@@ -46,7 +46,12 @@ export function OrderList({ orders }: OrderListProps) {
         {orders.map((order) => (
           <TableRow key={order.id} data-testid="order-row" data-order-id={order.id}>
             <TableCell>
-              <code className="font-mono text-xs">{order.id.slice(0, 8)}</code>
+              <Link
+                href={orderDetailPath(order.storeId, order.id)}
+                className="font-mono text-xs underline-offset-4 hover:underline"
+              >
+                {order.id.slice(0, 8)}
+              </Link>
             </TableCell>
             <TableCell>
               <StatusPill kind="order" status={order.status} />
