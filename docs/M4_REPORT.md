@@ -38,3 +38,43 @@ scaffolding; M4 is the first milestone to read and write them.
 
 ## 2. Design deviations
 
+Every departure from the earliest drafts of `docs/M4_DESIGN.md` was caught and corrected **before**
+the corresponding code was written against the wrong assumption, and the document's text was
+updated in place rather than left to drift:
+
+- An early design assumed download tokens could be "found and reused if still usable." Impossible
+  given the schema's own design (only the hash is ever persisted) — corrected to "always mint a
+  fresh token on every call that needs a working link," before any repository code existed.
+- An early design assumed `downloadTokensRepository.getUsableByToken` would need a `storeId`
+  parameter and the route a `:slug` path segment. Unnecessary — `token_hash` is globally unique —
+  and dropped before the route or the worker's URL-building code was written, which also removed an
+  entire planned "resolve a store's slug from its id in the worker" sub-problem.
+- An early draft of `processDeliverOrder` used a placeholder filename (`'your file'`) for every
+  download link. Replaced with `entitlementsRepository.resolveSoldAsset`, which resolves the real
+  filename at the order item's frozen `asset_version` (two separate typed queries joined in JS, not
+  a raw-`sql` correlated subquery across `order_items`/`product_assets` — the exact bug class M3
+  found three times, see `docs/M3_DESIGN.md` §10).
+- A stray `QUEUE_NAMES` import/re-export in the first draft of `fulfillmentRepository` (confused
+  with the worker's own `queueForJobType`; `outbox_jobs` has no `queue` column) was removed before
+  it was ever typechecked.
+
+Two deviations were caught by tooling after the code was written, both fixed immediately:
+
+- `apps/worker`'s `DeliveryJobDeps.db` and `createDbOutboxStore`'s parameter were first typed as the
+  raw drizzle `Db`, not the `DbHandle` every scope helper (`withServiceScope`, etc.) actually
+  requires — a typecheck error, fixed by correcting the type imports.
+- `apps/api/src/routes/v1/downloads.ts`'s `Readable.fromWeb(stream)` call failed to typecheck only
+  from `apps/web` (not from `apps/api` itself): `StoragePort.read()`'s declared return type names
+  the ambient global `ReadableStream`, which resolves to a structurally different type depending on
+  which `lib` a _consuming_ package's tsconfig enables (Next.js adds `dom`/`dom.iterable`; `apps/api`
+  does not), and `Readable.fromWeb` specifically wants `node:stream/web`'s own type. Fixed by casting
+  through `unknown` to that exact type at the one call site, independent of whichever lib happened
+  to be in scope for the project doing the typechecking.
+
+One scope decision, not a bug: `apps/worker` does not crash at boot when `SECRET_ENCRYPTION_KEY` is
+unset (mirroring `apps/api`'s own "lazy failure, only the dependent route fails" convention) — a
+dead-code standalone `apps/worker/src/secrets.ts` was written against the opposite assumption, found
+unused, and deleted before it ever had a caller.
+
+## 3. Acceptance gate evidence
+
