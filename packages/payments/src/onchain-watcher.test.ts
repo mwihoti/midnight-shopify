@@ -91,3 +91,49 @@ describe('createOnchainWatcherAdapter', () => {
     );
     const status = await adapter.getInvoice(ACCOUNT_REF, invoice.providerInvoiceId);
     expect(status.state).toBe('pending');
+    expect(status.final).toBe(false);
+  });
+
+  it('getInvoice settles once two sources agree and confirmations clear the threshold', async () => {
+    const observation: OnchainTransferObservation = {
+      txHash: '0xabc',
+      confirmations: 3,
+      occurredAt: new Date('2026-01-01T00:05:00Z'),
+    };
+    const adapter = createOnchainWatcherAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      rpcSources: [source('a', observation), source('b', observation)],
+      confirmations: 2,
+      randomSaltBaseUnits: () => 0,
+      clock: () => new Date('2026-01-01T00:10:00Z'),
+    });
+    const invoice = await adapter.createInvoice(
+      invoiceInput({ expiresAt: new Date('2027-01-01T00:00:00Z') }),
+      'idem-3',
+    );
+    const status = await adapter.getInvoice(ACCOUNT_REF, invoice.providerInvoiceId);
+    expect(status.state).toBe('settled');
+    expect(status.final).toBe(true);
+    expect(status.settlementRefs).toEqual(['0xabc']);
+  });
+
+  it('getInvoice reports expired once past expiresAt with nothing observed', async () => {
+    let now = new Date('2026-01-01T00:00:00Z');
+    const adapter = createOnchainWatcherAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      rpcSources: [source('a', null), source('b', null)],
+      randomSaltBaseUnits: () => 0,
+      clock: () => now,
+    });
+    const invoice = await adapter.createInvoice(
+      invoiceInput({ expiresAt: new Date('2026-01-01T01:00:00Z') }),
+      'idem-4',
+    );
+    now = new Date('2026-01-01T02:00:00Z');
+    const status = await adapter.getInvoice(ACCOUNT_REF, invoice.providerInvoiceId);
+    expect(status.state).toBe('expired');
+    expect(status.final).toBe(true);
+  });
+});
