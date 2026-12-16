@@ -71,3 +71,75 @@ export interface PaymentReconciliationSweepSummary {
   readonly expiredOrders: number;
   readonly expiredAttempts: number;
   readonly polled: number;
+  readonly settled: number;
+  readonly exceptioned: number;
+  readonly skippedNoAdapter: number;
+  readonly failed: number;
+}
+
+const EXCEPTION_REASONS = new Set([
+  'underpaid',
+  'overpaid',
+  'asset_or_network_mismatch',
+  'missing_received_amount',
+]);
+
+/** Moves one abandoned order, and every still-open attempt under it, to `expired`. */
+async function expireOrder(db: DbHandle, order: OrderRow): Promise<number> {
+  return withServiceScope(db, async (scope) => {
+    await ordersRepository.transition(scope, order.id, 'expired', {}, order.storeId);
+    const attempts = await paymentAttemptsRepository.listForOrder(scope, order.storeId, order.id);
+    let expiredAttempts = 0;
+    for (const attempt of attempts) {
+      if (attempt.status === 'created' || attempt.status === 'pending') {
+        await paymentAttemptsRepository.transition(scope, attempt.storeId, attempt.id, 'expired');
+        expiredAttempts += 1;
+      }
+    }
+    return expiredAttempts;
+  });
+}
+
+/** Polls one attempt's authoritative state and applies the same decision `webhooks.ts` would. */
+async function pollAttempt(
+  db: DbHandle,
+  attempt: PaymentAttemptRow,
+  target: ReconciliationAdapter,
+): Promise<{ reason: string }> {
+  const status = await target.adapter.getInvoice(target.accountRef, attempt.providerInvoiceId);
+  const expected = parseStoredAssetAmount(attempt.asset, attempt.network, attempt.expectedAmount);
+  const decision = decideSettlement(
+    {
+      status: attempt.status,
+      expectedAmountBaseUnits: expected.amountBaseUnits,
+      asset: attempt.asset,
+      network: attempt.network,
+    },
+    {
+      state: status.state,
+      received: status.received
+        ? {
+            amountBaseUnits: status.received.amountBaseUnits,
+            asset: status.received.asset,
+            network: status.received.network,
+          }
+        : undefined,
+    },
+  );
+
+  await withServiceScope(db, async (scope) => {
+    if (decision.paymentStatus !== attempt.status) {
+      await paymentAttemptsRepository.transition(
+        scope,
+        attempt.storeId,
+        attempt.id,
+        decision.paymentStatus,
+        {
+          settledAmount:
+            decision.paymentStatus === 'settled' && status.received
+              ? formatStoredAssetAmount(status.received)
+              : undefined,
+        },
+      );
+    }
+    if (decision.orderStatus) {
