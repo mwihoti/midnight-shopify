@@ -1,0 +1,31 @@
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@veilcommerce/ui';
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+
+import { DownloadButton } from '@/components/download-button';
+import { parseDownloadTokenParam } from '@/lib/downloads/routes';
+
+export const metadata: Metadata = { title: 'Download' };
+
+/** Never cached: a token is single-use state, never a static address. */
+export const dynamic = 'force-dynamic';
+
+interface DownloadPageProps {
+  params: Promise<{ token: string }>;
+}
+
+/**
+ * Signed-download landing page (M4 design, docs/M4_DESIGN.md §5/§8), reached from the buyer order
+ * status page's download list and the magic-link delivery e-mail. No `:slug` — the raw token is the
+ * whole lookup key at the API too.
+ *
+ * This page itself never calls the redemption route: `GET /v1/public/downloads/:token` is a
+ * single-use capability (the API increments the token's bounded `use_count` as part of the SAME
+ * transaction that validates it, with no separate "peek" endpoint), so probing it on every page
+ * load — including a buyer simply reloading this confirmation page — would silently spend part of
+ * a legitimate token's limited budget before the buyer ever pressed a button. Only a malformed
+ * segment (never a value that could be a real token) is rejected here, with the same `notFound()`
+ * every other dynamic route in this app uses for a segment that cannot possibly resolve. A token
+ * that is well-formed but unknown, expired, exhausted or revoked is indistinguishable from any
+ * other failure until the buyer actually presses "Download file" (`components/download-button.tsx`),
+ * which is also where that outcome is shown as a plain-language message instead of raw JSON.
