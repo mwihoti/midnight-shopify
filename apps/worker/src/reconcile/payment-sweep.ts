@@ -143,3 +143,75 @@ async function pollAttempt(
       );
     }
     if (decision.orderStatus) {
+      await ordersRepository.transition(
+        scope,
+        attempt.orderId,
+        decision.orderStatus,
+        {},
+        attempt.storeId,
+      );
+    }
+  });
+
+  return { reason: decision.reason };
+}
+
+export async function runPaymentReconciliationSweep(
+  options: PaymentReconciliationSweepOptions,
+): Promise<PaymentReconciliationSweepSummary> {
+  const { db, resolveAdapter, logger } = options;
+  const now = (options.now ?? (() => new Date()))();
+  const limit = options.limit ?? 100;
+
+  let expiredOrders = 0;
+  let expiredAttempts = 0;
+  const due = await withServiceScope(db, (scope) =>
+    ordersRepository.listExpiredPending(scope, now, limit),
+  );
+  for (const order of due) {
+    expiredAttempts += await expireOrder(db, order);
+    expiredOrders += 1;
+  }
+
+  let polled = 0;
+  let settled = 0;
+  let exceptioned = 0;
+  let skippedNoAdapter = 0;
+  let failed = 0;
+  const warnedProviders = new Set<string>();
+  const candidates = await withServiceScope(db, (scope) =>
+    paymentAttemptsRepository.listForReconciliation(scope, limit),
+  );
+  for (const attempt of candidates) {
+    const target = resolveAdapter(attempt);
+    if (!target) {
+      skippedNoAdapter += 1;
+      if (!warnedProviders.has(attempt.provider)) {
+        warnedProviders.add(attempt.provider);
+        logger?.warn(
+          { provider: attempt.provider },
+          'reconciliation: no worker-side adapter wired for this provider yet',
+        );
+      }
+      continue;
+    }
+    polled += 1;
+    try {
+      const { reason } = await pollAttempt(db, attempt, target);
+      if (reason === 'exact_match') settled += 1;
+      else if (EXCEPTION_REASONS.has(reason)) exceptioned += 1;
+      logger?.info(
+        { provider: attempt.provider, paymentAttemptId: attempt.id, reason },
+        'reconciliation: polled payment attempt',
+      );
+    } catch (error) {
+      failed += 1;
+      logger?.error(
+        { provider: attempt.provider, paymentAttemptId: attempt.id, err: error },
+        'reconciliation: poll failed',
+      );
+    }
+  }
+
+  return { expiredOrders, expiredAttempts, polled, settled, exceptioned, skippedNoAdapter, failed };
+}
