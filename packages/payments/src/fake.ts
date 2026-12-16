@@ -147,3 +147,77 @@ export function createFakeAdapter(options: FakeAdapterOptions): PaymentAdapter {
       providerInvoiceId,
       paymentAttemptId: input.paymentAttemptId,
       expected: input.expected,
+      expiresAt: input.expiresAt,
+      state: 'created',
+      createdAt: now,
+      payInstructions: {
+        mode: 'simulation',
+        note: 'SIMULATION - no real payment is required. This checkout settles only when a test or operator posts a signed fake webhook event.',
+        providerInvoiceId,
+      },
+    };
+  }
+
+  async function verifyWebhook(
+    rawBody: Uint8Array,
+    headers: Record<string, string>,
+    accountRef: string,
+  ): Promise<VerifiedEvent> {
+    const signatureHeader = headers['x-fake-signature'] ?? headers['X-Fake-Signature'];
+    if (typeof signatureHeader !== 'string' || signatureHeader.length === 0) {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'missing x-fake-signature header');
+    }
+    const body = Buffer.from(rawBody);
+    const expectedHex = createHmac('sha256', webhookSecret).update(body).digest('hex');
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    let givenBuf: Buffer;
+    try {
+      givenBuf = Buffer.from(signatureHeader, 'hex');
+    } catch {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'signature is not valid hex');
+    }
+    if (givenBuf.length !== expectedBuf.length || !timingSafeEqual(givenBuf, expectedBuf)) {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'signature does not match');
+    }
+
+    let parsed: z.infer<typeof fakeWebhookPayloadSchema>;
+    try {
+      parsed = fakeWebhookPayloadSchema.parse(JSON.parse(body.toString('utf8')));
+    } catch {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'malformed webhook payload');
+    }
+
+    const token = decodeInvoiceId(parsed.providerInvoiceId);
+    if (token.accountRef !== accountRef) {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'invoice does not belong to this account');
+    }
+
+    return {
+      provider: 'fake',
+      accountRef,
+      eventId: parsed.eventId,
+      type: parsed.type,
+      providerInvoiceId: parsed.providerInvoiceId,
+      occurredAt: new Date(parsed.occurredAt),
+      state: parsed.state,
+      received:
+        parsed.received === undefined
+          ? undefined
+          : {
+              asset: parsed.received.asset,
+              network: parsed.received.network,
+              amountBaseUnits: BigInt(parsed.received.amountBaseUnits),
+              decimals: parsed.received.decimals,
+            },
+      payloadDigest: createHash('sha256').update(body).digest('hex'),
+    };
+  }
+
+  async function getInvoice(accountRef: string, invoiceId: string): Promise<InvoiceStatus> {
+    const token = decodeInvoiceId(invoiceId);
+    if (token.accountRef !== accountRef) {
+      throw new AppError('NOT_FOUND', 'unknown fake invoice id');
+    }
+    const now = clock();
+    const expiresAt = new Date(token.expiresAt);
+    const state: PaymentState = now > expiresAt ? 'expired' : 'created';
