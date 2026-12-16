@@ -33,3 +33,38 @@ async function createForOrder(
   const values = lines.flatMap((line) =>
     Array.from({ length: line.quantity }, (_unused, index) => ({
       storeId,
+      orderItemId: line.orderItemId,
+      sequenceNo: index + 1,
+      ownerBinding,
+    })),
+  );
+  if (values.length === 0) return [];
+  await scope.tx.insert(entitlements).values(values).onConflictDoNothing();
+  const orderItemIds = [...new Set(lines.map((line) => line.orderItemId))];
+  return scope.tx
+    .select()
+    .from(entitlements)
+    .where(and(eq(entitlements.storeId, storeId), inArray(entitlements.orderItemId, orderItemIds)));
+}
+
+async function listByIds(
+  scope: ServiceScope,
+  storeId: string,
+  ids: readonly string[],
+): Promise<EntitlementRow[]> {
+  if (ids.length === 0) return [];
+  return scope.tx
+    .select()
+    .from(entitlements)
+    .where(and(eq(entitlements.storeId, storeId), inArray(entitlements.id, [...ids])));
+}
+
+async function listByOrderItemIds(
+  scope: ServiceScope,
+  storeId: string,
+  orderItemIds: readonly string[],
+): Promise<EntitlementRow[]> {
+  if (orderItemIds.length === 0) return [];
+  return scope.tx
+    .select()
+    .from(entitlements)
