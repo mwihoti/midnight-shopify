@@ -41,3 +41,45 @@ export function createDbOutboxStore(db: DbHandle, options: DbOutboxStoreOptions 
       if (!isJobType(row.type)) continue;
       records.push({
         id: row.id,
+        // `outbox_jobs` has no store scope for platform-level jobs (schema comment); the port
+        // requires one, and every M4 job type is store-scoped, so this is never actually null in
+        // practice for a row this store produces.
+        storeId: row.storeId ?? '',
+        queue: queueForJobType(row.type),
+        type: row.type,
+        dedupeKey: row.dedupeKey,
+        payload: row.payload,
+        attempts: row.attempts,
+        availableAt: row.nextAttemptAt,
+        createdAt: row.createdAt,
+      });
+    }
+    return records;
+  }
+
+  async function markAttempt(input: MarkAttemptInput): Promise<void> {
+    const { outcome } = input;
+    await withServiceScope(db, async (scope) => {
+      switch (outcome.kind) {
+        case 'enqueued':
+          // "Enqueued" only means BullMQ accepted the job; the processor marks `succeeded` /
+          // `markFailed` marks `failed` later (docs/M4_DESIGN.md §3's outcome table). Nothing to do
+          // here - the row is already `processing` from `fetchDue`'s own claim UPDATE.
+          return;
+        case 'retry':
+          await outboxRepository.markRetry(scope, input.id, {
+            error: outcome.error,
+            nextAttemptAt: outcome.nextAttemptAt,
+          });
+          return;
+        case 'parked':
+          await outboxRepository.markParked(scope, input.id, { error: outcome.error });
+          return;
+      }
+    });
+  }
+
+  return { fetchDueJobs, markAttempt };
+}
+
+export type { AttemptOutcome };
