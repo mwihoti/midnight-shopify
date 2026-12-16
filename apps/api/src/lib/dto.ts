@@ -422,3 +422,148 @@ export function toCartQuoteDto(
     itemCount: total.itemCount,
   };
 }
+
+// ---------------------------------------------------------------------------
+// M3: payment accounts, orders, payment attempts (docs/M3_DESIGN.md).
+// ---------------------------------------------------------------------------
+
+/**
+ * Checkout-time pay-to / pay-instructions are never persisted as their own columns - there is no
+ * place in `payment_attempts` for them, and they only exist once, inside the adapter's `Invoice`
+ * response. `createInvoice`'s caller (`routes/v1/checkout.ts`) folds them into the single
+ * `provider_data` jsonb column alongside the adapter's own reconciliation state, under this
+ * envelope shape, so a buyer re-fetching their order later still sees the instructions they were
+ * first shown. `internal` is never serialised to any DTO; `payTo` / `payInstructions` are, because
+ * they were buyer-facing from the moment the adapter returned them.
+ */
+export interface PaymentAttemptProviderDataEnvelope {
+  internal?: Record<string, unknown> | null | undefined;
+  payTo?:
+    { address: string; asset: string; network: string; amountBaseUnits: string } | null | undefined;
+  payInstructions?: Record<string, string> | null | undefined;
+}
+
+const assetAmountDtoSchema = z.object({
+  asset: z.string(),
+  network: z.string(),
+  amountBaseUnits: minorUnitsString,
+  decimals: z.number().int(),
+}) satisfies z.ZodType<AssetAmountDto>;
+
+export const paymentAttemptDtoSchema = z.object({
+  id: uuidSchema,
+  // `z.string()`, not the narrower `paymentProviderIdSchema`: fastify's route typing infers the
+  // handler's expected return type straight from this schema, and `toPaymentAttemptDto` returns the
+  // `PaymentAttemptDto` interface, which declares `provider: string` (same reasoning as `status`
+  // below) - a narrower schema type here would make every route that returns it fail to typecheck.
+  provider: z.string(),
+  status: z.string(),
+  expected: assetAmountDtoSchema,
+  expiresAt: isoDate,
+  checkoutUrl: z.string().nullable(),
+  payTo: z
+    .object({
+      address: z.string(),
+      asset: z.string(),
+      network: z.string(),
+      amountBaseUnits: z.string(),
+    })
+    .nullable(),
+  payInstructions: z.record(z.string(), z.string()).nullable(),
+}) satisfies z.ZodType<PaymentAttemptDto>;
+
+export const orderDtoSchema = z.object({
+  id: uuidSchema,
+  status: z.string(),
+  totalMinor: minorUnitsString,
+  currency: z.string(),
+  createdAt: isoDate,
+  expiresAt: isoDate,
+  paidAt: isoDate.nullable(),
+}) satisfies z.ZodType<OrderDto>;
+
+export const merchantOrderDtoSchema = orderDtoSchema.extend({
+  storeId: uuidSchema,
+  itemCount: z.number().int(),
+}) satisfies z.ZodType<MerchantOrderDto>;
+
+export const merchantOrderListSchema = z.object({
+  items: z.array(merchantOrderDtoSchema),
+  nextCursor: z.string().nullable(),
+});
+
+export const checkoutResultDtoSchema = z.object({
+  order: orderDtoSchema,
+  paymentAttempt: paymentAttemptDtoSchema,
+});
+
+/**
+ * `hasApiKey` is the only signal a client ever gets about `secret_ref`: true once a value has been
+ * sealed into it, never the value, never even whether it decrypts (that would leak key health).
+ */
+export const paymentAccountDtoSchema = z.object({
+  id: uuidSchema,
+  storeId: uuidSchema,
+  // See the comment on `paymentAttemptDtoSchema.provider` above.
+  provider: z.string(),
+  externalAccountRef: z.string(),
+  status: z.string(),
+  hasApiKey: z.boolean(),
+  settlementConfig: z.record(z.string(), z.unknown()).nullable(),
+  createdAt: isoDate,
+  updatedAt: isoDate,
+}) satisfies z.ZodType<PaymentAccountDto>;
+
+export const paymentAccountListSchema = z.object({ items: z.array(paymentAccountDtoSchema) });
+
+export function toOrderDto(order: OrderRow): OrderDto {
+  return {
+    id: order.id,
+    status: order.status,
+    totalMinor: order.totalMinor.toString(),
+    currency: order.currency,
+    createdAt: order.createdAt.toISOString(),
+    expiresAt: order.expiresAt.toISOString(),
+    paidAt: order.paidAt?.toISOString() ?? null,
+  };
+}
+
+export function toMerchantOrderDto(order: OrderRow, itemCount: number): MerchantOrderDto {
+  return { ...toOrderDto(order), storeId: order.storeId, itemCount };
+}
+
+/** Reconstructs `expected` from `(asset, network, expectedAmount)` - see `@veilcommerce/commerce`. */
+export function toPaymentAttemptDto(attempt: PaymentAttemptRow): PaymentAttemptDto {
+  const envelope = (attempt.providerData ?? {}) as PaymentAttemptProviderDataEnvelope;
+  const expected = parseStoredAssetAmount(attempt.asset, attempt.network, attempt.expectedAmount);
+  return {
+    id: attempt.id,
+    provider: attempt.provider,
+    status: attempt.status,
+    expected: {
+      asset: expected.asset,
+      network: expected.network,
+      amountBaseUnits: expected.amountBaseUnits.toString(),
+      decimals: expected.decimals,
+    },
+    expiresAt: attempt.expiresAt.toISOString(),
+    checkoutUrl: attempt.checkoutUrl,
+    payTo: envelope.payTo ?? null,
+    payInstructions: envelope.payInstructions ?? null,
+  };
+}
+
+/** `hasApiKey` is true once `secret_ref` has ever been set; the value itself never reaches this file. */
+export function toPaymentAccountDto(account: PaymentAccountRow): PaymentAccountDto {
+  return {
+    id: account.id,
+    storeId: account.storeId,
+    provider: account.provider,
+    externalAccountRef: account.externalAccountRef,
+    status: account.status,
+    hasApiKey: account.secretRef !== null,
+    settlementConfig: account.settlementConfig,
+    createdAt: account.createdAt.toISOString(),
+    updatedAt: account.updatedAt.toISOString(),
+  };
+}
