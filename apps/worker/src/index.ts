@@ -237,7 +237,7 @@ async function main(): Promise<void> {
       backoff: DEFAULT_BACKOFF,
       reconciliationIntervalMs: RECONCILIATION_INTERVAL_MS,
     },
-    'worker started (delivery/credential queues: M0 skeleton, acknowledge only; payment reconciliation: M3, live)',
+    'worker started (delivery queue: M4, live; credential-issuance queue: M5 skeleton, acknowledge only; payment reconciliation: M3, live)',
   );
 }
 
