@@ -539,7 +539,12 @@ export function toOrderDto(order: OrderRow): OrderDto {
 }
 
 export function toMerchantOrderDto(order: OrderRow, itemCount: number): MerchantOrderDto {
-  return { ...toOrderDto(order), storeId: order.storeId, itemCount };
+  return {
+    ...toOrderDto(order),
+    storeId: order.storeId,
+    itemCount,
+    refundStatus: order.refundStatus,
+  };
 }
 
 /** Reconstructs `expected` from `(asset, network, expectedAmount)` - see `@veilcommerce/commerce`. */
