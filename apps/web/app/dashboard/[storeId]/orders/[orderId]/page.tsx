@@ -170,3 +170,43 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
           <div className="space-y-6">
             {hasExceptionAction ? (
               <Card data-slot="order-exception">
+                <CardHeader>
+                  <CardTitle as="h2">Payment exception</CardTitle>
+                  <CardDescription>
+                    The automatic settlement check could not confirm this payment. Confirm it only
+                    after checking the provider&rsquo;s own dashboard or explorer yourself.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {canManage ? (
+                    <OrderExceptionActions storeId={store.id} order={order} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Reserved for owners and admins.</p>
+                  )}
+                </CardContent>
+              </Card>
+            ) : null}
+
+            {hasRefundAction ? (
+              <Card data-slot="order-refund">
+                <CardHeader>
+                  <CardTitle as="h2">Refund</CardTitle>
+                  <CardDescription>
+                    Records a refund you execute off-platform; this never moves money itself.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {canManage ? (
+                    <OrderRefundActions storeId={store.id} order={order} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Reserved for owners and admins.</p>
+                  )}
+                </CardContent>
+              </Card>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
