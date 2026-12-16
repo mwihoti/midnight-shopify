@@ -26,3 +26,31 @@ export interface CartQuoteResult {
  * this server, on this origin, and the endpoint it reaches reads no identity at all (no session,
  * no cookie authority, no state change), so no ambient privilege can be borrowed through it.
  * Without the override an inbound link would turn into a `403 FORBIDDEN details.reason='csrf'`
+ * error page for a buyer who did nothing wrong.
+ *
+ * A refusal of the cart itself (`400`, `404`, `422`) is a readable sentence and a cart the buyer
+ * can still edit, never a thrown error: the usual cause is a product that was unpublished or
+ * archived after it was added. Anything else follows the house rule and throws.
+ */
+export async function loadCartQuote(slug: string, body: CartQuoteBody): Promise<CartQuoteResult> {
+  const path = `/v1/public/stores/${encodeURIComponent(slug)}/cart/quote`;
+  const result = await apiCall<CartQuoteDto>(path, {
+    method: 'POST',
+    body,
+    headers: { 'sec-fetch-site': 'same-origin' },
+  });
+  if (result.ok) return { quote: result.data, message: undefined };
+
+  if (result.status === 404 || result.status === 422 || result.status === 400) {
+    const productSlug = result.error.details?.['productSlug'];
+    const named =
+      typeof productSlug === 'string'
+        ? `“${productSlug}” is no longer on sale in this store.`
+        : 'A product in this cart is no longer on sale in this store.';
+    return { quote: null, message: `${named} Remove it to price the rest of the cart.` };
+  }
+
+  throw new Error(
+    `POST ${path} failed: ${result.error.code} (status ${result.status}, request ${result.error.requestId})`,
+  );
+}
