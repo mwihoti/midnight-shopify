@@ -36,3 +36,41 @@ function hashToken(rawToken: string): string {
 }
 
 async function mint(
+  scope: ServiceScope,
+  storeId: string,
+  input: MintDownloadTokenInput,
+): Promise<MintedDownloadToken> {
+  const now = (input.clock ?? (() => new Date()))();
+  const rawToken = randomBytes(32).toString('hex');
+  const rows = await scope.tx
+    .insert(downloadTokens)
+    .values({
+      storeId,
+      entitlementId: input.entitlementId,
+      tokenHash: hashToken(rawToken),
+      expiresAt: input.expiresAt ?? new Date(now.getTime() + DOWNLOAD_TOKEN_TTL_MS_DEFAULT),
+      maxUses: input.maxUses ?? DOWNLOAD_TOKEN_MAX_USES_DEFAULT,
+    })
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error('download_tokens insert returned no row');
+  return { row, rawToken };
+}
+
+/**
+ * Resolve a bearer token to its row, or `null` for ANY failure reason - unknown, expired or
+ * exhausted (docs/M4_DESIGN.md §5: a download token is a bearer capability, and the route answers
+ * the same 404 regardless of which of these it was). `token_hash` is GLOBALLY unique, so this
+ * needs no store scope - the token alone resolves its own store (`row.storeId`), the same way
+ * webhook ingress discovers `storeId` from the payment attempt it looks up rather than the URL.
+ */
+async function getUsableByToken(
+  scope: ServiceScope,
+  rawToken: string,
+  now: Date = new Date(),
+): Promise<DownloadTokenRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(downloadTokens)
+    .where(eq(downloadTokens.tokenHash, hashToken(rawToken)))
+    .limit(1);
