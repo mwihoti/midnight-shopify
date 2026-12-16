@@ -177,3 +177,93 @@ async function create(
 
   const created = await getPublic(scope, storeId, insertedId);
   if (!created) throw new Error('created order is not visible to its creator');
+  await auditEventsRepository.record(scope, {
+    action: 'order.create',
+    resourceId: created.id,
+    actorId: actor.userId ?? null,
+    ipHash: actor.ipHash ?? null,
+    metadata: { currency: created.currency, itemCount: input.items.length },
+  });
+  return created;
+}
+
+/** The order matching an idempotency key, or null when this is the first call with that key. */
+async function getByIdempotencyKey(
+  scope: ServiceScope,
+  storeId: string,
+  idempotencyKey: string,
+): Promise<OrderRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, storeId), eq(orders.idempotencyKey, idempotencyKey)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** Service-role lookup (checkout, webhook ingress, buyer order-status page): explicit storeId. */
+async function getPublic(
+  scope: ServiceScope,
+  storeId: string,
+  orderId: string,
+): Promise<OrderRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, storeId), eq(orders.id, orderId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** Merchant dashboard lookup: tenant comes from the scope, RLS is the backstop. */
+async function getByIdForStore(scope: StoreScope, orderId: string): Promise<OrderRow | null> {
+  const rows = await scope.tx
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, scope.storeId), eq(orders.id, orderId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+async function getItemsForOrder(
+  scope: StoreScope | ServiceScope,
+  orderId: string,
+  explicitStoreId?: string,
+): Promise<OrderItemRow[]> {
+  const storeId = resolveStoreId(scope, explicitStoreId);
+  return scope.tx
+    .select()
+    .from(orderItems)
+    .where(and(eq(orderItems.storeId, storeId), eq(orderItems.orderId, orderId)))
+    .orderBy(asc(orderItems.createdAt));
+}
+
+/** Merchant dashboard list, newest first, keyset-paginated on `(created_at, id)` descending. */
+async function listForStore(
+  scope: StoreScope,
+  filter: OrderListFilter = {},
+): Promise<OrderListPage> {
+  const limit = Math.min(
+    Math.max(filter.limit ?? ORDER_PAGE_LIMIT_DEFAULT, 1),
+    ORDER_PAGE_LIMIT_MAX,
+  );
+  const conditions = [eq(orders.storeId, scope.storeId)];
+  if (filter.status !== undefined) conditions.push(eq(orders.status, filter.status));
+  if (filter.cursor !== undefined && filter.cursor !== null && filter.cursor !== '') {
+    conditions.push(orderCursorCondition(filter.cursor));
+  }
+  const rows = await scope.tx
+    .select({ ...getTableColumns(orders), cursorAt: ORDER_CURSOR_AT })
+    .from(orders)
+    .where(and(...conditions))
+    .orderBy(desc(orders.createdAt), desc(orders.id))
+    .limit(limit + 1);
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  return {
+    items: page.map(({ cursorAt: _cursorAt, ...row }) => row),
+    nextCursor: rows.length > limit && last ? encodeOrderCursor(last) : null,
+  };
+}
+
+/**
