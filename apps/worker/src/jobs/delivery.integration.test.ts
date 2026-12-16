@@ -256,3 +256,46 @@ describe.skipIf(!available)('M4 delivery queue processors against real Postgres'
 
     const entitlementIds = await withServiceScope(handle, async (scope) => {
       const items = await ordersRepository.getItemsForOrder(scope, orderId, storeId);
+      const rows = await entitlementsRepository.listByOrderItemIds(
+        scope,
+        storeId,
+        items.map((item) => item.id),
+      );
+      return rows.map((row) => row.id);
+    });
+    expect(entitlementIds).toHaveLength(quantity);
+
+    return { orderId, buyerEmail, entitlementIds };
+  }
+
+  function depsWith(email: ReturnType<typeof createFakeEmailAdapter>): DeliveryJobDeps {
+    return {
+      db: handle,
+      email,
+      secretEncryptionKey: SECRET_ENCRYPTION_KEY,
+      appBaseUrl: ORIGIN,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // processSendOrderEmail
+  // -------------------------------------------------------------------------
+
+  it('sends exactly one receipt e-mail to the buyer address', async () => {
+    const { orderId, buyerEmail } = await seedPaidOrder(1);
+    const email = createFakeEmailAdapter();
+
+    await processSendOrderEmail(depsWith(email), {
+      type: 'send_order_email',
+      storeId,
+      orderId,
+      template: 'receipt',
+    });
+
+    expect(email.sent).toHaveLength(1);
+    const message = email.sent[0] as EmailMessage;
+    expect(message.to).toBe(buyerEmail);
+    expect(message.subject).toBe(`Order confirmation - ${orderId}`);
+    expect(message.text).toContain('Thank you for your order');
+    expect(message.text).toContain(orderId);
+  });
