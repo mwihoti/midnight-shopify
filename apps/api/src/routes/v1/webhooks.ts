@@ -47,7 +47,9 @@ import {
 } from '@veilcommerce/commerce';
 import { AppError, paymentProviderIdSchema } from '@veilcommerce/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 
+import { requirePaymentAdapter, resolvePaymentAdapter } from '../../payments.js';
 import { useRawBody } from '../../plugins/raw-body.js';
 
 /**
@@ -56,6 +58,33 @@ import { useRawBody } from '../../plugins/raw-body.js';
  * `config: { rateLimit: WEBHOOK_RATE_LIMIT }`.
  */
 export const WEBHOOK_RATE_LIMIT = { max: 600, timeWindow: '1 minute' } as const;
+
+const webhookParamsSchema = z.object({
+  provider: paymentProviderIdSchema,
+  accountRef: z.string().trim().min(1).max(256),
+});
+const webhookAckSchema = z.object({ received: z.literal(true) });
+
+/** Unknown provider account ref: the caller is a machine, not a browser - no leak-nothing rule. */
+function webhookAccountNotFound(): AppError {
+  return new AppError(
+    'NOT_FOUND',
+    'no payment account matches this provider and account reference',
+  );
+}
+
+/** `IncomingHttpHeaders` may repeat a header as an array; adapters only ever need one value. */
+function normalizeHeaders(
+  headers: Record<string, string | string[] | undefined>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (typeof value === 'string') result[key] = value;
+    else if (Array.isArray(value) && value.length > 0 && value[0] !== undefined)
+      result[key] = value[0];
+  }
+  return result;
+}
 
 export const webhookRoutes: FastifyPluginAsyncZod = async (app) => {
   // Replace JSON/text parsers with a Buffer parser for everything under this prefix.
