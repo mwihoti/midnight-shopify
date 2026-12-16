@@ -120,3 +120,64 @@ export const updatePaymentAccountBodySchema = z.object({
   status: z.enum(['pending', 'active', 'disabled']).optional(),
 });
 export type UpdatePaymentAccountBody = z.infer<typeof updatePaymentAccountBodySchema>;
+
+export const orderIdParamsSchema = z.object({ orderId: uuidSchema });
+
+// ---------------------------------------------------------------------------
+// DTOs. Amounts are decimal strings (bigint does not survive JSON.stringify). Buyer-facing shapes
+// never carry `providerData`, `secretRef` or any object/account id.
+// ---------------------------------------------------------------------------
+
+export interface AssetAmountDto {
+  asset: string;
+  network: string;
+  /** Integer base units as a decimal string. */
+  amountBaseUnits: string;
+  decimals: number;
+}
+
+export interface PaymentAttemptDto {
+  id: string;
+  provider: string;
+  status: string;
+  expected: AssetAmountDto;
+  expiresAt: string;
+  checkoutUrl: string | null;
+  payTo: { address: string; asset: string; network: string; amountBaseUnits: string } | null;
+  /** Buyer-facing, non-secret pay instructions (string values only); absent for hosted checkout. */
+  payInstructions: Record<string, string> | null;
+}
+
+export interface OrderDto {
+  id: string;
+  status: string;
+  totalMinor: string;
+  currency: string;
+  createdAt: string;
+  expiresAt: string;
+  paidAt: string | null;
+}
+
+export interface CheckoutResultDto {
+  order: OrderDto;
+  paymentAttempt: PaymentAttemptDto;
+}
+
+/** Merchant dashboard projection: adds nothing secret, but does add the `storeId` the buyer never sees. */
+export interface MerchantOrderDto extends OrderDto {
+  storeId: string;
+  itemCount: number;
+}
+
+export interface PaymentAccountDto {
+  id: string;
+  storeId: string;
+  provider: string;
+  externalAccountRef: string;
+  status: string;
+  /** True once an `apiKey` has been sealed into `secret_ref`; the key itself is never returned. */
+  hasApiKey: boolean;
+  settlementConfig: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+}
