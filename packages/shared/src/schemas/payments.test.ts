@@ -85,3 +85,46 @@ describe('checkoutBodySchema', () => {
     });
     expect(parsed.customerEmail).toBe('buyer@example.com');
   });
+});
+
+describe('payment-account schemas', () => {
+  it('accepts a hushh account with its settlement config', () => {
+    const body = createPaymentAccountBodySchema.parse({
+      provider: 'hushh',
+      externalAccountRef: 'alice.night',
+      settlementConfig: { recipient: 'alice.night', nightPerCurrencyUnit: '2.5' },
+    });
+    expect(hushhSettlementConfigSchema.parse(body.settlementConfig)).toEqual({
+      recipient: 'alice.night',
+      nightPerCurrencyUnit: '2.5',
+    });
+  });
+
+  it('accepts a request-network account with an api key, sealed later by the route', () => {
+    const body = createPaymentAccountBodySchema.parse({
+      provider: 'request-network',
+      externalAccountRef: 'client_abc123',
+      apiKey: 'rn_sk_test_xyz',
+      settlementConfig: { payeeAddress: '0x0000000000000000000000000000000000000001' },
+    });
+    expect(requestNetworkSettlementConfigSchema.parse(body.settlementConfig)).toEqual({
+      payeeAddress: '0x0000000000000000000000000000000000000001',
+    });
+    expect(body.apiKey).toBe('rn_sk_test_xyz');
+  });
+
+  it('rejects a settlement config carrying an unknown field (strictObject)', () => {
+    expect(() =>
+      hushhSettlementConfigSchema.parse({
+        recipient: 'alice.night',
+        nightPerCurrencyUnit: '2.5',
+        secretKey: 'should not be here',
+      }),
+    ).toThrow();
+  });
+
+  it('update schema accepts a partial patch with no provider (immutable after creation)', () => {
+    expect(() => updatePaymentAccountBodySchema.parse({ status: 'disabled' })).not.toThrow();
+    expect(() => updatePaymentAccountBodySchema.parse({})).not.toThrow();
+  });
+});
