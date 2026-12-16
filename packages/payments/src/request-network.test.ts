@@ -60,3 +60,65 @@ describe('createRequestNetworkAdapter', () => {
       createRequestNetworkAdapter({
         accountRef: ACCOUNT_REF,
         payeeAddress: '0xpayee',
+        webhookSecret: WEBHOOK_SECRET,
+        chainId: 1,
+        transport: stubTransport(),
+      }),
+    ).toThrow(/Sepolia/);
+  });
+
+  it('creates an invoice via the transport and carries the hosted link + fee', async () => {
+    const adapter = createRequestNetworkAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      webhookSecret: WEBHOOK_SECRET,
+      transport: stubTransport({
+        createPaymentRequest: async () => ({
+          requestId: 'req_42',
+          payLink: 'https://pay.example/req_42',
+          protocolFee: '0.009',
+        }),
+      }),
+    });
+    const invoice = await adapter.createInvoice(invoiceInput(), 'idem-1');
+    expect(invoice.providerInvoiceId).toBe('req_42');
+    expect(invoice.hostedUrl).toBe('https://pay.example/req_42');
+    expect(invoice.providerData?.['protocolFee']).toBe('0.009');
+  });
+
+  it('rejects a non-USDC expected asset', async () => {
+    const adapter = createRequestNetworkAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      webhookSecret: WEBHOOK_SECRET,
+      transport: stubTransport(),
+    });
+    await expect(
+      adapter.createInvoice(
+        invoiceInput({
+          expected: {
+            asset: 'BTC',
+            network: REQUEST_NETWORK_SEPOLIA_NETWORK,
+            amountBaseUnits: 1n,
+            decimals: 8,
+          },
+        }),
+        'idem-2',
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
+
+  it('maps payment.confirmed to settled and requires the delivery + signature headers', async () => {
+    const adapter = createRequestNetworkAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      webhookSecret: WEBHOOK_SECRET,
+      transport: stubTransport(),
+    });
+    const body = Buffer.from(
+      JSON.stringify({
+        requestId: 'req_1',
+        event: 'payment.confirmed',
+        status: 'confirmed',
+        amountPaid: '10000000',
+        occurredAt: '2026-01-01T00:00:00Z',
