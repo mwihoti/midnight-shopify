@@ -36,7 +36,19 @@ export type AppEnvironment = z.infer<typeof appEnvironmentSchema>;
  * `fake` is the labelled SIMULATION adapter; `hushh` is "Pay with Hushh - NIGHT on Midnight
  * testnet" (`@veilcommerce/payments-hushh`, chain-watched, test networks only).
  */
-export const PAYMENT_PROVIDERS = ['fake', 'coinbase', 'btcpay', 'hushh'] as const;
+/**
+ * Literal duplicate of `@veilcommerce/shared`'s `PAYMENT_PROVIDER_IDS`: this package has no
+ * workspace dependencies by design, so it cannot import shared. `packages/db/src/schema/
+ * enums.test.ts` pins the two arrays equal (db already depends on both).
+ */
+export const PAYMENT_PROVIDERS = [
+  'fake',
+  'coinbase',
+  'btcpay',
+  'hushh',
+  'request-network',
+  'onchain-watcher',
+] as const;
 export const paymentProviderSchema = z.enum(PAYMENT_PROVIDERS);
 export type PaymentProvider = z.infer<typeof paymentProviderSchema>;
 
@@ -68,6 +80,14 @@ export const DEFAULT_STORAGE_DRIVER = 'fs' as const satisfies StorageDriver;
 export const DEFAULT_STORAGE_FS_ROOT = '.veilcommerce/assets';
 /** R2 expects the literal region `auto`; any other S3-compatible endpoint may need a real one. */
 export const DEFAULT_R2_REGION = 'auto';
+/** Request Network's public sandbox API (ADR-0007). */
+export const DEFAULT_REQUEST_NETWORK_API_BASE_URL = 'https://api.request.network';
+/** Sepolia (ADR-0007 decision 1: pinned outside production). */
+export const DEFAULT_SEPOLIA_CHAIN_ID = 11_155_111;
+/** Base Sepolia (ADR-0007 decision 2: the onchain-watcher fallback's sandbox chain). */
+export const DEFAULT_BASE_SEPOLIA_CHAIN_ID = 84_532;
+/** Confirmations the onchain-watcher waits for before treating a transfer as final. */
+export const DEFAULT_ONCHAIN_CONFIRMATIONS = 2;
 /** 50 MiB: the largest product file the `s3` driver accepts (M2 design §3.5). */
 export const MAX_ASSET_BYTES_CEILING = 52_428_800;
 /**
@@ -114,6 +134,13 @@ const contractAddressHex = z
   .trim()
   .toLowerCase()
   .regex(/^(0x)?[0-9a-f]{64}$/, 'must be a 32-byte hex contract address');
+
+/** Lower-case `0x`-prefixed EVM address (20 bytes) - the `onchain-watcher` USDC contract. */
+const evmAddressHex = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^0x[0-9a-f]{40}$/, 'must be a 20-byte 0x-prefixed EVM address');
 
 /**
  * Known Midnight network identifiers.
@@ -375,6 +402,8 @@ export const serverEnvSchema = z
     R2_REGION: optionalString.pipe(r2Region.default(DEFAULT_R2_REGION)),
 
     PAYMENT_PROVIDER: paymentProviderSchema.default('fake'),
+    /** Reserved: no adapter reads this today. Real providers use per-account credentials sealed
+     * into `payment_accounts.secret_ref` (ADR-0007, ADR-0013), never one global platform key. */
     PAYMENT_API_KEY: requiredString,
     PAYMENT_WEBHOOK_SECRET: requiredString,
 
