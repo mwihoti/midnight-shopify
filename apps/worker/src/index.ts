@@ -45,7 +45,7 @@ import { createLogger } from './logger.js';
 import { BullmqQueue } from './outbox/bullmq-queue.js';
 import { createDbOutboxStore } from './outbox/db-store.js';
 import { OutboxPoller } from './outbox/poller.js';
-import { ALL_QUEUE_NAMES, type QueueName, type QueueRegistry } from './queues.js';
+import { ALL_QUEUE_NAMES, QUEUE_NAMES, type QueueName, type QueueRegistry } from './queues.js';
 import {
   type ReconciliationAdapter,
   runPaymentReconciliationSweep,
