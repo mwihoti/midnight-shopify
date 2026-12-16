@@ -32,3 +32,37 @@ const REQUEST: RefundAction = {
 const CONFIRM: RefundAction = {
   id: 'confirm',
   label: 'Confirm refund sent',
+  confirmation:
+    'Confirms you have paid the buyer back. This also revokes every download entitlement on this order — existing and future download links for it stop working immediately.',
+  tone: 'destructive',
+  action: refundConfirmAction,
+};
+
+const REJECT: RefundAction = {
+  id: 'reject',
+  label: 'Reject refund',
+  confirmation: 'Declines the refund request. The order keeps its delivered files.',
+  tone: 'outline',
+  action: refundRejectAction,
+};
+
+/**
+ * Refund actions (M4 design, docs/M4_DESIGN.md §6), following
+ * `components/product-status-actions.tsx`'s one-form-per-action style. The buttons shown are
+ * exactly the arcs `canTransitionRefund` (`@veilcommerce/shared`) allows, so a merchant never meets
+ * a 409 by pressing a button on screen:
+ *
+ * - `none` / `refund_rejected` -> only "Request refund" (`request`).
+ * - `refund_pending` -> "Confirm refund sent" (`confirm`) and "Reject" (`reject`).
+ * - `refunded` -> nothing; it is terminal.
+ */
+export function OrderRefundActions({ storeId, order }: OrderRefundActionsProps) {
+  const actions = refundActionsFor(order.refundStatus);
+  if (actions.length === 0) return null;
+
+  return (
+    <ul className="grid gap-4" data-slot="order-refund-actions">
+      {actions.map((refundAction) => (
+        <li
+          key={refundAction.id}
+          className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-6"
