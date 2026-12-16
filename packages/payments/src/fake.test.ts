@@ -55,3 +55,59 @@ describe('createFakeAdapter', () => {
         amountBaseUnits: 10_000_000n,
         decimals: 6,
       },
+    });
+
+    const event = await adapter.verifyWebhook(rawBody, headers, 'acct_1');
+    expect(event.state).toBe('settled');
+    expect(event.received?.amountBaseUnits).toBe(10_000_000n);
+
+    const tampered = Buffer.from(rawBody);
+    tampered[0] = (tampered[0] ?? 0) ^ 0xff;
+    await expect(adapter.verifyWebhook(tampered, headers, 'acct_1')).rejects.toMatchObject({
+      code: 'WEBHOOK_SIGNATURE_INVALID',
+    });
+  });
+
+  it('rejects a webhook whose invoice belongs to a different account', async () => {
+    const adapter = createFakeAdapter({ webhookSecret: WEBHOOK_SECRET, appEnv: 'local' });
+    const invoice = await adapter.createInvoice(invoiceInput({ accountRef: 'acct_1' }), 'idem-3');
+    const { rawBody, headers } = signFakeWebhookPayload(WEBHOOK_SECRET, {
+      eventId: 'evt_2',
+      providerInvoiceId: invoice.providerInvoiceId,
+      type: 'invoice.settled',
+      state: 'settled',
+    });
+    await expect(adapter.verifyWebhook(rawBody, headers, 'acct_2')).rejects.toMatchObject({
+      code: 'WEBHOOK_SIGNATURE_INVALID',
+    });
+  });
+
+  it('getInvoice reports expired once past expiresAt, created before', async () => {
+    let now = new Date('2026-01-01T00:00:00Z');
+    const adapter = createFakeAdapter({
+      webhookSecret: WEBHOOK_SECRET,
+      appEnv: 'local',
+      clock: () => now,
+    });
+    const invoice = await adapter.createInvoice(
+      invoiceInput({ expiresAt: new Date('2026-01-01T01:00:00Z') }),
+      'idem-4',
+    );
+    const before = await adapter.getInvoice('acct_1', invoice.providerInvoiceId);
+    expect(before.state).toBe('created');
+    expect(before.final).toBe(false);
+
+    now = new Date('2026-01-01T02:00:00Z');
+    const after = await adapter.getInvoice('acct_1', invoice.providerInvoiceId);
+    expect(after.state).toBe('expired');
+    expect(after.final).toBe(true);
+  });
+
+  it('getInvoice rejects an id whose encoded account does not match', async () => {
+    const adapter = createFakeAdapter({ webhookSecret: WEBHOOK_SECRET, appEnv: 'local' });
+    const invoice = await adapter.createInvoice(invoiceInput({ accountRef: 'acct_1' }), 'idem-5');
+    await expect(adapter.getInvoice('acct_2', invoice.providerInvoiceId)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+});
