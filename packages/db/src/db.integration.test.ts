@@ -191,7 +191,7 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
 
   it('applies every migration from scratch and creates the plan s4 tables', async () => {
     const result = await runMigrations(handle);
-    expect(result.applied).toBe(7);
+    expect(result.applied).toBe(9);
 
     const rows = await handle.db.execute<{ table_name: string }>(
       sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`,
@@ -201,7 +201,7 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
 
   it('is idempotent: re-running migrations is a no-op', async () => {
     const result = await runMigrations(handle);
-    expect(result.applied).toBe(7);
+    expect(result.applied).toBe(9);
   });
 
   // -------------------------------------------------------------------------
