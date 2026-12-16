@@ -255,3 +255,88 @@ export const checkoutRoutes: FastifyPluginAsyncZod = async (app) => {
         }
       }
 
+      const resolved = resolvePaymentAdapter(body.provider, { env: app.env, db: app.db, account });
+      const adapter = requirePaymentAdapter(resolved);
+      const accountRef = account ? account.externalAccountRef : store.id;
+      const expected = resolveExpectedAmount(body.provider, store, total.totalMinor, app.env);
+
+      const orderId = randomUUID();
+      const paymentAttemptId = randomUUID();
+      const requestedExpiresAt = new Date(Date.now() + CHECKOUT_INVOICE_TTL_SECONDS * 1000);
+
+      const invoice = await adapter.createInvoice(
+        {
+          accountRef,
+          orderId,
+          paymentAttemptId,
+          priceCurrency: store.currency,
+          priceAmountMinor: total.totalMinor,
+          expected,
+          expiresAt: requestedExpiresAt,
+          returnUrl: body.returnUrl,
+          cancelUrl: body.cancelUrl,
+        },
+        body.idempotencyKey,
+      );
+
+      const encryptionKey = requireSecretEncryptionKey(app.env);
+      const providerDataEnvelope: PaymentAttemptProviderDataEnvelope = {
+        internal: invoice.providerData ?? null,
+        payTo: invoice.payTo
+          ? {
+              address: invoice.payTo.address,
+              asset: invoice.payTo.asset,
+              network: invoice.payTo.network,
+              amountBaseUnits: invoice.payTo.amountBaseUnits.toString(),
+            }
+          : null,
+        payInstructions: invoice.payInstructions ?? null,
+      };
+
+      const created = await withServiceScope(app.db, async (scope) => {
+        const order = await ordersRepository.create(scope, store.id, {
+          id: orderId,
+          customerEmailEncrypted: sealSecret(body.customerEmail, encryptionKey),
+          customerEmailHash: hmacHex(body.customerEmail.toLowerCase(), encryptionKey),
+          totalMinor: total.totalMinor,
+          currency: total.currency,
+          idempotencyKey: body.idempotencyKey,
+          expiresAt: invoice.expiresAt,
+          items,
+        });
+        const attempt = await paymentAttemptsRepository.create(scope, store.id, {
+          id: paymentAttemptId,
+          orderId: order.id,
+          paymentAccountId: account?.id ?? null,
+          provider: body.provider,
+          providerInvoiceId: invoice.providerInvoiceId,
+          // `payment_attempts.expected_amount` is `numeric(38,18)`: it stores a DECIMAL amount, not
+          // raw base units (`formatStoredAssetAmount` divides by `10 ** decimals`) - see
+          // `@veilcommerce/commerce/asset-amount.ts`'s file header and `toPaymentAttemptDto`, which
+          // reverses this with `parseStoredAssetAmount` on every read.
+          expectedAmount: formatStoredAssetAmount(invoice.expected),
+          asset: invoice.expected.asset,
+          network: invoice.expected.network,
+          idempotencyKey: body.idempotencyKey,
+          checkoutUrl: invoice.hostedUrl ?? null,
+          // `PaymentAttemptProviderDataEnvelope` has no index signature (it's a precise shape, not a
+          // bag of fields); `provider_data` is declared `Record<string, unknown>` because every
+          // OTHER provider's envelope is a different shape. The cast is the documented envelope
+          // convention itself (`lib/dto.ts`), not an escape from it.
+          providerData: providerDataEnvelope as unknown as Record<string, unknown>,
+          expiresAt: invoice.expiresAt,
+        });
+        return { order, attempt };
+      });
+
+      request.log.info(
+        { storeId: store.id, orderId: created.order.id, provider: body.provider },
+        'checkout created',
+      );
+      return reply.status(201).send({
+        order: toOrderDto(created.order),
+        paymentAttempt: toPaymentAttemptDto(created.attempt),
+      });
+    },
+  );
+};
