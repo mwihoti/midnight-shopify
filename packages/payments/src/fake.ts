@@ -73,3 +73,77 @@ function encodeInvoiceId(token: FakeInvoiceToken): string {
 function decodeInvoiceId(invoiceId: string): FakeInvoiceToken {
   if (!invoiceId.startsWith(INVOICE_ID_PREFIX)) {
     throw new AppError('NOT_FOUND', 'unknown fake invoice id');
+  }
+  try {
+    const json = Buffer.from(invoiceId.slice(INVOICE_ID_PREFIX.length), 'base64url').toString(
+      'utf8',
+    );
+    const parsed = JSON.parse(json) as Partial<FakeInvoiceToken>;
+    if (
+      parsed.v !== 1 ||
+      typeof parsed.accountRef !== 'string' ||
+      typeof parsed.paymentAttemptId !== 'string' ||
+      typeof parsed.expiresAt !== 'string' ||
+      typeof parsed.createdAt !== 'string' ||
+      typeof parsed.expected !== 'object' ||
+      parsed.expected === null
+    ) {
+      throw new Error('malformed fake invoice token');
+    }
+    return parsed as FakeInvoiceToken;
+  } catch {
+    throw new AppError('NOT_FOUND', 'unknown fake invoice id');
+  }
+}
+
+function assetAmountOf(expected: FakeInvoiceToken['expected']): AssetAmount {
+  return {
+    asset: expected.asset,
+    network: expected.network,
+    amountBaseUnits: BigInt(expected.amountBaseUnits),
+    decimals: expected.decimals,
+  };
+}
+
+/** Build the fake adapter. Throws if the process is not a sandbox / test environment. */
+export function createFakeAdapter(options: FakeAdapterOptions): PaymentAdapter {
+  const appEnv = options.appEnv ?? defaultAppEnv();
+  const nodeEnv = options.nodeEnv ?? defaultNodeEnv();
+  if (appEnv !== 'local' && nodeEnv !== 'test') {
+    throw new AppError(
+      'FORBIDDEN',
+      `createFakeAdapter: the fake provider is a SIMULATION and is refused outside APP_ENV=local or NODE_ENV=test (got APP_ENV="${appEnv}", NODE_ENV="${nodeEnv}")`,
+      { details: { provider: 'fake', appEnv, nodeEnv } },
+    );
+  }
+  if (options.webhookSecret.length === 0) {
+    throw new AppError('VALIDATION_FAILED', 'createFakeAdapter: webhookSecret is required');
+  }
+  const webhookSecret = options.webhookSecret;
+  const clock = options.clock ?? (() => new Date());
+
+  async function createInvoice(input: InvoiceInput, idempotencyKey: string): Promise<Invoice> {
+    if (idempotencyKey.length === 0) {
+      throw new AppError('VALIDATION_FAILED', 'idempotencyKey is required');
+    }
+    const now = clock();
+    const token: FakeInvoiceToken = {
+      v: 1,
+      accountRef: input.accountRef,
+      paymentAttemptId: input.paymentAttemptId,
+      expected: {
+        asset: input.expected.asset,
+        network: input.expected.network,
+        amountBaseUnits: input.expected.amountBaseUnits.toString(),
+        decimals: input.expected.decimals,
+      },
+      expiresAt: input.expiresAt.toISOString(),
+      createdAt: now.toISOString(),
+    };
+    const providerInvoiceId = encodeInvoiceId(token);
+    return {
+      provider: 'fake',
+      accountRef: input.accountRef,
+      providerInvoiceId,
+      paymentAttemptId: input.paymentAttemptId,
+      expected: input.expected,
