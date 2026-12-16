@@ -23,3 +23,27 @@ import { AppError } from '@veilcommerce/shared';
 
 /** Same body for a missing store, another tenant's store and a store RLS hides. */
 export function storeNotFound(): AppError {
+  return new AppError('NOT_FOUND', 'store not found');
+}
+
+/** Re-resolve the path's store under the caller's own scope. An invisible store is `storeNotFound()`. */
+export async function resolveStore(
+  db: DbHandle,
+  userId: string,
+  storeId: string,
+): Promise<StoreWithRole> {
+  const store = await withUserScope(db, userId, (scope) =>
+    storesRepository.getForUser(scope, storeId),
+  );
+  if (!store) throw storeNotFound();
+  return store;
+}
+
+/** Visible but under-privileged: `403`, never `404` (the caller already knows the store exists). */
+export function assertManager(store: StoreWithRole, action: string): void {
+  if (!isManagerRole(store.role)) {
+    throw new AppError('FORBIDDEN', `only an organisation owner or admin can ${action}`, {
+      details: { reason: 'manager_role_required', role: store.role },
+    });
+  }
+}
