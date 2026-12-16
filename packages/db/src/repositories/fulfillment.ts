@@ -28,3 +28,32 @@ async function fulfillOrder(
 
   const entitlements = await entitlementsRepository.createForOrder(
     scope,
+    storeId,
+    order.customerEmailHash,
+    items.map((item) => ({ orderItemId: item.id, quantity: item.quantity })),
+  );
+  const entitlementIds = entitlements.map((row) => row.id);
+
+  await outboxRepository.enqueue(scope, {
+    storeId,
+    eventId: orderId,
+    type: 'send_order_email',
+    dedupeKey: `send_order_email/${orderId}/receipt`,
+    payload: { type: 'send_order_email', storeId, orderId, template: 'receipt' },
+  });
+  if (entitlementIds.length > 0) {
+    await outboxRepository.enqueue(scope, {
+      storeId,
+      eventId: orderId,
+      type: 'deliver_order',
+      dedupeKey: `deliver_order/${orderId}`,
+      payload: { type: 'deliver_order', storeId, orderId, entitlementIds },
+    });
+  }
+
+  return { entitlementIds };
+}
+
+export const fulfillmentRepository = {
+  fulfillOrder,
+} as const;
