@@ -504,7 +504,8 @@ export const downloadLinkDtoSchema = z.object({
 export const checkoutResultDtoSchema = z.object({
   order: orderDtoSchema,
   paymentAttempt: paymentAttemptDtoSchema,
-});
+  downloads: z.array(downloadLinkDtoSchema),
+}) satisfies z.ZodType<CheckoutResultDto>;
 
 /**
  * `hasApiKey` is the only signal a client ever gets about `secret_ref`: true once a value has been
