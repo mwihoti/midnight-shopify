@@ -168,3 +168,88 @@ export function resolvePaymentAdapter(
             accounts: createDbHushhAccountResolver(options.db),
             appEnv: options.env.APP_ENV,
           }),
+        );
+      }
+      case 'request-network': {
+        if (!options.account) {
+          return unconfigured(provider, 'no active payment account for this store');
+        }
+        const settlement = requestNetworkSettlementConfigSchema.safeParse(
+          options.account.settlementConfig,
+        );
+        if (!settlement.success) {
+          return unconfigured(provider, 'payment account settlementConfig is missing payeeAddress');
+        }
+        if (!options.env.SECRET_ENCRYPTION_KEY) {
+          return unconfigured(provider, 'SECRET_ENCRYPTION_KEY is not set');
+        }
+        if (!options.account.secretRef) {
+          return unconfigured(provider, 'payment account has no sealed webhook secret');
+        }
+        const webhookSecret = openSecret(
+          options.account.secretRef,
+          options.env.SECRET_ENCRYPTION_KEY,
+        );
+        return configured(
+          createRequestNetworkAdapter({
+            accountRef: options.account.externalAccountRef,
+            payeeAddress: settlement.data.payeeAddress,
+            webhookSecret,
+            chainId: options.env.REQUEST_NETWORK_CHAIN_ID,
+            transport: fetchRequestNetworkTransport(
+              options.env.REQUEST_NETWORK_API_BASE_URL,
+              options.fetchImpl,
+            ),
+            clock: options.clock,
+          }),
+        );
+      }
+      case 'onchain-watcher': {
+        if (!options.account) {
+          return unconfigured(provider, 'no active payment account for this store');
+        }
+        const settlement = onchainWatcherSettlementConfigSchema.safeParse(
+          options.account.settlementConfig,
+        );
+        if (!settlement.success) {
+          return unconfigured(provider, 'payment account settlementConfig is missing payeeAddress');
+        }
+        if (!options.env.ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS) {
+          return unconfigured(provider, 'ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS is not set');
+        }
+        const rpcUrls = (options.env.ONCHAIN_WATCHER_RPC_URLS ?? '')
+          .split(',')
+          .map((url) => url.trim())
+          .filter((url) => url.length > 0);
+        if (rpcUrls.length < 2) {
+          return unconfigured(
+            provider,
+            'ONCHAIN_WATCHER_RPC_URLS needs at least two comma-separated endpoints',
+          );
+        }
+        return configured(
+          createOnchainWatcherAdapter({
+            accountRef: options.account.externalAccountRef,
+            payeeAddress: settlement.data.payeeAddress,
+            chainId: options.env.ONCHAIN_WATCHER_CHAIN_ID,
+            confirmations: options.env.ONCHAIN_WATCHER_CONFIRMATIONS,
+            rpcSources: rpcUrls.map((url, index) =>
+              createJsonRpcTransferSource({
+                label: `rpc-${index}`,
+                rpcUrl: url,
+                usdcContractAddress: options.env.ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS as string,
+                fetchImpl: options.fetchImpl,
+              }),
+            ),
+            clock: options.clock,
+          }),
+        );
+      }
+      case 'coinbase':
+      case 'btcpay':
+        return unconfigured(provider, `${provider} is not implemented`);
+    }
+  } catch (error) {
+    return unconfigured(provider, reasonOf(error));
+  }
+}
