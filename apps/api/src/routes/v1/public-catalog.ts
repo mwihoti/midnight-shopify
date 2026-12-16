@@ -76,8 +76,9 @@ const publicProductParamsSchema = publicSlugParamsSchema.extend({
 /** Exactly the merchant list's pagination contract; see `paginationQueryShape`. */
 const publicListQuerySchema = z.object(paginationQueryShape);
 
-/** Resolve the slug to a PUBLISHED store, or throw the shared 404. */
-async function resolvePublishedStore(db: DbHandle, slug: string): Promise<PublicStoreRow> {
+/** Resolve the slug to a PUBLISHED store, or throw the shared 404. Reused by `routes/v1/checkout.ts`
+ * and `routes/v1/orders.ts`' buyer-facing order lookup - same rule, same 404. */
+export async function resolvePublishedStore(db: DbHandle, slug: string): Promise<PublicStoreRow> {
   const store = await withPublicScope(db, (scope) =>
     storesRepository.findPublishedBySlug(scope, slug),
   );
@@ -97,7 +98,7 @@ async function resolvePublishedStore(db: DbHandle, slug: string): Promise<Public
  * Every other `AppError` keeps its code (an unpublished line or a currency mismatch is `422`) with
  * `details.productId`, which holds a slug here, renamed so the field name does not imply a row id.
  */
-function cartQuoteFailure(error: unknown): unknown {
+export function cartQuoteFailure(error: unknown): unknown {
   if (!isAppError(error)) return error;
   if (error.code === 'TENANT_SCOPE_VIOLATION') return productNotFound();
   const details = error.details;
