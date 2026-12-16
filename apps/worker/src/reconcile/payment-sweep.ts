@@ -151,6 +151,12 @@ async function pollAttempt(
         {},
         attempt.storeId,
       );
+      // Same fulfilment step `routes/v1/webhooks.ts` runs on settlement (M4 design, docs/
+      // M4_DESIGN.md §2) - idempotent, so a sweep that races a webhook for the same order never
+      // double-mints entitlements or outbox rows.
+      if (decision.orderStatus === 'paid') {
+        await fulfillmentRepository.fulfillOrder(scope, attempt.storeId, attempt.orderId);
+      }
     }
   });
 
