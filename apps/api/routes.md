@@ -245,7 +245,8 @@ take file bodies (4.5 MB limit, no streaming in the `inject()` bridge, 1 MiB `bo
 `sizeBytes` is a decimal **string** (the column is a `bigint`), null while `pending`.
 **`object_key` appears in no response of any kind**; the response schemas simply never declare it,
 which is the enforcement point (M2 design §7.6). M2 ships no route that returns asset bytes or an
-address for them at all - signed downloads arrive in M4, beside the entitlement check.
+address for them at all; M4's `GET /v1/public/downloads/:token` (below) is the first route that
+ever does, and it does not add a signed-URL getter to `StoragePort` to do it — see that section.
 
 #### Upload, verification and quarantine rules (`src/routes/v1/assets.ts`, `@veilcommerce/storage`)
 
