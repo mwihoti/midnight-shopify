@@ -43,3 +43,48 @@ import {
   memberships,
   ordersRepository,
   outboxJobs,
+  productAssetsRepository,
+  runMigrations,
+  withServiceScope,
+  withStoreScope,
+} from '@veilcommerce/db';
+import { signFakeWebhookPayload } from '@veilcommerce/payments';
+import { config as loadDotenv } from 'dotenv';
+import { eq, and } from 'drizzle-orm';
+import type { InjectOptions, LightMyRequestResponse } from 'fastify';
+import postgres from 'postgres';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { SESSION_COOKIE } from './plugins/session.js';
+import { type ApiServer, buildServer } from './server.js';
+import { resolveApiStorage, sinkPortOf } from './storage.js';
+import { testEnv } from './test-env.js';
+
+loadDotenv({ path: resolve(import.meta.dirname, '../../../.env'), quiet: true });
+
+const DEFAULT_LOCAL_DATABASE_URL =
+  'postgres://veilcommerce:veilcommerce@localhost:5432/veilcommerce';
+
+const adminUrl =
+  process.env.DATABASE_URL && process.env.DATABASE_URL.length > 0
+    ? process.env.DATABASE_URL
+    : DEFAULT_LOCAL_DATABASE_URL;
+
+if (/neon\.tech|vercel|supabase\.co/i.test(adminUrl)) {
+  throw new Error(
+    '[apps/api fulfillment.integration.test] DATABASE_URL points at a hosted Postgres; the API integration tests only run against the local Docker service.',
+  );
+}
+
+const required =
+  process.env.CI !== undefined && !['', '0', 'false'].includes(process.env.CI.toLowerCase());
+
+async function probe(url: string): Promise<boolean> {
+  const client = postgres(url, { max: 1, connect_timeout: 3, onnotice: () => {} });
+  try {
+    await Promise.race([
+      client`select 1`,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
+    ]);
+    return true;
+  } catch (error) {
