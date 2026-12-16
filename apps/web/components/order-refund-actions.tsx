@@ -66,3 +66,37 @@ export function OrderRefundActions({ storeId, order }: OrderRefundActionsProps) 
         <li
           key={refundAction.id}
           className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-6"
+        >
+          <p className="text-sm text-muted-foreground sm:max-w-prose">
+            {refundAction.confirmation}
+          </p>
+          <form action={refundAction.action} data-slot={`order-refund-${refundAction.id}-form`}>
+            <input type="hidden" name="storeId" value={storeId} />
+            <input type="hidden" name="orderId" value={order.id} />
+            <Button
+              type="submit"
+              variant={refundAction.tone}
+              size="sm"
+              className="shrink-0"
+              data-testid={`order-refund-${refundAction.id}-button`}
+            >
+              {refundAction.label}
+            </Button>
+          </form>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function refundActionsFor(refundStatus: string): readonly RefundAction[] {
+  switch (refundStatus) {
+    case 'none':
+    case 'refund_rejected':
+      return [REQUEST];
+    case 'refund_pending':
+      return [CONFIRM, REJECT];
+    default:
+      return [];
+  }
+}
