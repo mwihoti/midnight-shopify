@@ -487,6 +487,8 @@ export const orderDtoSchema = z.object({
 export const merchantOrderDtoSchema = orderDtoSchema.extend({
   storeId: uuidSchema,
   itemCount: z.number().int(),
+  // M4 design, docs/M4_DESIGN.md §6: the refund lifecycle is tracked separately from delivery.
+  refundStatus: z.string(),
 }) satisfies z.ZodType<MerchantOrderDto>;
 
 export const merchantOrderListSchema = z.object({
