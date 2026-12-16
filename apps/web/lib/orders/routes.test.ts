@@ -68,3 +68,70 @@ describe('parseOrderIdParam', () => {
     }
   });
 });
+
+describe('orderDetailPath', () => {
+  it('has no query string when no flag is set', () => {
+    expect(orderDetailPath(STORE_ID, VALID_ORDER_ID)).toBe(
+      `/dashboard/${STORE_ID}/orders/${VALID_ORDER_ID}`,
+    );
+  });
+
+  it('carries the one-shot flags a redirect uses', () => {
+    expect(orderDetailPath(STORE_ID, VALID_ORDER_ID, { saved: true })).toBe(
+      `/dashboard/${STORE_ID}/orders/${VALID_ORDER_ID}?saved=1`,
+    );
+    expect(orderDetailPath(STORE_ID, VALID_ORDER_ID, { error: 'conflict' })).toBe(
+      `/dashboard/${STORE_ID}/orders/${VALID_ORDER_ID}?error=conflict`,
+    );
+  });
+
+  it('percent-encodes both ids', () => {
+    expect(orderDetailPath('a b', 'c/d')).toBe('/dashboard/a%20b/orders/c%2Fd');
+  });
+});
+
+describe('parseOrderDetailFlags', () => {
+  it('reads the banners and ignores an unknown error code', () => {
+    expect(parseOrderDetailFlags({ saved: '1', error: 'nonsense' })).toEqual({
+      saved: true,
+      error: undefined,
+    });
+  });
+
+  it('defaults to no flags', () => {
+    expect(parseOrderDetailFlags({})).toEqual({ saved: false, error: undefined });
+  });
+
+  it('accepts every known error code', () => {
+    for (const error of ['forbidden', 'not_found', 'conflict', 'invalid_amount', 'failed']) {
+      expect(parseOrderDetailFlags({ error }).error).toBe(error);
+    }
+  });
+});
+
+describe('orderDetailErrorForStatus', () => {
+  it('maps the statuses the exception/refund routes can answer', () => {
+    expect(orderDetailErrorForStatus(403)).toBe('forbidden');
+    expect(orderDetailErrorForStatus(404)).toBe('not_found');
+    expect(orderDetailErrorForStatus(409)).toBe('conflict');
+    expect(orderDetailErrorForStatus(500)).toBe('failed');
+  });
+});
+
+describe('parseSettledAmountInput', () => {
+  it('accepts digits only, trimmed', () => {
+    expect(parseSettledAmountInput('  1234  ')).toBe('1234');
+    expect(parseSettledAmountInput('0')).toBe('0');
+  });
+
+  it('rejects anything that is not a plain non-negative integer', () => {
+    for (const value of ['', '  ', '12.34', '-5', '1e10', '12 34', 'abc']) {
+      expect(parseSettledAmountInput(value)).toBeUndefined();
+    }
+  });
+
+  it('rejects an overlong value (over the API field max of 64 digits)', () => {
+    expect(parseSettledAmountInput('1'.repeat(65))).toBeUndefined();
+    expect(parseSettledAmountInput('1'.repeat(64))).toBe('1'.repeat(64));
+  });
+});
