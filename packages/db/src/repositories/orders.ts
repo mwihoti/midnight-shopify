@@ -413,5 +413,6 @@ export const ordersRepository = {
   getItemsForOrder,
   listForStore,
   transition,
+  transitionRefund,
   listExpiredPending,
 } as const;
