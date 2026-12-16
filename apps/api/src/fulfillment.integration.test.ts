@@ -268,3 +268,48 @@ describe.skipIf(!available)(
     function checkoutBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
       orderCounter += 1;
       return {
+        storeSlug: shopSlug,
+        lines: [{ productSlug: widgetSlug, quantity: 1 }],
+        customerEmail: `buyer-${suffix}-${orderCounter}@example.com`,
+        provider: 'fake',
+        returnUrl: 'https://buyer.example.com/return',
+        cancelUrl: 'https://buyer.example.com/cancel',
+        idempotencyKey: `idem-${suffix}-${orderCounter}-${Math.random().toString(36).slice(2)}`,
+        ...overrides,
+      };
+    }
+
+    function checkout(body: Record<string, unknown>) {
+      return call('POST', `/v1/public/stores/${shopSlug}/checkout`, { payload: body });
+    }
+
+    /** Checks out and settles via a webhook reporting exactly the expected amount. Returns the order id. */
+    async function checkoutAndSettle(overrides: Record<string, unknown> = {}): Promise<{
+      orderId: string;
+    }> {
+      const created = await checkout(checkoutBody(overrides));
+      expect(created.statusCode, created.body).toBe(201);
+      const { order, paymentAttempt } = created.json() as {
+        order: { id: string };
+        paymentAttempt: {
+          expected: { amountBaseUnits: string };
+          payInstructions: { providerInvoiceId: string };
+        };
+      };
+      const { rawBody, headers } = signWebhook({
+        eventId: `evt-${suffix}-${randomBytes(4).toString('hex')}`,
+        providerInvoiceId: paymentAttempt.payInstructions.providerInvoiceId,
+        type: 'payment.settled',
+        state: 'settled',
+        received: {
+          asset: 'USDC',
+          network: 'fake-simulation',
+          amountBaseUnits: BigInt(paymentAttempt.expected.amountBaseUnits),
+          decimals: 6,
+        },
+      });
+      const webhookResponse = await postWebhook(fakeWebhookUrl(), rawBody, headers);
+      expect(webhookResponse.statusCode, webhookResponse.body).toBe(200);
+      return { orderId: order.id };
+    }
+
