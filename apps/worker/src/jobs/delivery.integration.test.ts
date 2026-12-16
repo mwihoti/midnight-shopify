@@ -299,3 +299,46 @@ describe.skipIf(!available)('M4 delivery queue processors against real Postgres'
     expect(message.text).toContain('Thank you for your order');
     expect(message.text).toContain(orderId);
   });
+
+  // -------------------------------------------------------------------------
+  // processDeliverOrder: happy path, retries, revocation.
+  // -------------------------------------------------------------------------
+
+  it('mints one token per active entitlement, sends one magic-link e-mail, and fulfils the order', async () => {
+    const { orderId, buyerEmail, entitlementIds } = await seedPaidOrder(2);
+    const email = createFakeEmailAdapter();
+
+    await processDeliverOrder(depsWith(email), {
+      type: 'deliver_order',
+      storeId,
+      orderId,
+      entitlementIds,
+    });
+
+    expect(email.sent).toHaveLength(1);
+    const message = email.sent[0] as EmailMessage;
+    expect(message.to).toBe(buyerEmail);
+    expect(message.subject).toBe(`Your download links - order ${orderId}`);
+    const tokens = tokensIn(message.text);
+    expect(tokens).toHaveLength(2);
+    expect(new Set(tokens).size).toBe(2);
+
+    const order = await withServiceScope(handle, (scope) =>
+      ordersRepository.getPublic(scope, storeId, orderId),
+    );
+    expect(order?.status).toBe('fulfilled');
+  });
+
+  it('a retried delivery is a safe no-op on order state, but mints a fresh, different token', async () => {
+    const { orderId, entitlementIds } = await seedPaidOrder(1);
+    const job = { type: 'deliver_order' as const, storeId, orderId, entitlementIds };
+
+    const firstEmail = createFakeEmailAdapter();
+    await processDeliverOrder(depsWith(firstEmail), job);
+    const firstTokens = tokensIn((firstEmail.sent[0] as EmailMessage).text);
+    expect(firstTokens).toHaveLength(1);
+
+    const secondEmail = createFakeEmailAdapter();
+    await processDeliverOrder(depsWith(secondEmail), job);
+    const secondTokens = tokensIn((secondEmail.sent[0] as EmailMessage).text);
+    expect(secondTokens).toHaveLength(1);
