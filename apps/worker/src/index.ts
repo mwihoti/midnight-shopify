@@ -1,14 +1,24 @@
 /**
  * Worker process entrypoint (plan section 2: transactional outbox -> background worker).
  *
- * M0 scope: validate env, connect to Redis, register one BullMQ Worker per queue whose processor
- * honestly acknowledges jobs as "not implemented (M4)" with no side effects, and run the
- * OutboxPoller against an IN-MEMORY SIMULATION store (empty) so the loop is exercised end to end.
- * M4 replaces the store with the @veilcommerce/db repository and fills in the processors.
+ * M0 scope (delivery / credential queues, unchanged in M3): validate env, connect to Redis,
+ * register one BullMQ Worker per queue whose processor honestly acknowledges jobs as "not
+ * implemented (M4)" with no side effects, and run the OutboxPoller against an IN-MEMORY SIMULATION
+ * store (empty) so the loop is exercised end to end. M4 replaces the store with the
+ * @veilcommerce/db repository and fills in the delivery/credential processors.
+ *
+ * M3 adds the payment reconciliation sweep (`./reconcile/payment-sweep.js`; plan section 6, step 8):
+ * a periodic scan against the REAL database, independent of the outbox/BullMQ pipeline above (it is
+ * not tied to any single business-event write, so there is nothing for an outbox row to dedupe
+ * against). `resolveReconciliationAdapter` below only wires `fake` today - see that function's own
+ * comment and docs/M3_REPORT.md for why `request-network` / `onchain-watcher` / `hushh` worker-side
+ * polling is OWNER-BLOCKED follow-up, the same gap as those adapters' own live-exercise status.
  */
 import { resolve } from 'node:path';
 
 import { loadServerEnv, redactServerEnv } from '@veilcommerce/config';
+import { createDb, type PaymentAttemptRow } from '@veilcommerce/db';
+import { createFakeAdapter } from '@veilcommerce/payments';
 import { Worker, type Job } from 'bullmq';
 import { config as loadDotenv } from 'dotenv';
 import { Redis } from 'ioredis';
@@ -19,10 +29,16 @@ import { BullmqQueue } from './outbox/bullmq-queue.js';
 import { IN_MEMORY_OUTBOX_LABEL, InMemoryOutboxStore } from './outbox/in-memory-store.js';
 import { OutboxPoller } from './outbox/poller.js';
 import { ALL_QUEUE_NAMES, type QueueName, type QueueRegistry } from './queues.js';
+import {
+  type ReconciliationAdapter,
+  runPaymentReconciliationSweep,
+} from './reconcile/payment-sweep.js';
 
 loadDotenv({ path: resolve(import.meta.dirname, '../../../.env'), quiet: true });
 
 const SHUTDOWN_GRACE_MS = 15_000;
+const RECONCILIATION_INTERVAL_MS = 30_000;
+const DB_POOL_MAX = 5;
 
 async function main(): Promise<void> {
   const env = loadServerEnv();
@@ -46,6 +62,8 @@ async function main(): Promise<void> {
     );
   }
   logger.info({ redis: describeRedisTarget(env.REDIS_URL) }, 'redis connected');
+
+  const db = createDb(env.DATABASE_URL, { max: DB_POOL_MAX });
 
   const queues = Object.fromEntries(
     ALL_QUEUE_NAMES.map((name) => [name, new BullmqQueue(name, { connection })]),
