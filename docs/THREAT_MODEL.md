@@ -124,6 +124,23 @@ Boundary rules (plan §4, §6, §7):
     Any failure **deletes the object** and records `quarantined` with a reason code. Only a
     `verified` asset can be published, and M2 ships no code path that returns asset bytes or an
     address for them to anyone. This is byte verification, **not malware scanning** (T35).
+12. **A human, not a provider signature, is the settlement authority exactly once (M4 design,
+    docs/M4_DESIGN.md §6).** Every other path to `paid` (webhook ingress, the reconciliation sweep)
+    is gated on `decideSettlement`'s exact asset/network/amount match, which cannot be wrong by
+    construction. `POST /v1/stores/:id/orders/:orderId/exception` with `decision: 'confirm_paid'` is
+    the one deliberate exception: a store manager (`assertManager`) asserts, with a required (never
+    defaulted) `settledAmount`, that they personally checked the provider's own dashboard or
+    explorer and the money is actually there. This is an EXPLICIT OPERATOR OVERRIDE of the automatic
+    path, not a re-verification by the platform, and is only reachable while the order is already
+    `payment_exception` (never from `pending_payment`, enforced by the route, not just by
+    `canTransitionOrder`, which alone would also permit `pending_payment -> paid`). It is
+    audit-logged twice: once by `paymentAttemptsRepository.transition`'s own
+    `payment_attempt.settled` row, and once more explicitly with `metadata.operatorOverride: true`
+    and the asserted amount, so the trail distinguishes an override from an automatic settlement
+    without having to diff two otherwise-identical actions. A malicious or careless manager can
+    still fulfil an order that was never actually paid this way - the mitigation is the audit trail
+    and `assertManager`'s owner/admin-only gate, not prevention, the same residual risk every
+    human-in-the-loop override carries.
 
 ## 4. Top threats and mitigations
 
