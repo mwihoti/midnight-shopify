@@ -27,10 +27,15 @@
     "@fastify/sensible": "6.0.8",
     "@fastify/swagger": "9.10.0",
     "@fastify/under-pressure": "9.2.2",
+    "@midnight-ntwrk/compact-runtime": "0.21.0",
+    "@midnightntwrk/midnight-js-contracts": "5.0.2",
+    "@midnightntwrk/midnight-js-indexer-public-data-provider": "5.0.2",
+    "@noble/hashes": "2.5.0",
     "@veilcommerce/commerce": "workspace:*",
     "@veilcommerce/config": "workspace:*",
     "@veilcommerce/db": "workspace:*",
     "@veilcommerce/payments": "workspace:*",
+    "@veilcommerce/payments-hushh": "workspace:*",
     "@veilcommerce/shared": "workspace:*",
     "@veilcommerce/storage": "workspace:*",
     "dotenv": "18.0.10",
@@ -42,6 +47,7 @@
     "pino-pretty": "13.2.0",
     "postgres": "4.3.0",
     "tsx": "4.23.15",
+    "tweetnacl": "1.0.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
