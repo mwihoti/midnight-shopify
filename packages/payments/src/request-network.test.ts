@@ -122,3 +122,65 @@ describe('createRequestNetworkAdapter', () => {
         status: 'confirmed',
         amountPaid: '10000000',
         occurredAt: '2026-01-01T00:00:00Z',
+      }),
+      'utf8',
+    );
+    const event = await adapter.verifyWebhook(
+      body,
+      { 'x-request-network-signature': sign(body), 'x-request-network-delivery': 'dlv_1' },
+      ACCOUNT_REF,
+    );
+    expect(event.state).toBe('settled');
+    expect(event.eventId).toBe('dlv_1');
+
+    await expect(
+      adapter.verifyWebhook(body, { 'x-request-network-signature': sign(body) }, ACCOUNT_REF),
+    ).rejects.toMatchObject({ code: 'WEBHOOK_SIGNATURE_INVALID' });
+  });
+
+  it('maps partially_paid to exception, never to settled', async () => {
+    const adapter = createRequestNetworkAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      webhookSecret: WEBHOOK_SECRET,
+      transport: stubTransport(),
+    });
+    const body = Buffer.from(
+      JSON.stringify({
+        requestId: 'req_1',
+        event: 'payment.partially_paid',
+        status: 'partially_paid',
+        amountPaid: '5000000',
+        occurredAt: '2026-01-01T00:00:00Z',
+      }),
+      'utf8',
+    );
+    const event = await adapter.verifyWebhook(
+      body,
+      { 'x-request-network-signature': sign(body), 'x-request-network-delivery': 'dlv_2' },
+      ACCOUNT_REF,
+    );
+    expect(event.state).toBe('exception');
+  });
+
+  it('getInvoice reports final only for confirmed/expired/cancelled', async () => {
+    const adapter = createRequestNetworkAdapter({
+      accountRef: ACCOUNT_REF,
+      payeeAddress: '0xpayee',
+      webhookSecret: WEBHOOK_SECRET,
+      transport: stubTransport({
+        getPaymentRequest: async () => ({
+          status: 'confirmed',
+          requestedAmount: '10000000',
+          amountPaid: '10000000',
+          token: 'USDC',
+          decimals: 6,
+          expiresAt: '2030-01-01T00:00:00Z',
+        }),
+      }),
+    });
+    const status = await adapter.getInvoice(ACCOUNT_REF, 'req_1');
+    expect(status.state).toBe('settled');
+    expect(status.final).toBe(true);
+  });
+});
