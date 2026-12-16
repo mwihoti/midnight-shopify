@@ -49,6 +49,7 @@ export const v1Routes: FastifyPluginAsyncZod<V1Options> = async (app, options) =
   await app.register(paymentAccountRoutes);
   await app.register(checkoutRoutes);
   await app.register(orderRoutes);
+  await app.register(downloadRoutes);
 
   const sink = sinkPortOf(app.storage);
   if (sink !== null) {
