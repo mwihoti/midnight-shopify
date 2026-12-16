@@ -35,3 +35,39 @@ export function receiptEmail(input: ReceiptEmailInput): { subject: string; text:
   const lines = input.items.map(
     (item) =>
       `  - ${item.titleSnapshot} x${item.quantity} (${formatMinor(item.unitPriceMinorSnapshot, item.currencySnapshot)} each)`,
+  );
+  const text = [
+    `Thank you for your order (${input.orderId}).`,
+    '',
+    'Items:',
+    ...lines,
+    '',
+    `Total: ${formatMinor(input.totalMinor, input.currency)}`,
+    '',
+    'You will receive a separate e-mail with your download links once payment is confirmed.',
+  ].join('\n');
+  return { subject: `Order confirmation - ${input.orderId}`, text };
+}
+
+export interface MagicLinkItem {
+  readonly fileName: string;
+  readonly url: string;
+}
+
+export interface MagicLinkEmailInput {
+  readonly orderId: string;
+  readonly links: readonly MagicLinkItem[];
+}
+
+export function magicLinkEmail(input: MagicLinkEmailInput): { subject: string; text: string } {
+  const lines = input.links.map((link) => `  - ${link.fileName}: ${link.url}`);
+  const text = [
+    `Your order (${input.orderId}) is ready to download.`,
+    '',
+    ...lines,
+    '',
+    'Each link is personal to this purchase, expires after a while and can be used a limited',
+    'number of times - do not share it.',
+  ].join('\n');
+  return { subject: `Your download links - order ${input.orderId}`, text };
+}
