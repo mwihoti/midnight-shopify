@@ -23,7 +23,12 @@
 import { resolve } from 'node:path';
 
 import { loadServerEnv, redactServerEnv } from '@veilcommerce/config';
-import { createDb, type PaymentAttemptRow } from '@veilcommerce/db';
+import {
+  createDb,
+  outboxRepository,
+  withServiceScope,
+  type PaymentAttemptRow,
+} from '@veilcommerce/db';
 import { createFakeAdapter } from '@veilcommerce/payments';
 import { Worker, type Job } from 'bullmq';
 import { config as loadDotenv } from 'dotenv';
