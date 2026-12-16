@@ -28,3 +28,33 @@ export const ASSET_DECIMALS: Readonly<Record<string, number>> = {
 
 export function decimalsForAsset(asset: string): number {
   const decimals = ASSET_DECIMALS[asset.toUpperCase()];
+  if (decimals === undefined) {
+    throw new AppError('VALIDATION_FAILED', `unknown asset "${asset}": no decimals mapping`, {
+      details: { field: 'asset' },
+    });
+  }
+  return decimals;
+}
+
+/** Format for `payment_attempts.expected_amount` / `settled_amount`. Throws on a decimals mismatch. */
+export function formatStoredAssetAmount(amount: AssetAmountLike): string {
+  const known = decimalsForAsset(amount.asset);
+  if (amount.decimals !== known) {
+    throw new AppError(
+      'VALIDATION_FAILED',
+      `asset "${amount.asset}" has ${known} decimals, got ${amount.decimals}`,
+      { details: { field: 'decimals' } },
+    );
+  }
+  return minorToDecimal(amount.amountBaseUnits, amount.decimals);
+}
+
+/** Reconstruct an `AssetAmountLike` from a stored decimal string plus its asset and network. */
+export function parseStoredAssetAmount(
+  asset: string,
+  network: string,
+  stored: string,
+): AssetAmountLike {
+  const decimals = decimalsForAsset(asset);
+  return { asset, network, decimals, amountBaseUnits: decimalToMinor(stored, decimals) };
+}
