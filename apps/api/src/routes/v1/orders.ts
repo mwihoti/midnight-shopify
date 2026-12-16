@@ -20,7 +20,12 @@
  *
  * Merchant routes follow the exact same rules `routes/v1/products.ts` documents: the store id in the
  * path is re-resolved under the caller's own scope (`resolveStore`), and a store the caller cannot
- * see is the byte-identical 404 of a missing order.
+ * see is the byte-identical 404 of a missing order. The two write routes then operate under
+ * `withServiceScope` (not `withStoreScope`) with `store.id` passed explicitly, because they call
+ * service-role-only repositories (`paymentAttemptsRepository.transition`,
+ * `fulfillmentRepository.fulfillOrder`, `entitlementsRepository.revokeForOrderItems`) that a
+ * `StoreScope` cannot - `resolveStore`/`assertManager` have already proven the caller may act on
+ * this store before any of that runs.
  */
 import {
   ordersRepository,
