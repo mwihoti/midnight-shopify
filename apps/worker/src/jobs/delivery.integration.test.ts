@@ -127,3 +127,46 @@ function tokensIn(text: string): string[] {
 }
 
 describe.skipIf(!available)('M4 delivery queue processors against real Postgres', () => {
+  let admin: ReturnType<typeof postgres>;
+  let handle: DbHandle;
+  let testDbUrl: string;
+  let app: ApiServer;
+  let token: string;
+  let userId: string;
+  let storeId: string;
+
+  beforeAll(async () => {
+    admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
+    await admin.unsafe(`CREATE DATABASE "${testDbName}"`);
+    const url = new URL(adminUrl);
+    url.pathname = `/${testDbName}`;
+    testDbUrl = url.toString();
+    handle = createDb(testDbUrl, { max: 3 });
+    await runMigrations(handle);
+
+    app = await buildServer({
+      env: testEnv({ DATABASE_URL: testDbUrl, APP_BASE_URL: ORIGIN, REDIS_URL: '' }),
+      db: handle,
+      rateLimit: { max: 10_000, timeWindow: '1 minute' },
+    });
+    await app.ready();
+
+    const registered = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/register',
+      headers: { origin: ORIGIN },
+      payload: {
+        email: `merchant-${suffix}@example.com`,
+        password: PASSWORD,
+        orgName: 'Delivery Org',
+      },
+    });
+    expect(registered.statusCode, registered.body).toBe(201);
+    token = registered.cookies.find((cookie) => cookie.name === SESSION_COOKIE)?.value ?? '';
+    expect(token.length).toBeGreaterThan(0);
+    userId = (registered.json() as { user: { id: string } }).user.id;
+
+    const createdStore = await app.inject({
+      method: 'POST',
+      url: '/v1/stores',
+      headers: { origin: ORIGIN },
