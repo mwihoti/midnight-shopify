@@ -74,3 +74,40 @@ async function getUsableByToken(
     .from(downloadTokens)
     .where(eq(downloadTokens.tokenHash, hashToken(rawToken)))
     .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  if (row.expiresAt.getTime() <= now.getTime()) return null;
+  if (row.useCount >= row.maxUses) return null;
+  return row;
+}
+
+/**
+ * Record one redemption. The `WHERE use_count < max_uses` clause is the actual single-use
+ * enforcement under concurrent requests for the same token, not the caller's prior read (docs/
+ * M4_DESIGN.md §5 step 4): returns `false` if another concurrent request already exhausted it.
+ */
+async function recordUse(
+  scope: ServiceScope,
+  storeId: string,
+  tokenId: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const updated = await scope.tx
+    .update(downloadTokens)
+    .set({ useCount: sql`${downloadTokens.useCount} + 1`, lastUsedAt: now })
+    .where(
+      and(
+        eq(downloadTokens.storeId, storeId),
+        eq(downloadTokens.id, tokenId),
+        sql`${downloadTokens.useCount} < ${downloadTokens.maxUses}`,
+      ),
+    )
+    .returning({ id: downloadTokens.id });
+  return updated.length > 0;
+}
+
+export const downloadTokensRepository = {
+  mint,
+  getUsableByToken,
+  recordUse,
+} as const;
