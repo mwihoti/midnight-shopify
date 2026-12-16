@@ -584,6 +584,36 @@ export const apiEnvSchema = z
     HUSHH_REGISTRY_ADDRESS: optionalString.pipe(contractAddressHex.optional()),
     HUSHH_INVOICE_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(1800),
     PAYMENT_PROVIDER: paymentProviderSchema.default('fake'),
+    /**
+     * Payment adapters and the checkout/webhook/payment-account routes (M3). Unlike
+     * `serverEnvSchema` (the full-app schema, where these have long been `requiredString`), the
+     * API schema keeps the "needs only APP_BASE_URL and DATABASE_URL, everything else defaults"
+     * rule the storage group already set (ADR-0012): each is optional here, and an unset one
+     * means the dependent route answers 503 naming the variable, exactly like unset
+     * `STORAGE_SINK_SECRET` does for uploads - never a boot-time failure.
+     */
+    PAYMENT_API_KEY: optionalString,
+    PAYMENT_WEBHOOK_SECRET: optionalString,
+    SECRET_ENCRYPTION_KEY: optionalString.pipe(storageSinkSecret.optional()),
+    REQUEST_NETWORK_API_BASE_URL: optionalString.pipe(
+      httpUrl.default(DEFAULT_REQUEST_NETWORK_API_BASE_URL),
+    ),
+    REQUEST_NETWORK_CHAIN_ID: optionalString.pipe(
+      z.coerce.number<string | undefined>().int().positive().default(DEFAULT_SEPOLIA_CHAIN_ID),
+    ),
+    ONCHAIN_WATCHER_RPC_URLS: optionalString,
+    ONCHAIN_WATCHER_CHAIN_ID: optionalString.pipe(
+      z.coerce.number<string | undefined>().int().positive().default(DEFAULT_BASE_SEPOLIA_CHAIN_ID),
+    ),
+    ONCHAIN_WATCHER_CONFIRMATIONS: optionalString.pipe(
+      z.coerce
+        .number<string | undefined>()
+        .int()
+        .min(0)
+        .max(64)
+        .default(DEFAULT_ONCHAIN_CONFIRMATIONS),
+    ),
+    ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS: optionalString.pipe(evmAddressHex.optional()),
   })
   .superRefine(requireS3Credentials);
 
@@ -602,6 +632,11 @@ export const API_SERVER_ONLY_KEYS = [
   'R2_ACCESS_KEY_ID',
   'R2_SECRET_ACCESS_KEY',
   'STORAGE_SINK_SECRET',
+  'PAYMENT_API_KEY',
+  'PAYMENT_WEBHOOK_SECRET',
+  'SECRET_ENCRYPTION_KEY',
+  'HUSHH_INDEXER_URL',
+  'HUSHH_INDEXER_WS_URL',
 ] as const satisfies readonly Extract<keyof ApiEnv, (typeof SERVER_ONLY_KEYS)[number]>[];
 
 // ---------------------------------------------------------------------------
