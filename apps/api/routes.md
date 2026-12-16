@@ -355,6 +355,44 @@ ever exercised end to end. `request-network`, `onchain-watcher` and `hushh` are 
 their documented contracts but OWNER-BLOCKED from live exercise (no sandbox credentials, no funded
 test wallet, no reachable RPC/indexer) — see `docs/M3_REPORT.md`.
 
+### M4 downloads, exception resolution and refunds (implemented; `docs/M4_DESIGN.md`)
+
+| Method | Path                                       | Auth                            | Body / params                                                                                            | Success                                                          | Errors                                                                                                                                                  |
+| ------ | ------------------------------------------ | ------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/public/downloads/:token`              | none (bearer token in the path) | none                                                                                                     | 200 `<bytes>` with the real `content-type`/`content-disposition` | 404 NOT_FOUND — unknown, expired, exhausted (`use_count >= max_uses`), a revoked entitlement, or an unverified asset all answer the byte-identical body |
+| POST   | `/v1/stores/:id/orders/:orderId/exception` | cookie, manager                 | `{ decision: 'confirm_paid', settledAmount: <digits-only base-units string> } \| { decision: 'cancel' }` | 200 `MerchantOrderDto`                                           | 401; 403 (not a manager); 404; 409 INVALID_STATE_TRANSITION (order not `payment_exception`, or its latest attempt not `exception`)                      |
+| POST   | `/v1/stores/:id/orders/:orderId/refund`    | cookie, manager                 | `{ action: 'request' \| 'confirm' \| 'reject', note?: string }`                                          | 200 `MerchantOrderDto`                                           | 401; 403; 404; 409 INVALID_STATE_TRANSITION (a move `canTransitionRefund` refuses)                                                                      |
+
+No new route adds a signed-URL getter anywhere: `StoragePort` still has none. `GET
+/v1/public/downloads/:token` has **no `:slug` segment**, unlike every other public route —
+`download_tokens.token_hash` is globally unique, so the raw bearer token alone is the full lookup
+key and resolves its own store, the same way webhook ingress discovers `storeId` from the payment
+attempt it looks up rather than from the URL. Validation (token usable, entitlement `active`, asset
+`verified`) and the single-use `use_count` increment happen in ONE transaction — the repository's
+`WHERE use_count < max_uses` clause on that UPDATE is the actual concurrency guard, not a prior
+`SELECT` — and the (potentially large) object read happens OUTSIDE that transaction, so a slow or
+failing stream never holds a database connection for the download's duration. A token is never
+reused: the raw bearer secret is generated once, handed to the caller, and only its SHA-256 hash is
+ever persisted, so there is no "peek" or "reuse an existing token" operation anywhere in the system
+— every caller that needs a working link (the delivery worker, the buyer order-status route) mints
+a fresh one on every call, which is harmless (an extra un-delivered token, bounded by `max_uses` and
+`expires_at`) rather than a correctness problem.
+
+`POST .../exception`'s `confirm_paid` is an explicit OPERATOR OVERRIDE of automatic settlement
+(`decideSettlement`, M3), not a re-verification by this platform — see `docs/THREAT_MODEL.md` §3.12.
+`settledAmount` is required and never defaulted; the move is audit-logged twice, once by
+`paymentAttemptsRepository.transition`'s own `payment_attempt.settled` row and once more explicitly
+with `metadata.operatorOverride: true`. Both decisions require the order to already be in
+`payment_exception`, checked by the route itself (not merely by `canTransitionOrder`, which alone
+would also permit the illustrative-but-wrong `pending_payment -> paid`).
+
+`POST .../refund` is, per the plan's non-custodial design, a RECORD of a refund the merchant
+executed off-platform through whatever rail they paid the buyer back on — it moves no money itself,
+exactly like `payment_accounts` never holds merchant funds either. `confirm` additionally revokes
+every `entitlements` row for the order (`state = 'revoked'`); no `download_tokens` row needs a
+separate action because the download route above re-checks the owning entitlement's state on every
+redemption, so revocation takes effect immediately.
+
 ## Not an API concern
 
 Public/merchant pages (`/`, `/register`, `/login`, `/dashboard/...`, `/s/[slug]/...`,
