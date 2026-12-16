@@ -358,3 +358,48 @@ describe.skipIf(!available)(
     }
 
     async function outboxRowsForOrder(orderId: string) {
+      return withServiceScope(handle, (scope) =>
+        scope.tx
+          .select()
+          .from(outboxJobs)
+          .where(and(eq(outboxJobs.storeId, shopId), eq(outboxJobs.eventId, orderId))),
+      );
+    }
+
+    beforeAll(async () => {
+      admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
+      await admin.unsafe(`CREATE DATABASE "${testDbName}"`);
+      const url = new URL(adminUrl);
+      url.pathname = `/${testDbName}`;
+      testDbUrl = url.toString();
+      handle = createDb(testDbUrl, { max: 3 });
+      await runMigrations(handle);
+
+      fsRoot = await mkdtemp(join(tmpdir(), 'veilcommerce-fulfillment-'));
+      const env = testEnv({
+        DATABASE_URL: testDbUrl,
+        APP_BASE_URL: ORIGIN,
+        REDIS_URL: '',
+        STORAGE_DRIVER: 'fs',
+        STORAGE_FS_ROOT: fsRoot,
+      });
+
+      app = await buildServer({
+        env,
+        db: handle,
+        rateLimit: { max: 10_000, timeWindow: '1 minute' },
+      });
+      await app.ready();
+      webhookSecret = app.env.PAYMENT_WEBHOOK_SECRET ?? '';
+      expect(webhookSecret.length).toBeGreaterThan(0);
+
+      storage = resolveApiStorage(env);
+      if (!storage.configured) throw new Error(`storage did not configure: ${storage.reason}`);
+
+      const registered = await call('POST', '/v1/auth/register', {
+        payload: {
+          email: `merchant-${suffix}@example.com`,
+          password: PASSWORD,
+          orgName: 'Fulfillment Org',
+        },
+        remoteAddress: MERCHANT_IP,
