@@ -35,6 +35,12 @@ import { config as loadDotenv } from 'dotenv';
 import { Redis } from 'ioredis';
 
 import { DEFAULT_BACKOFF } from './backoff.js';
+import { resolveEmailAdapter } from './email.js';
+import {
+  processDeliverOrder,
+  processSendOrderEmail,
+  type DeliveryJobDeps,
+} from './jobs/delivery.js';
 import { createLogger } from './logger.js';
 import { BullmqQueue } from './outbox/bullmq-queue.js';
 import { IN_MEMORY_OUTBOX_LABEL, InMemoryOutboxStore } from './outbox/in-memory-store.js';
