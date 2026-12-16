@@ -396,6 +396,6 @@ redemption, so revocation takes effect immediately.
 ## Not an API concern
 
 Public/merchant pages (`/`, `/register`, `/login`, `/dashboard/...`, `/s/[slug]/...`,
-`/orders/[opaqueToken]`, `/account/credentials`, `/admin`) are Next.js routes in `apps/web`. On the
+`/downloads/[token]`, `/account/credentials`, `/admin`) are Next.js routes in `apps/web`. On the
 server they call this API in-process through `inject` (never over HTTP to their own deployment
 URL); from the browser they would use the same-origin `/api` path served by the route handler.
