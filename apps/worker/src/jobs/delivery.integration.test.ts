@@ -170,3 +170,46 @@ describe.skipIf(!available)('M4 delivery queue processors against real Postgres'
       method: 'POST',
       url: '/v1/stores',
       headers: { origin: ORIGIN },
+      cookies: { [SESSION_COOKIE]: token },
+      payload: {
+        name: `delivery-shop-${suffix}`,
+        slug: `delivery-shop-${suffix}`,
+        currency: 'USD',
+      },
+    });
+    expect(createdStore.statusCode, createdStore.body).toBe(201);
+    storeId = createdStore.json().id as string;
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await handle?.close();
+    if (admin) {
+      await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
+      await admin.end({ timeout: 2 });
+    }
+  });
+
+  let productCounter = 0;
+
+  /**
+   * Seeds a `paid` order with one product line (verified asset attached) and runs it through
+   * `fulfillmentRepository.fulfillOrder` - the exact function webhook ingress, the reconciliation
+   * sweep and the exception-resolution route all call. Returns its real, decryptable buyer e-mail
+   * and the entitlement ids `fulfillOrder` created.
+   */
+  async function seedPaidOrder(quantity: number): Promise<{
+    orderId: string;
+    buyerEmail: string;
+    entitlementIds: string[];
+  }> {
+    productCounter += 1;
+    const label = `delivery-${suffix}-${productCounter}`;
+    const buyerEmail = `buyer-${label}@example.com`;
+
+    const productId = await withStoreScope(handle, storeId, async (scope) => {
+      const product = await productsRepository.create(
+        scope,
+        { slug: label, title: `Delivery product ${productCounter}`, priceMinor: 1_000n },
+        { userId },
+      );
