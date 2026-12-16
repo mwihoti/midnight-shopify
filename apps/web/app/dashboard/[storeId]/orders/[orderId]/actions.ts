@@ -36,3 +36,41 @@ import { DASHBOARD_PATH, parseStoreIdParam } from '@/lib/stores/routes';
 function readIds(formData: FormData): { storeId: string; orderId: string } | null {
   const storeId = parseStoreIdParam(formString(formData, 'storeId'));
   const orderId = parseOrderIdParam(formString(formData, 'orderId'));
+  if (storeId === undefined || orderId === undefined) return null;
+  return { storeId, orderId };
+}
+
+async function postOrderAction(
+  storeId: string,
+  orderId: string,
+  path: 'exception' | 'refund',
+  body: unknown,
+): Promise<void> {
+  const result = await apiCall<MerchantOrderDto>(
+    `/v1/stores/${storeId}/orders/${orderId}/${path}`,
+    { method: 'POST', body },
+  );
+  if (!result.ok) {
+    redirect(
+      orderDetailPath(storeId, orderId, { error: orderDetailErrorForStatus(result.status) }),
+    );
+  }
+  redirect(orderDetailPath(storeId, orderId, { saved: true }));
+}
+
+/** `{ decision: 'confirm_paid', settledAmount }`: the merchant's explicit operator override. */
+export async function resolveExceptionConfirmAction(formData: FormData): Promise<void> {
+  const ids = readIds(formData);
+  if (ids === null) redirect(DASHBOARD_PATH);
+  const { storeId, orderId } = ids;
+
+  const settledAmount = parseSettledAmountInput(formString(formData, 'settledAmount'));
+  if (settledAmount === undefined) {
+    redirect(orderDetailPath(storeId, orderId, { error: 'invalid_amount' }));
+  }
+
+  await postOrderAction(storeId, orderId, 'exception', {
+    decision: 'confirm_paid',
+    settledAmount,
+  });
+}
