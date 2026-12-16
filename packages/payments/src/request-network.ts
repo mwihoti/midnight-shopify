@@ -97,3 +97,101 @@ export interface RequestNetworkTransport {
  * Default HTTP transport. Endpoint paths are the research spike's best understanding
  * (docs/spikes/payment-provider-spike.md), NOT verified against a live sandbox - see the file
  * header. Do not point this at production without re-confirming against current docs.
+ */
+export function fetchRequestNetworkTransport(
+  baseUrl: string = DEFAULT_BASE_URL,
+  fetchImpl: typeof fetch = fetch,
+): RequestNetworkTransport {
+  function authHeaders(apiKey: string | undefined): Record<string, string> {
+    return apiKey ? { authorization: `Bearer ${apiKey}` } : {};
+  }
+
+  return {
+    async createPaymentRequest(input) {
+      const response = await fetchImpl(`${baseUrl}/v2/request`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...authHeaders(input.apiKey) },
+        body: JSON.stringify({
+          clientId: input.accountRef,
+          payee: input.payeeAddress,
+          chainId: input.chainId,
+          amount: input.amountBaseUnits,
+          token: input.token,
+          reference: input.reference,
+          returnUrl: input.returnUrl,
+          cancelUrl: input.cancelUrl,
+          idempotencyKey: input.idempotencyKey,
+        }),
+      });
+      if (!response.ok) {
+        throw new AppError(
+          'UPSTREAM_UNAVAILABLE',
+          `Request Network createPaymentRequest failed (${response.status})`,
+        );
+      }
+      const body = (await response.json()) as {
+        requestId: string;
+        payLink?: string;
+        metadata?: { protocolFee?: string };
+      };
+      return {
+        requestId: body.requestId,
+        payLink: body.payLink,
+        protocolFee: body.metadata?.protocolFee,
+      };
+    },
+    async getPaymentRequest(accountRef, apiKey, requestId) {
+      const response = await fetchImpl(`${baseUrl}/v2/request/${encodeURIComponent(requestId)}`, {
+        method: 'GET',
+        headers: { 'content-type': 'application/json', ...authHeaders(apiKey) },
+      });
+      if (!response.ok) {
+        throw new AppError(
+          'UPSTREAM_UNAVAILABLE',
+          `Request Network getPaymentRequest failed (${response.status})`,
+        );
+      }
+      const body = (await response.json()) as {
+        status: RequestNetworkStatus;
+        requestedAmount: string;
+        amountPaid: string;
+        token: string;
+        decimals: number;
+        expiresAt: string;
+        metadata?: { protocolFee?: string };
+        confirmations?: number;
+      };
+      return {
+        status: body.status,
+        requestedAmount: body.requestedAmount,
+        amountPaid: body.amountPaid,
+        token: body.token,
+        decimals: body.decimals,
+        expiresAt: body.expiresAt,
+        protocolFee: body.metadata?.protocolFee,
+        confirmations: body.confirmations,
+      };
+    },
+  };
+}
+
+export interface RequestNetworkAdapterOptions {
+  /** Request Network Client ID - non-secret, `payment_accounts.external_account_ref`. */
+  accountRef: string;
+  /** Optional bearer token, if the account's connect model requires one. */
+  apiKey?: string | undefined;
+  /** Merchant-owned payee wallet address; settlement always goes here, never to a platform wallet. */
+  payeeAddress: string;
+  /** Per-account webhook secret Request Network issued when the platform registered the webhook. */
+  webhookSecret: string;
+  /** Sepolia only in M3 (ADR-0007); any other value throws at construction. */
+  chainId?: number | undefined;
+  transport?: RequestNetworkTransport | undefined;
+  clock?: (() => Date) | undefined;
+}
+
+/** `payment.confirmed` is the only settlement signal (ADR-0007); everything else maps away from it. */
+function stateFromStatus(status: RequestNetworkStatus): PaymentState {
+  switch (status) {
+    case 'confirmed':
+      return 'settled';
