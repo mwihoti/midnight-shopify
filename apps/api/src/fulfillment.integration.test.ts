@@ -538,3 +538,48 @@ describe.skipIf(!available)(
       // on the TARGET org directly through the already-exported `memberships` schema table under
       // `withServiceScope` - the same "seed a shape no HTTP route produces" pattern
       // `payment-sweep.integration.test.ts` already uses for orders/attempts.
+      const memberEmail = `member-${suffix}@example.com`;
+      const registeredMember = await call('POST', '/v1/auth/register', {
+        payload: { email: memberEmail, password: PASSWORD, orgName: 'Member Org' },
+        remoteAddress: MERCHANT_IP,
+      });
+      expect(registeredMember.statusCode, registeredMember.body).toBe(201);
+      const memberToken =
+        registeredMember.cookies.find((cookie) => cookie.name === SESSION_COOKIE)?.value ?? '';
+      const memberUserId = (registeredMember.json() as { user: { id: string } }).user.id;
+
+      await withServiceScope(handle, (scope) =>
+        scope.tx
+          .insert(memberships)
+          .values({ orgId: mainOrgId, userId: memberUserId, role: 'member' }),
+      );
+
+      const response = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/exception`, {
+        token: memberToken,
+        remoteAddress: MERCHANT_IP,
+        payload: { decision: 'cancel' },
+      });
+      expect(response.statusCode, response.body).toBe(403);
+    });
+
+    // -------------------------------------------------------------------------
+    // Refunds (docs/M4_DESIGN.md §6).
+    // -------------------------------------------------------------------------
+
+    it('request -> confirm revokes every entitlement and empties the buyer downloads projection', async () => {
+      const { orderId } = await checkoutAndSettle();
+
+      const requested = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/refund`, {
+        ...merchant(),
+        payload: { action: 'request' },
+      });
+      expect(requested.statusCode, requested.body).toBe(200);
+      expect(requested.json()).toMatchObject({ refundStatus: 'refund_pending' });
+
+      const confirmed = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/refund`, {
+        ...merchant(),
+        payload: { action: 'confirm' },
+      });
+      expect(confirmed.statusCode, confirmed.body).toBe(200);
+      expect(confirmed.json()).toMatchObject({ refundStatus: 'refunded' });
+
