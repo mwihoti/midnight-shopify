@@ -496,6 +496,11 @@ export const merchantOrderListSchema = z.object({
   nextCursor: z.string().nullable(),
 });
 
+export const downloadLinkDtoSchema = z.object({
+  fileName: z.string(),
+  url: z.string(),
+}) satisfies z.ZodType<DownloadLinkDto>;
+
 export const checkoutResultDtoSchema = z.object({
   order: orderDtoSchema,
   paymentAttempt: paymentAttemptDtoSchema,
