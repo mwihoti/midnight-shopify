@@ -313,3 +313,48 @@ describe.skipIf(!available)(
       return { orderId: order.id };
     }
 
+    /** Checks out and settles with an underpaid amount, landing the order in `payment_exception`. */
+    async function checkoutAndUnderpay(overrides: Record<string, unknown> = {}): Promise<{
+      orderId: string;
+      underpaidAmount: string;
+    }> {
+      const created = await checkout(checkoutBody(overrides));
+      expect(created.statusCode, created.body).toBe(201);
+      const { order, paymentAttempt } = created.json() as {
+        order: { id: string };
+        paymentAttempt: { payInstructions: { providerInvoiceId: string } };
+      };
+      const underpaidAmount = 1_000_000n;
+      const { rawBody, headers } = signWebhook({
+        eventId: `evt-${suffix}-${randomBytes(4).toString('hex')}`,
+        providerInvoiceId: paymentAttempt.payInstructions.providerInvoiceId,
+        type: 'payment.settled',
+        state: 'settled',
+        received: {
+          asset: 'USDC',
+          network: 'fake-simulation',
+          amountBaseUnits: underpaidAmount,
+          decimals: 6,
+        },
+      });
+      const webhookResponse = await postWebhook(fakeWebhookUrl(), rawBody, headers);
+      expect(webhookResponse.statusCode, webhookResponse.body).toBe(200);
+      const status = await call('GET', `/v1/public/stores/${shopSlug}/orders/${order.id}`);
+      expect((status.json() as { order: { status: string } }).order.status).toBe(
+        'payment_exception',
+      );
+      return { orderId: order.id, underpaidAmount: underpaidAmount.toString() };
+    }
+
+    async function entitlementsForOrder(orderId: string) {
+      return withServiceScope(handle, async (scope) => {
+        const items = await ordersRepository.getItemsForOrder(scope, orderId, shopId);
+        return entitlementsRepository.listByOrderItemIds(
+          scope,
+          shopId,
+          items.map((item) => item.id),
+        );
+      });
+    }
+
+    async function outboxRowsForOrder(orderId: string) {
