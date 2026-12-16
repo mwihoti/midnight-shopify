@@ -210,3 +210,73 @@ export function createOnchainWatcherAdapter(options: OnchainWatcherAdapterOption
       'PAYMENT_WEBHOOKS_UNSUPPORTED',
       'onchain-watcher has no provider webhooks; settlement is discovered by polling getInvoice',
     );
+  }
+
+  async function getInvoice(accountRefArg: string, invoiceId: string): Promise<InvoiceStatus> {
+    assertAccount(accountRefArg);
+    const token = decodeInvoiceId(invoiceId);
+    const amountBaseUnits = BigInt(token.amountBaseUnits);
+    const expiresAt = new Date(token.expiresAt);
+    const createdAt = new Date(token.createdAt);
+    const now = clock();
+    const expected: AssetAmount = {
+      asset: token.token,
+      network: ONCHAIN_WATCHER_BASE_SEPOLIA_NETWORK,
+      amountBaseUnits,
+      decimals: token.decimals,
+    };
+
+    const sightings = await Promise.all(
+      options.rpcSources.map((source) =>
+        source.findExactTransfer(token.payeeAddress, token.token, amountBaseUnits, createdAt),
+      ),
+    );
+    const byTxHash = new Map<string, { count: number; observation: OnchainTransferObservation }>();
+    for (const sighting of sightings) {
+      if (!sighting) continue;
+      const entry = byTxHash.get(sighting.txHash);
+      byTxHash.set(sighting.txHash, {
+        count: (entry?.count ?? 0) + 1,
+        observation: sighting,
+      });
+    }
+    const agreed = [...byTxHash.values()].find((entry) => entry.count >= 2);
+
+    if (agreed) {
+      const final = agreed.observation.confirmations >= confirmationsRequired;
+      return {
+        provider: 'onchain-watcher',
+        accountRef,
+        providerInvoiceId: invoiceId,
+        state: final ? 'settled' : 'pending',
+        expected,
+        received: expected,
+        confirmations: agreed.observation.confirmations,
+        final,
+        settlementRefs: final ? [agreed.observation.txHash] : undefined,
+        expiresAt,
+        fetchedAt: now,
+      };
+    }
+
+    const expired = now > expiresAt;
+    return {
+      provider: 'onchain-watcher',
+      accountRef,
+      providerInvoiceId: invoiceId,
+      state: expired ? 'expired' : 'pending',
+      expected,
+      final: expired,
+      expiresAt,
+      fetchedAt: now,
+    };
+  }
+
+  return {
+    provider: 'onchain-watcher',
+    isSimulation: false,
+    createInvoice,
+    verifyWebhook,
+    getInvoice,
+  };
+}
