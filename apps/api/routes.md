@@ -398,4 +398,8 @@ redemption, so revocation takes effect immediately.
 Public/merchant pages (`/`, `/register`, `/login`, `/dashboard/...`, `/s/[slug]/...`,
 `/downloads/[token]`, `/account/credentials`, `/admin`) are Next.js routes in `apps/web`. On the
 server they call this API in-process through `inject` (never over HTTP to their own deployment
-URL); from the browser they would use the same-origin `/api` path served by the route handler.
+URL); from the browser they would use the same-origin `/api` path served by the route handler. The
+buyer-facing `/downloads/[token]` page never calls `GET /v1/public/downloads/:token` itself on page
+load — that route is single-use, so a page-load probe would silently spend part of a legitimate
+token's bounded budget before the buyer ever pressed a button; the real request happens client-side,
+once, only when the buyer presses "Download file" (`apps/web/components/download-button.tsx`).
