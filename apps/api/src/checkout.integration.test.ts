@@ -340,3 +340,117 @@ describe.skipIf(!available)('M3 checkout / webhooks / orders against real Postgr
       },
     });
     const webhookResponse = await postWebhook(fakeWebhookUrl(), rawBody, headers);
+    expect(webhookResponse.statusCode, webhookResponse.body).toBe(200);
+    expect(webhookResponse.json()).toEqual({ received: true });
+
+    const status = await call('GET', `/v1/public/stores/${shopSlug}/orders/${order.id}`);
+    expect(status.statusCode, status.body).toBe(200);
+    const settled = status.json() as {
+      order: { status: string; paidAt: string | null };
+      paymentAttempt: { status: string };
+    };
+    expect(settled.order.status).toBe('paid');
+    expect(settled.order.paidAt).not.toBeNull();
+    expect(settled.paymentAttempt.status).toBe('settled');
+  });
+
+  // -------------------------------------------------------------------------
+  // Idempotency
+  // -------------------------------------------------------------------------
+
+  it('a retried checkout with the same idempotency key returns the same order', async () => {
+    const key = `idem-${suffix}-retry`;
+    const first = await checkout(checkoutBody({ idempotencyKey: key }));
+    expect(first.statusCode, first.body).toBe(201);
+    const second = await checkout(checkoutBody({ idempotencyKey: key }));
+    expect(second.statusCode, second.body).toBe(201);
+    expect(second.json().order.id).toBe(first.json().order.id);
+    expect(second.json().paymentAttempt.id).toBe(first.json().paymentAttempt.id);
+  });
+
+  it('the same idempotency key with a different provider is a conflict, not a silent reuse', async () => {
+    const key = `idem-${suffix}-conflict`;
+    const first = await checkout(checkoutBody({ idempotencyKey: key, provider: 'fake' }));
+    expect(first.statusCode, first.body).toBe(201);
+    const second = await checkout(
+      checkoutBody({ idempotencyKey: key, provider: 'onchain-watcher' }),
+    );
+    expect(second.statusCode, second.body).toBe(409);
+    expect(second.json().error.code).toBe('IDEMPOTENCY_CONFLICT');
+  });
+
+  // -------------------------------------------------------------------------
+  // The acceptance gate: invalid signatures, duplicates and wrong amounts cannot fulfill.
+  // -------------------------------------------------------------------------
+
+  it('rejects an invalid signature and changes nothing', async () => {
+    const key = `idem-${suffix}-badsig`;
+    const created = await checkout(checkoutBody({ idempotencyKey: key }));
+    const { order, paymentAttempt } = created.json() as {
+      order: { id: string };
+      paymentAttempt: { payInstructions: { providerInvoiceId: string } };
+    };
+    const { rawBody, headers } = signWebhook({
+      eventId: `evt-${suffix}-badsig`,
+      providerInvoiceId: paymentAttempt.payInstructions.providerInvoiceId,
+      type: 'payment.settled',
+      state: 'settled',
+    });
+    const tamperedHeaders = { ...headers, 'x-fake-signature': 'deadbeef'.repeat(8) };
+    const response = await postWebhook(fakeWebhookUrl(), rawBody, tamperedHeaders);
+    expect(response.statusCode, response.body).toBe(401);
+    expect(response.json().error.code).toBe('WEBHOOK_SIGNATURE_INVALID');
+
+    const status = await call('GET', `/v1/public/stores/${shopSlug}/orders/${order.id}`);
+    expect((status.json() as { order: { status: string } }).order.status).toBe('pending_payment');
+  });
+
+  it('acknowledges a duplicate delivery but never re-applies it', async () => {
+    const key = `idem-${suffix}-dup`;
+    const created = await checkout(checkoutBody({ idempotencyKey: key }));
+    const { order, paymentAttempt } = created.json() as {
+      order: { id: string };
+      paymentAttempt: {
+        expected: { amountBaseUnits: string };
+        payInstructions: { providerInvoiceId: string };
+      };
+    };
+    const signed = signWebhook({
+      eventId: `evt-${suffix}-dup`,
+      providerInvoiceId: paymentAttempt.payInstructions.providerInvoiceId,
+      type: 'payment.settled',
+      state: 'settled',
+      received: {
+        asset: 'USDC',
+        network: 'fake-simulation',
+        amountBaseUnits: BigInt(paymentAttempt.expected.amountBaseUnits),
+        decimals: 6,
+      },
+    });
+
+    const first = await postWebhook(fakeWebhookUrl(), signed.rawBody, signed.headers);
+    expect(first.statusCode, first.body).toBe(200);
+    const afterFirst = await call('GET', `/v1/public/stores/${shopSlug}/orders/${order.id}`);
+    expect((afterFirst.json() as { order: { status: string } }).order.status).toBe('paid');
+
+    // Same event id, redelivered: `webhook_events`'s unique constraint catches it before any
+    // transition runs again - still 200, still `paid`, not re-settled or errored.
+    const second = await postWebhook(fakeWebhookUrl(), signed.rawBody, signed.headers);
+    expect(second.statusCode, second.body).toBe(200);
+    const afterSecond = await call('GET', `/v1/public/stores/${shopSlug}/orders/${order.id}`);
+    expect((afterSecond.json() as { order: { status: string } }).order.status).toBe('paid');
+  });
+
+  it('an underpaid, overpaid or wrong-asset amount lands in payment_exception, never paid', async () => {
+    const cases: Array<{
+      label: string;
+      received: { asset: string; network: string; amountBaseUnits: bigint; decimals: number };
+    }> = [
+      {
+        label: 'underpaid',
+        received: {
+          asset: 'USDC',
+          network: 'fake-simulation',
+          amountBaseUnits: 1_000_000n,
+          decimals: 6,
+        },
