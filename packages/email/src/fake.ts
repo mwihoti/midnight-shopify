@@ -31,3 +31,35 @@ function defaultNodeEnv(): string {
 
 export interface FakeEmailAdapter extends EmailAdapter {
   readonly provider: 'fake';
+  readonly isSimulation: true;
+  /** Every message sent through this adapter instance, oldest first. Test-only inspection. */
+  readonly sent: readonly EmailMessage[];
+}
+
+/** Build the fake adapter. Throws if the process is not a sandbox / test environment. */
+export function createFakeEmailAdapter(options: FakeEmailAdapterOptions = {}): FakeEmailAdapter {
+  const appEnv = options.appEnv ?? defaultAppEnv();
+  const nodeEnv = options.nodeEnv ?? defaultNodeEnv();
+  if (appEnv !== 'local' && nodeEnv !== 'test') {
+    throw new AppError(
+      'FORBIDDEN',
+      `createFakeEmailAdapter: the fake provider is a SIMULATION and is refused outside APP_ENV=local or NODE_ENV=test (got APP_ENV="${appEnv}", NODE_ENV="${nodeEnv}")`,
+      { details: { provider: 'fake', appEnv, nodeEnv } },
+    );
+  }
+  const sent: EmailMessage[] = [];
+
+  async function send(message: EmailMessage): Promise<SendResult> {
+    sent.push(message);
+    return { provider: 'fake' };
+  }
+
+  return {
+    provider: 'fake',
+    isSimulation: true,
+    send,
+    get sent(): readonly EmailMessage[] {
+      return sent;
+    },
+  };
+}
