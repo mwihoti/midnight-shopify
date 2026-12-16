@@ -331,6 +331,58 @@ async function transition(
 }
 
 /**
+ * Guarded refund-status move (M4 design, docs/M4_DESIGN.md §6). Deliberately orthogonal to
+ * `transition`/`orders.status` (schema comment: "Refund lifecycle is tracked separately from
+ * delivery") - a `fulfilled` order can still be refunded without un-fulfilling it. Per the plan's
+ * non-custodial design this is a RECORD of a refund the merchant executed off-platform; it moves
+ * no money itself.
+ */
+async function transitionRefund(
+  scope: StoreScope | ServiceScope,
+  orderId: string,
+  status: RefundState,
+  actor: AuditActor = {},
+  explicitStoreId?: string,
+): Promise<OrderRow | null> {
+  const storeId = resolveStoreId(scope, explicitStoreId);
+  const rows = await scope.tx
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, storeId), eq(orders.id, orderId)))
+    .limit(1);
+  const current = rows[0];
+  if (!current) return null;
+  if (current.refundStatus === status) return current;
+  if (!canTransitionRefund(current.refundStatus, status)) {
+    throw new AppError(
+      'INVALID_STATE_TRANSITION',
+      `an order's refund status cannot go from ${current.refundStatus} to ${status}`,
+      { details: { field: 'refundStatus', from: current.refundStatus, to: status } },
+    );
+  }
+
+  await scope.tx
+    .update(orders)
+    .set({ refundStatus: status, updatedAt: new Date() })
+    .where(and(eq(orders.storeId, storeId), eq(orders.id, orderId)));
+
+  await auditEventsRepository.record(scope, {
+    action: `order.refund_${status}`,
+    resourceId: orderId,
+    actorId: actor.userId ?? null,
+    ipHash: actor.ipHash ?? null,
+    metadata: { from: current.refundStatus, to: status },
+  });
+
+  const updated = await scope.tx
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, storeId), eq(orders.id, orderId)))
+    .limit(1);
+  return updated[0] ?? null;
+}
+
+/**
  * `pending_payment` orders past `expiresAt`, for the worker's periodic sweep (plan section 6: an
  * abandoned checkout must not stay payable forever). Service-role only: the sweep is cross-tenant.
  *
