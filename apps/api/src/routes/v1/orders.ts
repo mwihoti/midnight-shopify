@@ -37,7 +37,7 @@ import {
   withServiceScope,
   withStoreScope,
 } from '@veilcommerce/db';
-import { AppError, ORDER_STATES, uuidSchema } from '@veilcommerce/shared';
+import { AppError, type DownloadLinkDto, ORDER_STATES, uuidSchema } from '@veilcommerce/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
