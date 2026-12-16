@@ -36,6 +36,7 @@ export function OrderList({ orders }: OrderListProps) {
         <TableRow>
           <TableHead>Order</TableHead>
           <TableHead>Status</TableHead>
+          <TableHead>Refund</TableHead>
           <TableHead>Items</TableHead>
           <TableHead>Total</TableHead>
           <TableHead>Placed</TableHead>
