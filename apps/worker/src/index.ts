@@ -1,11 +1,17 @@
 /**
  * Worker process entrypoint (plan section 2: transactional outbox -> background worker).
  *
- * M0 scope (delivery / credential queues, unchanged in M3): validate env, connect to Redis,
- * register one BullMQ Worker per queue whose processor honestly acknowledges jobs as "not
- * implemented (M4)" with no side effects, and run the OutboxPoller against an IN-MEMORY SIMULATION
- * store (empty) so the loop is exercised end to end. M4 replaces the store with the
- * @veilcommerce/db repository and fills in the delivery/credential processors.
+ * M0 shipped the delivery/credential queues as a skeleton: validate env, connect to Redis,
+ * register one BullMQ Worker per queue whose processor honestly acknowledged jobs as "not
+ * implemented" with no side effects, and run the OutboxPoller against an IN-MEMORY SIMULATION
+ * store (empty) so the loop was exercised end to end.
+ *
+ * M4 (docs/M4_DESIGN.md §3-4) replaces the simulation store with `createDbOutboxStore`
+ * (`@veilcommerce/db`'s real `outboxRepository`) and fills in the `delivery` queue's two
+ * processors (`processSendOrderEmail`, `processDeliverOrder`, `./jobs/delivery.js`). The
+ * `credential-issuance` queue stays the M0 "not implemented" stub (M5 scope) and so does the
+ * `reconciliation` queue's own job types (§1: nothing yet triggers a one-off per-item
+ * reconciliation job; the periodic sweep below already covers automatic reconciliation).
  *
  * M3 adds the payment reconciliation sweep (`./reconcile/payment-sweep.js`; plan section 6, step 8):
  * a periodic scan against the REAL database, independent of the outbox/BullMQ pipeline above (it is
