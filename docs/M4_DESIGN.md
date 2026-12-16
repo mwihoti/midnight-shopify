@@ -84,3 +84,46 @@ next_attempt_at <= now ORDER BY next_attempt_at, id LIMIT $limit FOR UPDATE SKIP
   the same row. Built entirely with drizzle's typed query builder (`.for('update', { skipLocked:
 true })`, `inArray`) - no raw `sql` template touches a column or a `Date`, the exact bug class
   `docs/M3_DESIGN.md §10` deviations 2-4 found three times.
+- `markRetry` / `markParked` / `markSucceeded` / `markFailed` - the four outcomes a row can reach
+  after this repository hands it to `apps/worker`.
+
+`apps/worker/src/outbox/db-store.ts` (new) is the adapter that satisfies the `OutboxStore` port
+(`apps/worker/src/outbox/port.ts`, already written in M0) by calling `outboxRepository` inside
+`withServiceScope`. The port's three-outcome `AttemptOutcome` (`enqueued | retry | parked`) maps
+onto the five-value `outbox_status` DB enum (`pending | processing | succeeded | failed | dead`) as
+follows - the gap the M0 scaffolding's own file header flagged as something M4 would have to
+decide:
+
+| Port outcome (enqueue attempt)                               | `outbox_jobs.status` after                    | Who moves it next                            |
+| ------------------------------------------------------------ | --------------------------------------------- | -------------------------------------------- |
+| `enqueued` (handed to BullMQ)                                | `processing`                                  | The job PROCESSOR, when it finishes (see §4) |
+| `retry` (Redis down, etc.)                                   | stays `pending`, `next_attempt_at` pushed out | The poller retries it itself                 |
+| `parked` (enqueue attempts exhausted, or a poisoned payload) | `dead`                                        | Operator only; never retried automatically   |
+
+Note the port's own "enqueued" is NOT "done" - it only means "BullMQ accepted the job for
+processing." `processing -> succeeded` / `processing -> failed` happen later, driven by the job
+processor itself (on success) or the `Worker`'s `'failed'` event (once BullMQ's own
+`attempts`/`backoff` - set by the poller at `queue.add()` time, unchanged from M0 - are exhausted).
+This is why `outboxRepository` exposes `markSucceeded`/`markFailed` as separate entry points the
+worker's processors and its `Worker.on('failed', ...)` handler call directly, not through the
+`OutboxStore` port at all (the port is scoped to "move a row onto a queue," not "a queue job
+finished" - conflating the two would make the in-memory test double, still used by
+`poller.test.ts`, model a lifecycle it was never asked to model).
+
+`apps/worker/src/index.ts` now constructs `createDbOutboxStore(db)` instead of
+`InMemoryOutboxStore`, and each queue's `Worker` processor dispatches on `job.name` to the real
+functions in §4, calling `markSucceeded`/`markFailed` around them.
+
+## 4. Delivery queue processors (`apps/worker/src/jobs/delivery.ts`)
+
+Both processors are added to the existing payload-schema file, consuming the SAME schemas the
+outbox validates against before enqueueing (the file header's own plan, unchanged).
+
+- `processSendOrderEmail(deps, job)` - loads the order (service scope), builds a receipt e-mail
+  (`@veilcommerce/email`'s `receiptEmail(order, items)`), sends it via the resolved
+  `EmailAdapter`. No database side effect beyond the outbox bookkeeping in §3 - a receipt email is
+  not a delivery guarantee the way a magic link is.
+- `processDeliverOrder(deps, job)` - the one that actually fulfils the order:
+  1. Load the `entitlements` rows for `job.entitlementIds`, re-checking `storeId` on every row
+     (tenant isolation, same rule the poller itself already enforces on the payload before
+     enqueueing - defence in depth, not redundant, since a processor must never trust a queue
