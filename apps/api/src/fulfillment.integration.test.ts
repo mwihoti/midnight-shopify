@@ -583,3 +583,48 @@ describe.skipIf(!available)(
       expect(confirmed.statusCode, confirmed.body).toBe(200);
       expect(confirmed.json()).toMatchObject({ refundStatus: 'refunded' });
 
+      const entitlements = await entitlementsForOrder(orderId);
+      expect(entitlements.length).toBeGreaterThan(0);
+      for (const entitlement of entitlements) expect(entitlement.state).toBe('revoked');
+
+      // Simulate what the worker's `processDeliverOrder` would already have done (the API-only
+      // harness here never runs the worker) so the "even if fulfilled" case is actually exercised:
+      // a fulfilled-but-fully-revoked order must still show no downloads.
+      await withServiceScope(handle, (scope) =>
+        ordersRepository.transition(scope, orderId, 'fulfilled', {}, shopId),
+      );
+      const buyerView = await call('GET', `/v1/public/stores/${shopSlug}/orders/${orderId}`);
+      expect(buyerView.statusCode, buyerView.body).toBe(200);
+      expect((buyerView.json() as { order: { status: string } }).order.status).toBe('fulfilled');
+      expect((buyerView.json() as { downloads: unknown[] }).downloads).toEqual([]);
+    });
+
+    it('reject moves refund_pending back to refund_rejected', async () => {
+      const { orderId } = await checkoutAndSettle();
+
+      const requested = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/refund`, {
+        ...merchant(),
+        payload: { action: 'request' },
+      });
+      expect(requested.statusCode, requested.body).toBe(200);
+
+      const rejected = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/refund`, {
+        ...merchant(),
+        payload: { action: 'reject' },
+      });
+      expect(rejected.statusCode, rejected.body).toBe(200);
+      expect(rejected.json()).toMatchObject({ refundStatus: 'refund_rejected' });
+    });
+
+    it('refuses confirm from none (skipping request) with 409', async () => {
+      const { orderId } = await checkoutAndSettle();
+
+      const response = await call('POST', `/v1/stores/${shopId}/orders/${orderId}/refund`, {
+        ...merchant(),
+        payload: { action: 'confirm' },
+      });
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json().error.code).toBe('INVALID_STATE_TRANSITION');
+    });
+
+    // -------------------------------------------------------------------------
