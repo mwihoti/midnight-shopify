@@ -32,3 +32,37 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
 import { requireStoragePort } from '../../storage.js';
+
+const downloadParamsSchema = z.object({ token: z.string().min(1).max(256) });
+
+/** Same body for an unknown token, an expired/exhausted one, a revoked entitlement, or a missing asset. */
+function downloadNotFound(): AppError {
+  return new AppError('NOT_FOUND', 'download link not found');
+}
+
+export const downloadRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.get(
+    '/public/downloads/:token',
+    { schema: { params: downloadParamsSchema } },
+    async (request, reply) => {
+      const asset = await withServiceScope(app.db, async (scope) => {
+        const tokenRow = await downloadTokensRepository.getUsableByToken(
+          scope,
+          request.params.token,
+        );
+        if (!tokenRow) return null;
+
+        const [entitlement] = await entitlementsRepository.listByIds(scope, tokenRow.storeId, [
+          tokenRow.entitlementId,
+        ]);
+        if (!entitlement || entitlement.state !== 'active') return null;
+
+        const resolved = await entitlementsRepository.resolveSoldAsset(
+          scope,
+          tokenRow.storeId,
+          entitlement.orderItemId,
+        );
+        if (!resolved || resolved.state !== 'verified') return null;
+
+        const used = await downloadTokensRepository.recordUse(scope, tokenRow.storeId, tokenRow.id);
+        if (!used) return null;
