@@ -103,3 +103,37 @@ async function revokeForOrderItems(
  * already-sold buyer receives. Two separate, properly-scoped queries joined in JS, not a raw `sql`
  * correlated subquery across `order_items`/`product_assets` - the exact bug class `docs/
  * M3_DESIGN.md §10` deviation 2 found reconciling similarly shaped tables.
+ */
+async function resolveSoldAsset(
+  scope: ServiceScope,
+  storeId: string,
+  orderItemId: string,
+): Promise<SoldAssetRow | null> {
+  const items = await scope.tx
+    .select({ productId: orderItems.productId, assetVersion: orderItems.assetVersion })
+    .from(orderItems)
+    .where(and(eq(orderItems.storeId, storeId), eq(orderItems.id, orderItemId)))
+    .limit(1);
+  const item = items[0];
+  if (!item) return null;
+  const assets = await scope.tx
+    .select()
+    .from(productAssets)
+    .where(
+      and(
+        eq(productAssets.storeId, storeId),
+        eq(productAssets.productId, item.productId),
+        eq(productAssets.version, item.assetVersion),
+      ),
+    )
+    .limit(1);
+  return assets[0] ?? null;
+}
+
+export const entitlementsRepository = {
+  createForOrder,
+  listByIds,
+  listByOrderItemIds,
+  revokeForOrderItems,
+  resolveSoldAsset,
+} as const;
