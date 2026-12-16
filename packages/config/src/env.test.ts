@@ -392,6 +392,10 @@ describe('loadApiEnv (M1 design §2)', () => {
       ONCHAIN_WATCHER_CONFIRMATIONS: DEFAULT_ONCHAIN_CONFIRMATIONS,
     });
     expect(env.REDIS_URL).toBeUndefined();
+    expect(env.PAYMENT_API_KEY).toBeUndefined();
+    expect(env.PAYMENT_WEBHOOK_SECRET).toBeUndefined();
+    expect(env.SECRET_ENCRYPTION_KEY).toBeUndefined();
+    expect(env.ONCHAIN_WATCHER_RPC_URLS).toBeUndefined();
   });
 
   it('does not require the worker/issuer variables and ignores unknown ones', () => {
@@ -585,6 +589,9 @@ describe('loadApiEnv (M1 design §2)', () => {
       ...validApi,
       ...validS3Storage,
       REDIS_URL: 'rediss://default:REDISSECRET@cache.example:6380',
+      PAYMENT_API_KEY: 'pk_test',
+      PAYMENT_WEBHOOK_SECRET: 'whsec_test',
+      SECRET_ENCRYPTION_KEY: `PLACEHOLDER_SECRET_ENCRYPTION_KEY_${'0'.repeat(STORAGE_SINK_SECRET_MIN_LENGTH)}`,
     });
     const redacted = redactApiEnv(env);
     expect(redacted['DATABASE_URL']).toBe('[redacted]');
@@ -615,11 +622,16 @@ describe('loadApiEnv (M1 design §2)', () => {
     expect([...API_SERVER_ONLY_KEYS].sort()).toEqual([...sharedSecretKeys].sort());
     expect([...API_SERVER_ONLY_KEYS].sort()).toEqual([
       'DATABASE_URL',
+      'HUSHH_INDEXER_URL',
+      'HUSHH_INDEXER_WS_URL',
+      'PAYMENT_API_KEY',
+      'PAYMENT_WEBHOOK_SECRET',
       'R2_ACCESS_KEY_ID',
       'R2_BUCKET',
       'R2_ENDPOINT',
       'R2_SECRET_ACCESS_KEY',
       'REDIS_URL',
+      'SECRET_ENCRYPTION_KEY',
       'STORAGE_SINK_SECRET',
     ]);
   });
