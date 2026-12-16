@@ -269,3 +269,93 @@ describe.skipIf(!available)('M3 payment reconciliation sweep against real Postgr
     const summary = await runPaymentReconciliationSweep({
       db: handle,
       resolveAdapter: () => null,
+      now: () => new Date(),
+    });
+    expect(summary.expiredOrders).toBeGreaterThanOrEqual(1);
+    expect(summary.expiredAttempts).toBeGreaterThanOrEqual(1);
+
+    const reloadedOrder = await reloadOrder(order.id);
+    const reloadedAttempt = await reloadAttempt(attempt.id);
+    expect(reloadedOrder?.status).toBe('expired');
+    expect(reloadedAttempt?.status).toBe('expired');
+  });
+
+  it('settles a payment attempt discovered purely by polling, never by a webhook', async () => {
+    const future = new Date(Date.now() + 60 * 60_000);
+    const { order, attempt } = await seedOrderWithAttempt({
+      orderExpiresAt: future,
+      attemptExpiresAt: future,
+      provider: 'request-network',
+    });
+
+    const target: ReconciliationAdapter = {
+      adapter: statusAdapter('settled', {
+        asset: 'USDC',
+        network: 'fake-simulation',
+        amountBaseUnits: 25_000_000n,
+        decimals: 6,
+      }),
+      accountRef: 'acct-1',
+    };
+    const summary = await runPaymentReconciliationSweep({
+      db: handle,
+      resolveAdapter: (candidate) => (candidate.id === attempt.id ? target : null),
+    });
+    expect(summary.polled).toBe(1);
+    expect(summary.settled).toBe(1);
+
+    const reloadedOrder = await reloadOrder(order.id);
+    const reloadedAttempt = await reloadAttempt(attempt.id);
+    expect(reloadedOrder?.status).toBe('paid');
+    expect(reloadedAttempt?.status).toBe('settled');
+  });
+
+  it('a polled amount that does not match expected lands in exception, never settled', async () => {
+    const future = new Date(Date.now() + 60 * 60_000);
+    const { order, attempt } = await seedOrderWithAttempt({
+      orderExpiresAt: future,
+      attemptExpiresAt: future,
+      provider: 'onchain-watcher',
+    });
+
+    const target: ReconciliationAdapter = {
+      adapter: statusAdapter('settled', {
+        asset: 'USDC',
+        network: 'fake-simulation',
+        amountBaseUnits: 1_000_000n, // underpaid: expected 25_000_000n
+        decimals: 6,
+      }),
+      accountRef: 'acct-2',
+    };
+    const summary = await runPaymentReconciliationSweep({
+      db: handle,
+      resolveAdapter: (candidate) => (candidate.id === attempt.id ? target : null),
+    });
+    expect(summary.polled).toBe(1);
+    expect(summary.exceptioned).toBe(1);
+    expect(summary.settled).toBe(0);
+
+    const reloadedOrder = await reloadOrder(order.id);
+    const reloadedAttempt = await reloadAttempt(attempt.id);
+    expect(reloadedOrder?.status).toBe('payment_exception');
+    expect(reloadedAttempt?.status).toBe('exception');
+  });
+
+  it('skips a provider with no worker-side adapter wired yet, leaving it untouched', async () => {
+    const future = new Date(Date.now() + 60 * 60_000);
+    const { attempt } = await seedOrderWithAttempt({
+      orderExpiresAt: future,
+      attemptExpiresAt: future,
+      provider: 'hushh',
+    });
+
+    const summary = await runPaymentReconciliationSweep({
+      db: handle,
+      resolveAdapter: () => null,
+    });
+    expect(summary.skippedNoAdapter).toBeGreaterThanOrEqual(1);
+
+    const reloadedAttempt = await reloadAttempt(attempt.id);
+    expect(reloadedAttempt?.status).toBe('created');
+  });
+});
