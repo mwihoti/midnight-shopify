@@ -158,3 +158,42 @@ milestone's review, integration-test-writing, or manual e2e verification passes.
 Unchanged from M3 in topology, and **not yet exercised against the live deployment**: every
 `*.vercel.app` host still times out at TCP connect from this network (the M1–M3 open item, still
 open). M4's gate evidence in §3 rests entirely on local suites. Migrations 0007/0008 remain unapplied
+to Neon (carried forward from M3; M4 itself needed no new migration at all, see §1).
+
+| Step                                              | State                                                                                          |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Migrations 0007/0008 applied to Neon              | **NOT DONE** — owner step, needs the direct endpoint (RUNBOOK §10.2)                           |
+| M4 gate on the live deployment                    | **NOT DONE** — see §7                                                                          |
+| Real email provider credentials (`EMAIL_API_KEY`) | **NOT DONE** — owner step; `@veilcommerce/email`'s HTTP adapter stays OWNER-BLOCKED until then |
+
+## 7. Open items for M5
+
+Carried forward from M3, still open (unchanged by M4, not in M4's scope):
+
+1. Every `*.vercel.app` host times out at TCP connect from this network — still open, now a fourth
+   milestone old.
+2. Rotate the Neon owner password (pasted into a chat on 2026-12-12; RUNBOOK §10.2) — still
+   outstanding.
+3. Provide real sandbox credentials/wallets/RPC access for `request-network`, `onchain-watcher` and
+   `hushh` (payments) and `EMAIL_API_KEY` (email) so these adapters can finally be live-exercised.
+4. Wire worker-side reconciliation polling for the three OWNER-BLOCKED payment providers once they
+   are live-exercisable.
+5. Keep `.env` and `.env.example` in sync going forward — still no CI check for key drift between
+   them (M3 §7 item 7, not picked up in M4).
+
+New from M4:
+
+6. **M5 scope proper**: `privacy_credentials`, the `credential-issuance` queue's processors
+   (`issue_credential`/`revoke_credential`), and the Midnight-side claim flow this milestone
+   deliberately left as the M0 stub.
+7. No per-route rate limit on `GET /v1/public/downloads/:token` yet (`docs/THREAT_MODEL.md` T12) —
+   left to M6 alongside the other residual rate-limiting items (T19).
+8. `apps/worker/src/reconcile/payment-sweep.ts` does not yet trigger `fulfillmentRepository
+.fulfillOrder` for an order the sweep discovers as `paid` by any path other than the one it
+   already covers (it does call it, but only ever through the same `decideSettlement`-driven
+   transition webhook ingress uses) — confirm this remains the only automatic path into
+   `fulfillOrder` before M5 adds a fourth (credential issuance may want its own trigger).
+9. Consider the §5.1 class of cross-process interference (a worker left running against a shared
+   dev database, racing an e2e run on the same database) when this project's e2e topology ever
+   grows to include the worker deliberately — a `pnpm e2e`-adjacent guard (checking for such a
+   process, or isolating the e2e database) would catch it earlier than a confusing spec failure.
