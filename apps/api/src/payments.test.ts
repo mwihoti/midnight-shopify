@@ -100,3 +100,53 @@ describe('resolvePaymentAdapter', () => {
       db: stubDb(),
       account: account({
         provider: 'onchain-watcher',
+        settlementConfig: { payeeAddress: '0xpayee' },
+      }),
+    });
+    expect(result.configured).toBe(false);
+    if (!result.configured) expect(result.reason).toMatch(/ONCHAIN_WATCHER_RPC_URLS/);
+  });
+
+  it('onchain-watcher: unconfigured when the USDC contract address is unset', () => {
+    const env = testEnv({
+      ONCHAIN_WATCHER_RPC_URLS: 'https://rpc.example/one,https://rpc.example/two',
+      ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS: '',
+    });
+    const result = resolvePaymentAdapter('onchain-watcher', {
+      env,
+      db: stubDb(),
+      account: account({
+        provider: 'onchain-watcher',
+        settlementConfig: { payeeAddress: '0xpayee' },
+      }),
+    });
+    expect(result.configured).toBe(false);
+    if (!result.configured) expect(result.reason).toMatch(/ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS/);
+  });
+
+  it('onchain-watcher: configured with two RPC urls and a contract address', () => {
+    const env = testEnv({
+      ONCHAIN_WATCHER_RPC_URLS: 'https://rpc.example/one,https://rpc.example/two',
+      ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS: `0x${'a'.repeat(40)}`,
+    });
+    const result = resolvePaymentAdapter('onchain-watcher', {
+      env,
+      db: stubDb(),
+      account: account({
+        provider: 'onchain-watcher',
+        settlementConfig: { payeeAddress: '0xpayee' },
+      }),
+    });
+    expect(result.configured).toBe(true);
+    if (result.configured) expect(result.adapter.provider).toBe('onchain-watcher');
+  });
+
+  it('coinbase and btcpay are always unconfigured (not implemented)', () => {
+    const env = testEnv();
+    for (const provider of ['coinbase', 'btcpay'] as const) {
+      const result = resolvePaymentAdapter(provider, { env, db: stubDb(), account: null });
+      expect(result.configured).toBe(false);
+      if (!result.configured) expect(result.reason).toMatch(/not implemented/);
+    }
+  });
+});
