@@ -294,3 +294,101 @@ export function createRequestNetworkAdapter(options: RequestNetworkAdapterOption
       headers['x-request-network-delivery'] ?? headers['X-Request-Network-Delivery'];
     if (typeof signature !== 'string' || signature.length === 0) {
       throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'missing x-request-network-signature header');
+    }
+    if (typeof deliveryId !== 'string' || deliveryId.length === 0) {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'missing x-request-network-delivery header');
+    }
+    const body = Buffer.from(rawBody);
+    const expectedHex = createHmac('sha256', options.webhookSecret).update(body).digest('hex');
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    let givenBuf: Buffer;
+    try {
+      givenBuf = Buffer.from(signature, 'hex');
+    } catch {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'signature is not valid hex');
+    }
+    if (givenBuf.length !== expectedBuf.length || !timingSafeEqual(givenBuf, expectedBuf)) {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'signature does not match');
+    }
+
+    let parsed: z.infer<typeof webhookBodySchema>;
+    try {
+      parsed = webhookBodySchema.parse(JSON.parse(body.toString('utf8')));
+    } catch {
+      throw new AppError('WEBHOOK_SIGNATURE_INVALID', 'malformed webhook payload');
+    }
+
+    const state = stateFromStatus(parsed.status);
+    const received: AssetAmount | undefined =
+      parsed.amountPaid === undefined
+        ? undefined
+        : {
+            asset: 'USDC',
+            network: REQUEST_NETWORK_SEPOLIA_NETWORK,
+            amountBaseUnits: BigInt(parsed.amountPaid),
+            decimals: 6,
+          };
+    return {
+      provider: 'request-network',
+      accountRef,
+      eventId: deliveryId,
+      type: parsed.event,
+      providerInvoiceId: parsed.requestId,
+      occurredAt: new Date(parsed.occurredAt),
+      state,
+      received,
+      payloadDigest: createHash('sha256').update(body).digest('hex'),
+    };
+  }
+
+  async function getInvoice(accountRefArg: string, invoiceId: string): Promise<InvoiceStatus> {
+    assertAccount(accountRefArg);
+    const status = await transport.getPaymentRequest(accountRef, options.apiKey, invoiceId);
+    const state = stateFromStatus(status.status);
+    return {
+      provider: 'request-network',
+      accountRef,
+      providerInvoiceId: invoiceId,
+      state,
+      expected: {
+        asset: status.token,
+        network: REQUEST_NETWORK_SEPOLIA_NETWORK,
+        amountBaseUnits: BigInt(status.requestedAmount),
+        decimals: status.decimals,
+      },
+      received: {
+        asset: status.token,
+        network: REQUEST_NETWORK_SEPOLIA_NETWORK,
+        amountBaseUnits: BigInt(status.amountPaid),
+        decimals: status.decimals,
+      },
+      confirmations: status.confirmations,
+      // Final from the PROVIDER's perspective (its own status will not change further), not our
+      // internal PaymentState machine: `partially_paid` maps to `exception` but Request Network may
+      // still move it to `confirmed` or `expired`, so it is not final here.
+      final:
+        status.status === 'confirmed' ||
+        status.status === 'expired' ||
+        status.status === 'cancelled',
+      settlementRefs: undefined,
+      expiresAt: new Date(status.expiresAt),
+      fetchedAt: clock(),
+    };
+  }
+
+  return {
+    provider: 'request-network',
+    isSimulation: false,
+    createInvoice,
+    verifyWebhook,
+    getInvoice,
+  };
+}
+
+const webhookBodySchema = z.object({
+  requestId: z.string().min(1).max(4096),
+  event: z.string().min(1).max(128),
+  status: z.enum(['pending', 'partially_paid', 'confirmed', 'expired', 'cancelled']),
+  amountPaid: z.string().regex(/^\d+$/).optional(),
+  occurredAt: z.iso.datetime(),
+});
