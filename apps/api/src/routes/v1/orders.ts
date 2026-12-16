@@ -28,6 +28,10 @@
  * this store before any of that runs.
  */
 import {
+  auditEventsRepository,
+  downloadTokensRepository,
+  entitlementsRepository,
+  fulfillmentRepository,
   ordersRepository,
   paymentAttemptsRepository,
   withServiceScope,
