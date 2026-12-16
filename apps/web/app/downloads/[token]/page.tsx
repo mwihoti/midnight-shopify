@@ -29,3 +29,33 @@ interface DownloadPageProps {
  * that is well-formed but unknown, expired, exhausted or revoked is indistinguishable from any
  * other failure until the buyer actually presses "Download file" (`components/download-button.tsx`),
  * which is also where that outcome is shown as a plain-language message instead of raw JSON.
+ */
+export default async function DownloadPage({ params }: DownloadPageProps) {
+  const { token: rawToken } = await params;
+  const token = parseDownloadTokenParam(rawToken);
+  if (token === undefined) notFound();
+
+  return (
+    <section className="mx-auto max-w-page space-y-6 px-gutter py-12" data-slot="download-page">
+      <div className="space-y-2">
+        <h1 className="text-3xl font-semibold tracking-tight">Download your file</h1>
+      </div>
+
+      <Card data-slot="download-card">
+        <CardHeader>
+          <CardTitle as="h2" className="text-lg">
+            Ready when you are
+          </CardTitle>
+          <CardDescription>
+            This link is single-use and can expire. Press the button once to start the download; if
+            it says the link no longer works, go back to your order status page (or the receipt
+            e-mail) for a fresh one.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <DownloadButton token={token} />
+        </CardContent>
+      </Card>
+    </section>
+  );
+}
