@@ -199,6 +199,9 @@ export const checkoutRoutes: FastifyPluginAsyncZod = async (app) => {
         return reply.status(201).send({
           order: toOrderDto(retried.order),
           paymentAttempt: toPaymentAttemptDto(retried.attempt),
+          // A newly created or just-retried order is never already `fulfilled` (docs/
+          // M4_DESIGN.md §8): nothing to mint yet.
+          downloads: [],
         });
       }
 
