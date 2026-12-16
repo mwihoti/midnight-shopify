@@ -52,7 +52,7 @@ import {
 import { resolvePublishedStore } from './public-catalog.js';
 import { paginationQueryShape } from './products.js';
 import { requireUser } from '../../plugins/session.js';
-import { resolveStore } from '../../lib/store-scope.js';
+import { assertManager, resolveStore } from '../../lib/store-scope.js';
 
 const publicOrderParamsSchema = z.object({
   slug: z.string().min(1).max(128),
