@@ -68,3 +68,38 @@ export function DownloadButton({ token }: DownloadButtonProps) {
     link.href = objectUrl;
     link.download = fileName ?? 'download';
     document.body.appendChild(link);
+    link.click();
+    link.remove();
+    // Give the browser a moment to pick up the object URL before it is revoked.
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+
+    setState('done');
+  }
+
+  return (
+    <div className="space-y-4" data-slot="download-button">
+      {state === 'error' && error !== undefined ? (
+        <Alert variant="destructive" data-testid="download-error">
+          <AlertTitle>This link does not work</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
+      {state === 'done' ? (
+        <Alert variant="success" data-testid="download-done">
+          <AlertTitle>Download started</AlertTitle>
+          <AlertDescription>
+            If nothing happened, your browser may have blocked it — press the button again.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <Button
+        type="button"
+        onClick={onDownload}
+        disabled={state === 'loading'}
+        data-testid="download-button"
+      >
+        {state === 'loading' ? 'Downloading…' : 'Download file'}
+      </Button>
+    </div>
+  );
+}
