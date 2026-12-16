@@ -54,3 +54,58 @@ export function sealSecret(plaintext: string, keyHex: string): string {
   const key = decodeSecretBoxKey(keyHex);
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv(ALGORITHM, key, iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return [
+    SECRET_BOX_VERSION,
+    iv.toString('base64url'),
+    ciphertext.toString('base64url'),
+    tag.toString('base64url'),
+  ].join('.');
+}
+
+/**
+ * Open an envelope `sealSecret` produced. Throws `AppError('INTERNAL', ...)` on a malformed
+ * envelope, a wrong key or a tampered ciphertext — callers must not use the message to distinguish
+ * those cases, only to log that the secret could not be recovered.
+ */
+export function openSecret(sealed: string, keyHex: string): string {
+  const parts = sealed.split('.');
+  if (parts.length !== PART_COUNT || parts[0] !== SECRET_BOX_VERSION) {
+    throw new AppError('INTERNAL', 'secret envelope is not a recognised version');
+  }
+  const [, ivPart, ciphertextPart, tagPart] = parts as [string, string, string, string];
+  const key = decodeSecretBoxKey(keyHex);
+  let iv: Buffer;
+  let ciphertext: Buffer;
+  let tag: Buffer;
+  try {
+    iv = Buffer.from(ivPart, 'base64url');
+    ciphertext = Buffer.from(ciphertextPart, 'base64url');
+    tag = Buffer.from(tagPart, 'base64url');
+  } catch (cause) {
+    throw new AppError('INTERNAL', 'secret envelope is not valid base64url', { cause });
+  }
+  if (iv.length !== IV_BYTES) {
+    throw new AppError('INTERNAL', 'secret envelope has an invalid IV length');
+  }
+  try {
+    const decipher = createDecipheriv(ALGORITHM, key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  } catch (cause) {
+    // Wrong key or tampered/truncated ciphertext both land here (GCM tag check failure throws).
+    throw new AppError('INTERNAL', 'secret envelope could not be opened', { cause });
+  }
+}
+
+/**
+ * Keyed blind index (hex HMAC-SHA256), e.g. `orders.customer_email_hash`: lets a "find my orders"
+ * lookup match an email without storing or indexing the plaintext, and without the one-way,
+ * unkeyed hash a stolen table could brute-force against a common email list. Same key material as
+ * {@link sealSecret}; a deployment that wants key separation can pass a HKDF-derived key instead.
+ */
+export function hmacHex(value: string, keyHex: string): string {
+  const key = decodeSecretBoxKey(keyHex);
+  return createHmac('sha256', key).update(value, 'utf8').digest('hex');
+}
