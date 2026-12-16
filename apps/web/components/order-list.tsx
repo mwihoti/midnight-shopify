@@ -22,10 +22,10 @@ export interface OrderListProps {
 }
 
 /**
- * Merchant order table (M3 design, docs/M3_DESIGN.md section 6): status pill, total, item count
- * and created date, mirroring `ProductList` (M2 design §8.1). Read-only — nothing here writes to
- * an order; the API has no merchant mutation route for one (section 6's own header comment: writes
- * happen only through checkout, webhooks and the reconciliation worker).
+ * Merchant order table (M3 design, docs/M3_DESIGN.md section 6; the row link to the detail page is
+ * M4, docs/M4_DESIGN.md §8), mirroring `ProductList` (M2 design §8.1). The list itself is still
+ * read-only — nothing here writes to an order — but each row now links to
+ * `/dashboard/<storeId>/orders/<orderId>`, where the exception-resolution and refund actions live.
  */
 export function OrderList({ orders }: OrderListProps) {
   if (orders.length === 0) return <OrderListEmpty />;
