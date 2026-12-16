@@ -37,3 +37,41 @@ export function OrderList({ orders }: OrderListProps) {
           <TableHead>Total</TableHead>
           <TableHead>Placed</TableHead>
         </TableRow>
+      </TableHeader>
+      <TableBody>
+        {orders.map((order) => (
+          <TableRow key={order.id} data-testid="order-row" data-order-id={order.id}>
+            <TableCell>
+              <code className="font-mono text-xs">{order.id.slice(0, 8)}</code>
+            </TableCell>
+            <TableCell>
+              <StatusPill kind="order" status={order.status} />
+            </TableCell>
+            <TableCell className="tabular-nums">{order.itemCount}</TableCell>
+            <TableCell className="tabular-nums">
+              {formatMoney(money(order.totalMinor, order.currency))}
+            </TableCell>
+            <TableCell>
+              {new Date(order.createdAt).toLocaleDateString('en-GB', {
+                dateStyle: 'medium',
+              })}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+export function OrderListEmpty() {
+  return (
+    <Card data-slot="order-list-empty" data-testid="order-list-empty">
+      <CardHeader>
+        <CardTitle as="h2">No orders yet</CardTitle>
+        <CardDescription>
+          Orders appear here once a buyer completes checkout on your storefront.
+        </CardDescription>
+      </CardHeader>
+    </Card>
+  );
+}
