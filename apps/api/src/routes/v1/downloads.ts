@@ -66,3 +66,35 @@ export const downloadRoutes: FastifyPluginAsyncZod = async (app) => {
 
         const used = await downloadTokensRepository.recordUse(scope, tokenRow.storeId, tokenRow.id);
         if (!used) return null;
+
+        return resolved;
+      });
+      if (!asset) throw downloadNotFound();
+
+      const storage = requireStoragePort(app.storage);
+      let stream: ReadableStream<Uint8Array>;
+      try {
+        stream = await storage.read(asset.objectKey);
+      } catch (error) {
+        if (isStorageError(error, 'object_not_found')) throw downloadNotFound();
+        throw error;
+      }
+
+      // `StoragePort.read()`'s declared return type names the ambient global `ReadableStream`,
+      // which resolves to a structurally different type depending on which `lib` a CONSUMING
+      // package's tsconfig enables (apps/web's Next.js config adds `dom`/`dom.iterable`, apps/api's
+      // does not) - `Readable.fromWeb` specifically wants `node:stream/web`'s own type, so the cast
+      // through `unknown` pins it regardless of which global happened to be in scope.
+      const nodeStream = stream as unknown as NodeWebReadableStream<Uint8Array>;
+      return reply
+        .header('content-type', asset.contentType)
+        .header('content-disposition', `attachment; filename="${sanitizeFileName(asset.fileName)}"`)
+        .send(Readable.fromWeb(nodeStream));
+    },
+  );
+};
+
+/** Strips characters that would break a `content-disposition` header value. */
+function sanitizeFileName(fileName: string): string {
+  return fileName.replace(/["\r\n]/g, '_');
+}
