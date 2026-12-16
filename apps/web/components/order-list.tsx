@@ -56,6 +56,13 @@ export function OrderList({ orders }: OrderListProps) {
             <TableCell>
               <StatusPill kind="order" status={order.status} />
             </TableCell>
+            <TableCell>
+              {order.refundStatus === 'none' ? (
+                <span className="text-xs text-muted-foreground">—</span>
+              ) : (
+                <StatusPill kind="refund" status={order.refundStatus} />
+              )}
+            </TableCell>
             <TableCell className="tabular-nums">{order.itemCount}</TableCell>
             <TableCell className="tabular-nums">
               {formatMoney(money(order.totalMinor, order.currency))}
