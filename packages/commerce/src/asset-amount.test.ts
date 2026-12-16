@@ -18,3 +18,22 @@ describe('asset-amount', () => {
   });
 
   it('round-trips through the stored decimal string, including past a numeric(38,18) pad', () => {
+    const amount = {
+      asset: 'USDC',
+      network: 'base-sepolia',
+      amountBaseUnits: 10_000_000n,
+      decimals: 6,
+    };
+    const stored = formatStoredAssetAmount(amount);
+    expect(stored).toBe('10.000000');
+    // Simulate what Postgres actually returns for a numeric(38,18) column: padded to 18 dp.
+    const padded = `${stored}000000000000`;
+    expect(parseStoredAssetAmount('USDC', 'base-sepolia', padded)).toEqual(amount);
+  });
+
+  it('rejects a decimals mismatch against the known asset precision', () => {
+    expect(() =>
+      formatStoredAssetAmount({ asset: 'USDC', network: 'x', amountBaseUnits: 1n, decimals: 8 }),
+    ).toThrow(/has 6 decimals/);
+  });
+});
