@@ -628,3 +628,48 @@ describe.skipIf(!available)(
     });
 
     // -------------------------------------------------------------------------
+    // Downloads (docs/M4_DESIGN.md §5): direct token minting against a real entitlement + asset.
+    // -------------------------------------------------------------------------
+
+    async function mintTokenForFreshOrder(
+      mintOverrides: { expiresAt?: Date; maxUses?: number } = {},
+    ): Promise<{ orderId: string; rawToken: string }> {
+      const { orderId } = await checkoutAndSettle();
+      const entitlements = await entitlementsForOrder(orderId);
+      const entitlement = entitlements[0];
+      if (!entitlement) throw new Error('mintTokenForFreshOrder: no entitlement minted');
+      const { rawToken } = await withServiceScope(handle, (scope) =>
+        downloadTokensRepository.mint(scope, shopId, {
+          entitlementId: entitlement.id,
+          ...mintOverrides,
+        }),
+      );
+      return { orderId, rawToken };
+    }
+
+    it('streams the real stored bytes back with the right headers', async () => {
+      const { rawToken } = await mintTokenForFreshOrder();
+
+      const response = await call('GET', `/v1/public/downloads/${rawToken}`);
+      expect(response.statusCode, response.body.slice(0, 200)).toBe(200);
+      expect(response.headers['content-type']).toContain('application/pdf');
+      expect(response.headers['content-disposition']).toContain('widget.pdf');
+      expect(Buffer.compare(response.rawPayload, assetBytes)).toBe(0);
+    });
+
+    it('answers the same 404 for an unknown token', async () => {
+      const response = await call('GET', `/v1/public/downloads/${randomBytes(32).toString('hex')}`);
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toMatchObject({
+        error: { code: 'NOT_FOUND', message: 'download link not found' },
+      });
+    });
+
+    it('a single-use token works once, then answers 404', async () => {
+      const { rawToken } = await mintTokenForFreshOrder({ maxUses: 1 });
+
+      const first = await call('GET', `/v1/public/downloads/${rawToken}`);
+      expect(first.statusCode, first.body.slice(0, 200)).toBe(200);
+
+      const second = await call('GET', `/v1/public/downloads/${rawToken}`);
+      expect(second.statusCode).toBe(404);
