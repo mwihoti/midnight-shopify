@@ -50,3 +50,55 @@ async function resolveLines(
       priceMinor: products.priceMinor,
       currency: products.currency,
     })
+    .from(products)
+    .where(
+      and(
+        eq(products.storeId, storeId),
+        eq(products.status, 'published'),
+        inArray(products.slug, unique),
+      ),
+    );
+  if (productRows.length === 0) return [];
+
+  // A SEPARATE grouped query, not a correlated subquery referencing `products` from inside a raw
+  // `sql` fragment scoped to `product_assets`: a bare `Column` interpolated into `sql` renders ONLY
+  // its column name, with no table qualifier, so e.g. `${products.id}` inside a subquery whose own
+  // FROM is `product_assets` resolved to `product_assets.id` - comparing a row's own primary key
+  // against its `product_id`, which is never true. That silently made every published product look
+  // like it had no verified asset. This two-query join (ids bounded by the cart's own line count)
+  // has no such ambiguity.
+  const maxVersionRows = await scope.tx
+    .select({
+      productId: productAssets.productId,
+      maxVersion: sql<string>`max(${productAssets.version})`,
+    })
+    .from(productAssets)
+    .where(
+      and(
+        eq(productAssets.storeId, storeId),
+        eq(productAssets.state, 'verified'),
+        inArray(
+          productAssets.productId,
+          productRows.map((row) => row.id),
+        ),
+      ),
+    )
+    .groupBy(productAssets.productId);
+  const maxVersionByProductId = new Map(
+    maxVersionRows.map((row) => [row.productId, Number(row.maxVersion)]),
+  );
+
+  return productRows.map((row) => {
+    const assetVersion = maxVersionByProductId.get(row.id);
+    if (assetVersion === undefined) {
+      // Unreachable: `status = 'published'` requires >= 1 verified asset at the time of
+      // publishing (`productsRepository.transition`), and a verified asset is never deleted.
+      throw new Error(
+        `checkoutCatalogRepository: published product ${row.id} has no verified asset`,
+      );
+    }
+    return { ...row, assetVersion };
+  });
+}
+
+export const checkoutCatalogRepository = { resolveLines } as const;
