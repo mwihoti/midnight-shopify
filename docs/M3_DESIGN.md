@@ -81,3 +81,86 @@ me") and the adapter returns the real NIGHT amount from the merchant's configure
 ## 4. Database (`packages/db`), migrations `0007`/`0008`
 
 `payment_accounts` (one active row per store+provider, sealed secret via `sealSecret`/`openSecret`),
+`payment_attempts` (one per invoice; `expected_amount`/`settled_amount` are `numeric(38,18)` storing
+a DECIMAL STRING, not raw base units — `formatStoredAssetAmount`/`parseStoredAssetAmount` in
+`@veilcommerce/commerce` convert; see §7 deviation 1 for a bug this distinction caught), `orders` /
+`order_items` (immutable line-item snapshot, written atomically with the order), `webhook_events`
+(durable `(provider, accountRef, eventId)` dedupe ledger, written before any state change).
+
+State machines (`packages/shared/src/states.ts`): orders `pending_payment → paid → fulfilled` (or
+`expired`, `cancelled`, `payment_exception`); payments `created → pending → settled` or
+`expired/failed/exception`. `settled` and `fulfilled`/`cancelled` are terminal — `PAYMENT_TRANSITIONS.settled
+= []`, so a settled attempt can never regress regardless of what a later webhook or poll reports.
+
+Idempotency: `orders`/`payment_attempts` each carry `unique(store_id, idempotency_key)`. Checkout
+pre-generates both rows' ids via `randomUUID()` client-side (before either row exists), because the
+adapter call that needs them is an external side effect that must not run inside the transaction
+that persists its result.
+
+`checkoutCatalogRepository.resolveLines` resolves a published product plus its current verified
+asset version for `order_items.asset_version` — see §7 deviation 2 for a real correctness bug found
+and fixed here.
+
+## 5. API (`apps/api/src/routes/v1`)
+
+- `POST /public/stores/:slug/checkout` — validates the cart (reusing `cart/quote`'s pricing and
+  leak-nothing error mapping), resolves the store's active payment account (none needed for `fake`),
+  calls `adapter.createInvoice`, persists `orders` + `payment_attempts` atomically. A retry with the
+  same idempotency key returns the pair already on record; the same key with a different provider is
+  `409 IDEMPOTENCY_CONFLICT`, never a silent overwrite.
+- `POST /webhooks/:provider/:accountRef` — resolves the account (skipped for `fake`), authenticates
+  the raw body (`adapter.verifyWebhook`), looks up the attempt by the globally-unique
+  `(provider, providerInvoiceId)` (this is also where `storeId` comes from for everything
+  downstream — never the path or a header), durably records the event BEFORE any state change
+  (`webhookEventsRepository.insertIfAbsent`), then applies `decideSettlement`. Every outcome —
+  settled, exception, unmatched, duplicate — still acknowledges `200`; only an unverifiable
+  signature (`401`) or a misconfigured provider (`503`) answers with an error, both before step 4
+  ever durably records anything.
+- `GET /public/stores/:slug/orders/:orderId` — buyer order status, same `CheckoutResultDto` shape as
+  checkout's own `201` so a reloaded page still shows pay instructions; projects the MOST RECENT
+  attempt.
+- `GET /stores/:id/orders`, `GET /stores/:id/orders/:orderId` — merchant list/detail.
+
+## 6. Settlement decision (`packages/commerce/src/settlement.ts`)
+
+`decideSettlement(attempt, report)` is pure — it never touches the database. `report` is normalized
+the same way whether it came from a webhook (`VerifiedEvent`) or a poll (`InvoiceStatus`): `{ state,
+received? }`. The one rule this function exists to make impossible to get wrong (the gate's
+"incorrect amounts cannot fulfill" half): a payment is `settled` ONLY when the provider's reported
+`received` amount EXACTLY matches `expected` on asset, network and amount. Partial, excess,
+wrong-asset and wrong-network payments are never fulfilled automatically; they become `exception`
+(`payment_exception` on the order) for an operator to resolve. An already-`settled` attempt
+short-circuits before even computing a desired state, so a late or out-of-order event can never
+un-settle it. The caller (`routes/v1/webhooks.ts` and the worker's reconciliation sweep) applies the
+decision through `paymentAttemptsRepository.transition` / `ordersRepository.transition`, which
+re-enforce the same guard at write time.
+
+## 7. Worker reconciliation sweep (`apps/worker/src/reconcile/payment-sweep.ts`)
+
+Plan §8 lists "reconciliation" as M3 scope, separately from M4's "outbox worker" — and
+`onchain-watcher`/`hushh` have no webhooks at all, so without a polling sweep their payments could
+never settle regardless of live-exercise status. The sweep is a periodic scan against the real
+database, independent of the transactional outbox/BullMQ pipeline (there is no single business-event
+write for an outbox row to dedupe against a periodic scan).
+
+Two passes, run every `RECONCILIATION_INTERVAL_MS` (30s) from `apps/worker/src/index.ts`:
+
+1. **Expired orders** (`ordersRepository.listExpiredPending`) — a `pending_payment` order past its
+   own `expiresAt` moves to `expired`, and any payment attempt under it still `created`/`pending`
+   moves to `expired` with it. Pure timeout, no adapter call.
+2. **Non-terminal attempts** (`paymentAttemptsRepository.listForReconciliation`) — polled through
+   `adapter.getInvoice` and the exact same `decideSettlement` the webhook handler applies.
+   `resolveAdapter(attempt)` is injected so the sweep module carries no env/account-resolution logic
+   of its own; today it resolves only `fake` (the one provider this environment can actually run).
+   Every other provider is skipped and logged once, not treated as an error — the §1 live-exercise
+   gap applies here identically to the adapters' own status.
+
+## 8. Web (`apps/web`)
+
+- `/s/[slug]/checkout` — replaces the M2 cart page's disabled "Checkout — not available yet" stub.
+  Collects the buyer's email and a provider (defaulting to `fake`), posts to checkout, and on
+  success redirects to the order-status page.
+- `/s/[slug]/orders/[orderId]` — buyer order status; renders pay instructions / pay-to address only
+  while the order is `pending_payment`; `notFound()` for an unknown order, byte-identical to the API.
+- `/dashboard/[storeId]/orders` — minimal merchant order list.
+
