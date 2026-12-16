@@ -31,3 +31,35 @@ describe('merchantOrdersPath', () => {
 
 describe('parseOrderListFlags', () => {
   it('reads the cursor', () => {
+    expect(parseOrderListFlags({ cursor: 'abc' })).toEqual({ cursor: 'abc' });
+  });
+
+  it('defaults to no cursor', () => {
+    expect(parseOrderListFlags({})).toEqual({ cursor: undefined });
+  });
+
+  it('drops an overlong cursor', () => {
+    const cursor = 'x'.repeat(ORDER_CURSOR_MAX_LENGTH + 1);
+    expect(parseOrderListFlags({ cursor }).cursor).toBeUndefined();
+  });
+
+  it('trims whitespace and drops an empty result', () => {
+    expect(parseOrderListFlags({ cursor: '   ' }).cursor).toBeUndefined();
+  });
+
+  it('takes the first value when the flag is repeated', () => {
+    expect(parseOrderListFlags({ cursor: ['a', 'b'] })).toEqual({ cursor: 'a' });
+  });
+});
+
+describe('parseOrderIdParam', () => {
+  it('accepts a valid uuid', () => {
+    expect(parseOrderIdParam(VALID_ORDER_ID)).toBe(VALID_ORDER_ID);
+  });
+
+  it('rejects anything that is not a uuid', () => {
+    for (const value of [undefined, '', 'not-a-uuid', '11111111-1111-1111-1111-111111111111x']) {
+      expect(parseOrderIdParam(value)).toBeUndefined();
+    }
+  });
+});
