@@ -43,3 +43,48 @@ const accountParamsSchema = storeIdParamsSchema.extend({ accountId: uuidSchema }
 export function paymentAccountNotFound(): AppError {
   return new AppError('NOT_FOUND', 'payment account not found');
 }
+
+export const paymentAccountRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.get(
+    '/stores/:id/payment-accounts',
+    { schema: { params: storeIdParamsSchema, response: { 200: paymentAccountListSchema } } },
+    async (request) => {
+      const { id: userId } = requireUser(request);
+      const store = await resolveStore(app.db, userId, request.params.id);
+      const items = await withStoreScope(app.db, store.id, (scope) =>
+        paymentAccountsRepository.list(scope),
+      );
+      return { items: items.map(toPaymentAccountDto) };
+    },
+  );
+
+  app.post(
+    '/stores/:id/payment-accounts',
+    {
+      config: { rateLimit: PAYMENT_ACCOUNT_WRITE_RATE_LIMIT },
+      schema: {
+        params: storeIdParamsSchema,
+        body: createPaymentAccountBodySchema,
+        response: { 201: paymentAccountDtoSchema },
+      },
+    },
+    async (request, reply) => {
+      const { id: userId } = requireUser(request);
+      const store = await resolveStore(app.db, userId, request.params.id);
+      assertManager(store, 'manage payment accounts');
+      const body = request.body;
+      const secretRef =
+        body.apiKey === undefined
+          ? null
+          : sealSecret(body.apiKey, requireSecretEncryptionKey(app.env));
+      const account: PaymentAccountRow = await withStoreScope(app.db, store.id, (scope) =>
+        paymentAccountsRepository.create(
+          scope,
+          {
+            provider: body.provider,
+            externalAccountRef: body.externalAccountRef,
+            secretRef,
+            settlementConfig: body.settlementConfig ?? null,
+          },
+          { userId },
+        ),
