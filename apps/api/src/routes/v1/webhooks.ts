@@ -187,6 +187,12 @@ export const webhookRoutes: FastifyPluginAsyncZod = async (app) => {
             {},
             attempt.storeId,
           );
+          // Entitlements + delivery/receipt outbox rows, written once (M4 design, docs/
+          // M4_DESIGN.md §2) - idempotent by unique index, so a webhook racing the reconciliation
+          // sweep or a retried delivery never double-mints anything.
+          if (decision.orderStatus === 'paid') {
+            await fulfillmentRepository.fulfillOrder(scope, attempt.storeId, attempt.orderId);
+          }
         }
         await webhookEventsRepository.markProcessed(scope, inserted.row.id, null);
         return decision.reason;
