@@ -112,3 +112,117 @@ describe.skipIf(!available)('M3 checkout / webhooks / orders against real Postgr
   let handle: DbHandle;
   let testDbUrl: string;
   let app: ApiServer;
+  let token: string;
+  let webhookSecret: string;
+
+  async function call(
+    method: InjectOptions['method'],
+    url: string,
+    options: CallOptions = {},
+  ): Promise<LightMyRequestResponse> {
+    const headers: Record<string, string> = { ...(options.headers ?? {}) };
+    if (options.withOrigin !== false) headers.origin = ORIGIN;
+    return app.inject({
+      method,
+      url,
+      headers,
+      ...(options.token !== undefined ? { cookies: { [SESSION_COOKIE]: options.token } } : {}),
+      ...(options.payload !== undefined ? { payload: options.payload as string } : {}),
+      ...(options.remoteAddress !== undefined ? { remoteAddress: options.remoteAddress } : {}),
+    });
+  }
+
+  function merchant(options: CallOptions = {}): CallOptions {
+    return { token, remoteAddress: MERCHANT_IP, ...options };
+  }
+
+  /** A real provider webhook carries no session cookie and no browser fetch metadata. */
+  async function postWebhook(
+    url: string,
+    rawBody: Buffer,
+    headers: Record<string, string>,
+  ): Promise<LightMyRequestResponse> {
+    return app.inject({ method: 'POST', url, headers, payload: rawBody });
+  }
+
+  async function createStore(slug: string, currency: string): Promise<string> {
+    const response = await call('POST', '/v1/stores', {
+      ...merchant(),
+      payload: { name: slug, slug, currency },
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    return response.json().id as string;
+  }
+
+  async function setStoreStatus(id: string, status: string): Promise<void> {
+    const response = await call('PATCH', `/v1/stores/${id}`, {
+      ...merchant(),
+      payload: { status },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+  }
+
+  async function createProduct(storeId: string, slug: string, priceMinor: string): Promise<string> {
+    const response = await call('POST', `/v1/stores/${storeId}/products`, {
+      ...merchant(),
+      payload: { slug, title: slug, description: `${slug} description`, priceMinor },
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    return response.json().id as string;
+  }
+
+  /** Seeds a verified asset directly, exactly like `public-catalog.integration.test.ts`'s
+   * `seedAsset` - checkout only needs a published product's precondition (>= 1 verified asset)
+   * satisfied, not the full upload-intent / sink / complete flow `assets.integration.test.ts`
+   * exercises on its own. */
+  async function seedVerifiedAsset(
+    storeId: string,
+    productId: string,
+    fileName: string,
+  ): Promise<void> {
+    await withStoreScope(handle, storeId, async (scope) => {
+      const version = await productAssetsRepository.nextVersion(scope, productId);
+      const pending = await productAssetsRepository.createPending(scope, {
+        productId,
+        objectKey: `stores/${storeId}/products/${productId}/assets/${randomBytes(8).toString('hex')}/v${version ?? 1}/${fileName}`,
+        version: version ?? 1,
+        fileName,
+        contentType: 'application/pdf',
+        intentExpiresAt: new Date(Date.now() + 600_000),
+      });
+      expect(pending).not.toBeNull();
+      await productAssetsRepository.markVerified(scope, pending?.id ?? '', {
+        contentHash: 'c'.repeat(64),
+        sizeBytes: 1024n,
+      });
+    });
+  }
+
+  async function publishProduct(storeId: string, productId: string): Promise<void> {
+    const response = await call('PATCH', `/v1/stores/${storeId}/products/${productId}`, {
+      ...merchant(),
+      payload: { status: 'published' },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+  }
+
+  let shopId: string;
+  const shopSlug = `checkout-shop-${suffix}`;
+  let widgetId: string;
+  const widgetSlug = `widget-${suffix}`;
+
+  function checkoutBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      storeSlug: shopSlug,
+      lines: [{ productSlug: widgetSlug, quantity: 1 }],
+      customerEmail: `buyer-${suffix}@example.com`,
+      provider: 'fake',
+      returnUrl: 'https://buyer.example.com/return',
+      cancelUrl: 'https://buyer.example.com/cancel',
+      idempotencyKey: `idem-${suffix}-${Math.random().toString(36).slice(2)}`,
+      ...overrides,
+    };
+  }
+
+  function checkout(body: Record<string, unknown>) {
+    return call('POST', `/v1/public/stores/${shopSlug}/checkout`, { payload: body });
