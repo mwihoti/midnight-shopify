@@ -178,3 +178,48 @@ describe.skipIf(!available)(
         payload: { name: slug, slug, currency },
       });
       expect(response.statusCode, response.body).toBe(201);
+      return response.json().id as string;
+    }
+
+    async function setStoreStatus(id: string, status: string): Promise<void> {
+      const response = await call('PATCH', `/v1/stores/${id}`, {
+        ...merchant(),
+        payload: { status },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+    }
+
+    async function createProduct(
+      storeId: string,
+      slug: string,
+      priceMinor: string,
+    ): Promise<string> {
+      const response = await call('POST', `/v1/stores/${storeId}/products`, {
+        ...merchant(),
+        payload: { slug, title: slug, description: `${slug} description`, priceMinor },
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      return response.json().id as string;
+    }
+
+    async function publishProduct(storeId: string, productId: string): Promise<void> {
+      const response = await call('PATCH', `/v1/stores/${storeId}/products/${productId}`, {
+        ...merchant(),
+        payload: { status: 'published' },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+    }
+
+    /**
+     * Seeds a verified asset with REAL bytes, stored through the `fs` driver's own
+     * `createUploadIntent` / `acceptSinkUpload` pair - the exact methods the dev upload sink route
+     * calls (`assets.integration.test.ts`'s own pattern) - rather than only the metadata row
+     * `checkout.integration.test.ts`'s `seedVerifiedAsset` writes. Returns the bytes so the download
+     * route tests can assert on them byte-for-byte.
+     */
+    async function seedVerifiedAssetWithBytes(
+      storeId: string,
+      productId: string,
+      fileName: string,
+      contentType: string,
+      bytes: Buffer,
