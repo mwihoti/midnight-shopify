@@ -223,3 +223,48 @@ describe.skipIf(!available)(
       fileName: string,
       contentType: string,
       bytes: Buffer,
+    ): Promise<void> {
+      const sinkPort = sinkPortOf(storage);
+      if (!sinkPort)
+        throw new Error('fulfillment.integration.test: storage sink port not available');
+      await withStoreScope(handle, storeId, async (scope) => {
+        const version = await productAssetsRepository.nextVersion(scope, productId);
+        const objectKey = `stores/${storeId}/products/${productId}/assets/${randomBytes(8).toString('hex')}/v${version ?? 1}/${fileName}`;
+        const pending = await productAssetsRepository.createPending(scope, {
+          productId,
+          objectKey,
+          version: version ?? 1,
+          fileName,
+          contentType,
+          intentExpiresAt: new Date(Date.now() + 600_000),
+        });
+        expect(pending).not.toBeNull();
+
+        const intent = await sinkPort.createUploadIntent({
+          key: objectKey,
+          contentType,
+          sizeBytes: bytes.byteLength,
+        });
+        const segments = new URL(intent.url).pathname.split('/');
+        const sinkToken = segments[segments.length - 1] ?? '';
+        await sinkPort.acceptSinkUpload(sinkToken, bytes);
+
+        await productAssetsRepository.markVerified(scope, pending?.id ?? '', {
+          contentHash: createHash('sha256').update(bytes).digest('hex'),
+          sizeBytes: BigInt(bytes.byteLength),
+        });
+      });
+    }
+
+    let shopId: string;
+    let mainOrgId: string;
+    const shopSlug = `fulfill-shop-${suffix}`;
+    let widgetId: string;
+    const widgetSlug = `widget-${suffix}`;
+    let storage: ReturnType<typeof resolveApiStorage>;
+    let assetBytes: Buffer;
+    let orderCounter = 0;
+
+    function checkoutBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+      orderCounter += 1;
+      return {
