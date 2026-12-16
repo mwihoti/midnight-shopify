@@ -213,3 +213,46 @@ describe.skipIf(!available)('M4 delivery queue processors against real Postgres'
         { slug: label, title: `Delivery product ${productCounter}`, priceMinor: 1_000n },
         { userId },
       );
+      const version = await productAssetsRepository.nextVersion(scope, product.id);
+      const pending = await productAssetsRepository.createPending(scope, {
+        productId: product.id,
+        objectKey: `stores/${storeId}/products/${product.id}/assets/${randomBytes(8).toString('hex')}/v${version ?? 1}/file.pdf`,
+        version: version ?? 1,
+        fileName: `${label}.pdf`,
+        contentType: 'application/pdf',
+        intentExpiresAt: new Date(Date.now() + 600_000),
+      });
+      expect(pending).not.toBeNull();
+      await productAssetsRepository.markVerified(scope, pending?.id ?? '', {
+        contentHash: 'e'.repeat(64),
+        sizeBytes: 256n,
+      });
+      return product.id;
+    });
+
+    const orderId = await withServiceScope(handle, async (scope) => {
+      const created = await ordersRepository.create(scope, storeId, {
+        customerEmailEncrypted: sealSecret(buyerEmail, SECRET_ENCRYPTION_KEY),
+        customerEmailHash: hmacHex(buyerEmail.toLowerCase(), SECRET_ENCRYPTION_KEY),
+        totalMinor: 1_000n * BigInt(quantity),
+        currency: 'USD',
+        idempotencyKey: label,
+        expiresAt: new Date(Date.now() + 60 * 60_000),
+        items: [
+          {
+            productId,
+            assetVersion: 1,
+            quantity,
+            titleSnapshot: `Delivery product ${productCounter}`,
+            unitPriceMinorSnapshot: 1_000n,
+            currencySnapshot: 'USD',
+          },
+        ],
+      });
+      await ordersRepository.transition(scope, created.id, 'paid', {}, storeId);
+      await fulfillmentRepository.fulfillOrder(scope, storeId, created.id);
+      return created.id;
+    });
+
+    const entitlementIds = await withServiceScope(handle, async (scope) => {
+      const items = await ordersRepository.getItemsForOrder(scope, orderId, storeId);
