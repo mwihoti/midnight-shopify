@@ -144,3 +144,76 @@ async function listForOrder(
 
 /**
  * Guarded status move (plan section 6, step 4): never regresses a `settled` attempt, and an
+ * out-of-order or contradicting provider event lands in `exception` rather than overwriting a
+ * terminal state. `settledAmount` is recorded only on the move into `settled`, so the authoritative
+ * amount the adapter reported is what ends up compared against `expectedAmount` upstream - this
+ * function does not compare them itself, by design: the caller (`@veilcommerce/commerce`'s
+ * settlement logic) decides `settled` vs `exception` from the amounts before calling this.
+ */
+async function transition(
+  scope: ServiceScope,
+  storeId: string,
+  attemptId: string,
+  status: PaymentState,
+  options: { settledAmount?: string | undefined } = {},
+  actor: AuditActor = {},
+): Promise<PaymentAttemptRow | null> {
+  const current = await getById(scope, storeId, attemptId);
+  if (!current) return null;
+  if (current.status === status) return current;
+  if (!canTransitionPayment(current.status, status)) {
+    throw new AppError(
+      'INVALID_STATE_TRANSITION',
+      `a payment attempt cannot go from ${current.status} to ${status}`,
+      { details: { field: 'status', from: current.status, to: status } },
+    );
+  }
+
+  const set: Partial<typeof paymentAttempts.$inferInsert> = { status, updatedAt: new Date() };
+  if (status === 'settled') {
+    set.settledAmount = options.settledAmount ?? current.expectedAmount;
+    set.settledAt = new Date();
+  }
+
+  await scope.tx
+    .update(paymentAttempts)
+    .set(set)
+    .where(and(eq(paymentAttempts.storeId, storeId), eq(paymentAttempts.id, attemptId)));
+
+  await auditEventsRepository.record(scope, {
+    action: `payment_attempt.${status}`,
+    resourceId: attemptId,
+    actorId: actor.userId ?? null,
+    ipHash: actor.ipHash ?? null,
+    metadata: { from: current.status, to: status, provider: current.provider },
+  });
+
+  return getById(scope, storeId, attemptId);
+}
+
+/**
+ * Candidates for the worker's reconciliation sweep (plan section 6, step 5): every attempt not yet
+ * terminal (`created`/`pending`), oldest first. The worker decides per-attempt whether `expiresAt`
+ * has passed (expire it) or the adapter should be polled again; this function only lists the
+ * non-terminal set. Cross-tenant by nature, hence service-role and unscoped by `storeId`.
+ */
+async function listForReconciliation(
+  scope: ServiceScope,
+  limit = 100,
+): Promise<PaymentAttemptRow[]> {
+  return scope.tx
+    .select()
+    .from(paymentAttempts)
+    .where(inArray(paymentAttempts.status, ['created', 'pending']))
+    .orderBy(asc(paymentAttempts.expiresAt))
+    .limit(limit);
+}
+
+export const paymentAttemptsRepository = {
+  create,
+  getById,
+  getByProviderInvoiceId,
+  listForOrder,
+  transition,
+  listForReconciliation,
+} as const;
