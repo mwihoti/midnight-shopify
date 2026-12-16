@@ -405,7 +405,55 @@ export const serverEnvSchema = z
     /** Reserved: no adapter reads this today. Real providers use per-account credentials sealed
      * into `payment_accounts.secret_ref` (ADR-0007, ADR-0013), never one global platform key. */
     PAYMENT_API_KEY: requiredString,
+    /** The `fake` SIMULATION adapter's webhook HMAC secret (M3) - the one concrete use the plan's
+     * named variable has: `createFakeAdapter` defaults to it so a test or local demo webhook can
+     * be signed without wiring a payment account at all. Real providers' webhook secrets are
+     * per-account (sealed into `secret_ref`), never this one. */
     PAYMENT_WEBHOOK_SECRET: requiredString,
+    /**
+     * `payment_accounts.secret_ref` / `orders.customer_email_encrypted` envelope key (M3,
+     * ADR-0013). Same shape as `STORAGE_SINK_SECRET`: a 32-byte key as 64 hex characters,
+     * `openssl rand -hex 32`, read once at boot and never written to the database or logs. Unset
+     * = `apps/api` cannot seal a payment account's API key or encrypt a buyer's email, so checkout
+     * and payment-account routes answer 503 naming this variable, exactly like unset
+     * `STORAGE_SINK_SECRET` does for uploads.
+     */
+    SECRET_ENCRYPTION_KEY: optionalString.pipe(storageSinkSecret.optional()),
+    /** Request Network API base URL (ADR-0007); the Sepolia sandbox by default. */
+    REQUEST_NETWORK_API_BASE_URL: optionalString.pipe(
+      httpUrl.default(DEFAULT_REQUEST_NETWORK_API_BASE_URL),
+    ),
+    /** EVM chain id the `request-network` adapter pins to outside production (ADR-0007: Sepolia). */
+    REQUEST_NETWORK_CHAIN_ID: optionalString.pipe(
+      z.coerce.number<string | undefined>().int().positive().default(DEFAULT_SEPOLIA_CHAIN_ID),
+    ),
+    /**
+     * Comma-separated JSON-RPC endpoints for the `onchain-watcher` fallback adapter (ADR-0007
+     * decision 2: "two independent RPC sources"). Unset = the adapter cannot be constructed and
+     * checkout/reconciliation for this provider answers 503, exactly like unset R2 credentials do
+     * for the `s3` storage driver.
+     */
+    ONCHAIN_WATCHER_RPC_URLS: optionalString,
+    /** EVM chain id the `onchain-watcher` adapter pins to outside production (ADR-0007: Base Sepolia). */
+    ONCHAIN_WATCHER_CHAIN_ID: optionalString.pipe(
+      z.coerce.number<string | undefined>().int().positive().default(DEFAULT_BASE_SEPOLIA_CHAIN_ID),
+    ),
+    /** Confirmations required before a watched transfer counts as final (ADR-0007 decision 2). */
+    ONCHAIN_WATCHER_CONFIRMATIONS: optionalString.pipe(
+      z.coerce
+        .number<string | undefined>()
+        .int()
+        .min(0)
+        .max(64)
+        .default(DEFAULT_ONCHAIN_CONFIRMATIONS),
+    ),
+    /**
+     * Base Sepolia USDC ERC-20 contract address the watcher filters `Transfer` logs on. No default:
+     * this is deliberately not guessed here - the operator must confirm the current official
+     * address before setting it. Unset = the adapter cannot be constructed (503), same shape as
+     * the other `onchain-watcher` / `request-network` configuration.
+     */
+    ONCHAIN_WATCHER_USDC_CONTRACT_ADDRESS: optionalString.pipe(evmAddressHex.optional()),
 
     EMAIL_API_KEY: requiredString,
     EMAIL_FROM: z.email().default('no-reply@example.com'),
@@ -462,6 +510,8 @@ export const SERVER_ONLY_KEYS = [
   'STORAGE_SINK_SECRET',
   'PAYMENT_API_KEY',
   'PAYMENT_WEBHOOK_SECRET',
+  // Seals payment_accounts.secret_ref and orders.customer_email_encrypted (ADR-0013).
+  'SECRET_ENCRYPTION_KEY',
   'EMAIL_API_KEY',
   'ISSUER_SECRET_REF',
   // May embed a Blockfrost project id as a query parameter on preprod.
@@ -523,6 +573,16 @@ export const apiEnvSchema = z
 
     MIDNIGHT_NETWORK_ID: midnightNetworkIdSchema.default('undeployed'),
     HUSHH_NETWORK: hushhNetworkSchema.default('undeployed'),
+    /**
+     * The `hushh` payment adapter's chain access (M3 wiring, ADR-0009 follow-up). Same defaults
+     * and validators as `serverEnvSchema`'s entries of the same name; `env.test.ts` pins them
+     * equal. On preprod `HUSHH_INDEXER_URL` carries a Blockfrost project id, so it is SERVER_ONLY.
+     */
+    HUSHH_INDEXER_URL: httpUrl.default('http://localhost:8088/api/v4/graphql'),
+    HUSHH_INDEXER_WS_URL: wsUrl.default('ws://localhost:8088/api/v4/graphql/ws'),
+    HUSHH_VAULT_ADDRESS: optionalString.pipe(contractAddressHex.optional()),
+    HUSHH_REGISTRY_ADDRESS: optionalString.pipe(contractAddressHex.optional()),
+    HUSHH_INVOICE_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(1800),
     PAYMENT_PROVIDER: paymentProviderSchema.default('fake'),
   })
   .superRefine(requireS3Credentials);
