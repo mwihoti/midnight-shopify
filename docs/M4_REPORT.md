@@ -118,3 +118,43 @@ Infrastructure: `docker compose -f infra/docker-compose.yml` postgres/redis heal
 | `pnpm format:check`                            | VERIFIED: "All matched files use Prettier code style!" (after one `prettier --write` pass over files touched across this milestone's several contributors)                                                                                                                                                                                                                                                             |
 | `pnpm e2e` (Playwright, `apps/web` dev server) | VERIFIED: **17/17 passed**. (One transient run showed two failures caused by a leftover `apps/worker` process from manual UI verification still polling the shared dev database mid-suite — killing it and re-running produced a clean 17/17; a third, unrelated flake under 4-worker parallelism on `m2-catalogue.spec.ts` reproduced as a pass in isolation and on the next full run. Neither was an M4 regression.) |
 | Secrets grep over every changed/untracked file | VERIFIED: no match for a private key marker, a Neon connection string, or an `sk-`/`AKIA`-shaped token outside test fixtures' own well-known AWS example key and `.env`/`.env.example`'s placeholders                                                                                                                                                                                                                  |
+
+## 5. Problems found and fixed during M4
+
+### 5.1 A leftover background worker process interfered with the e2e suite (environment, not code)
+
+While verifying the new `apps/web` UI end-to-end, a `pnpm --filter @veilcommerce/worker dev` process
+was started against the shared local development Postgres/Redis and left running. The next full
+`pnpm e2e` run showed two failures that looked like real regressions:
+
+| Symptom                                                                                                | Actual cause                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `m2-tenancy.spec.ts`: `/api/v1/stores/:id/products` answered `500` instead of `404`                    | A race between the leftover worker's own DB activity and the test's tenant-isolation assertions against the same shared database.                                                                                                                                                                                                                                                                                                      |
+| `m3-checkout.spec.ts`: the buyer order-status pill read `"Fulfilled"` where the spec asserted `"Paid"` | **Not a bug.** The leftover worker genuinely processed the order's `deliver_order` outbox job (real M4 behaviour) before the test's own assertion ran — the order really did finish fulfilling. The M3-era spec's assumption ("no delivery happens, so it stays `Paid`") is simply now a stale precondition in an environment where a worker happens to be running against the same database, which CI's per-run topology does not do. |
+
+Resolution: killed the stray process; the next full `pnpm e2e` run was a clean 17/17, including
+both specs above. No production code change was needed. Recorded here because it is exactly the
+kind of cross-process interference a report should surface rather than quietly re-run away — a
+real worker process racing e2e tests against a shared database is a legitimate thing to guard
+against if this project ever runs its e2e suite with a worker deliberately alongside it (not yet
+the case: `playwright.config.ts`'s `webServer` starts only `apps/web`).
+
+### 5.2 A cross-package global-type mismatch, caught by tooling before any user ever saw it
+
+See §2's second tooling-caught deviation (`Readable.fromWeb` / `ReadableStream`). Listed again here
+because it is the kind of class-of-bug this project's reports track deliberately: `apps/api`
+typechecked clean on its own, and the bug was invisible until `apps/web`'s own `pnpm typecheck` was
+run — a reminder that a package boundary's declared types can still depend on which `tsconfig` a
+_consumer_ uses, not just the package's own. Fixed with a narrow, explicit cast at the one call
+site that needs it, not by changing `StoragePort`'s public type (which would have been a much wider
+change for a problem that is purely about `Readable.fromWeb`'s specific expectations).
+
+No real production correctness bug (as opposed to a tooling/typecheck/environment issue) was found
+in the M4 delivery, entitlement, download-token, outbox, exception or refund code during this
+milestone's review, integration-test-writing, or manual e2e verification passes.
+
+## 6. Deployment state
+
+Unchanged from M3 in topology, and **not yet exercised against the live deployment**: every
+`*.vercel.app` host still times out at TCP connect from this network (the M1–M3 open item, still
+open). M4's gate evidence in §3 rests entirely on local suites. Migrations 0007/0008 remain unapplied
