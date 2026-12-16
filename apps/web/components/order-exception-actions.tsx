@@ -43,3 +43,47 @@ export function OrderExceptionActions({ storeId, order }: OrderExceptionActionsP
           label="Settled amount"
           htmlFor="order-settledAmount"
           description="Integer base units only (no decimal point or currency symbol) — type exactly what you personally verified arrived on the provider's own dashboard or explorer. This marks the order paid and starts delivery; it is an operator override, not a re-check by this platform."
+        >
+          <Input
+            name="settledAmount"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]+"
+            autoComplete="off"
+            required
+            data-testid="order-settled-amount-input"
+          />
+        </FormField>
+        <Button
+          type="submit"
+          variant="default"
+          size="sm"
+          className="justify-self-start"
+          data-testid="order-confirm-paid-button"
+        >
+          Confirm paid
+        </Button>
+      </form>
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+        <p className="text-sm text-muted-foreground sm:max-w-prose">
+          Cancels the order instead: the payment attempt is marked failed and no files are
+          delivered.
+        </p>
+        <form action={resolveExceptionCancelAction} data-slot="order-exception-cancel-form">
+          <input type="hidden" name="storeId" value={storeId} />
+          <input type="hidden" name="orderId" value={order.id} />
+          <Button
+            type="submit"
+            variant="destructive"
+            size="sm"
+            className="shrink-0"
+            data-testid="order-cancel-button"
+          >
+            Cancel order
+          </Button>
+        </form>
+      </div>
+    </div>
+  );
+}
