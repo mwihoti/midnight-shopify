@@ -80,3 +80,43 @@ function first(value: string | string[] | undefined): string | undefined {
 
 /** Read the checkout banner from `searchParams`; an unknown error code is ignored, not rendered. */
 export function parseCheckoutFlags(searchParams: SearchParams): ParsedCheckoutFlags {
+  const error = first(searchParams['error']);
+  return {
+    error:
+      error !== undefined && CHECKOUT_ERROR_CODES.has(error)
+        ? (error as CheckoutErrorCode)
+        : undefined,
+  };
+}
+
+/**
+ * Map a failed `POST .../checkout` status to the flag its redirect carries. Mirrors the route's
+ * own error codes (`apps/api/src/routes/v1/checkout.ts`): 400 is a body/slug mismatch, 404 is an
+ * unpublished or missing store, 422 is normally the cart-quote "a product is no longer on sale"
+ * case (`UNPROCESSABLE`) but `hushh`'s adapter also answers 422 for `PAYMENT_RECIPIENT_UNRESOLVED`
+ * (the merchant's own settlement recipient is unset or invalid) - a different buyer-facing problem
+ * that "go back to your cart" does not describe, so `code` disambiguates the two. 409 is an
+ * idempotency key reused with a different provider, 429 is the per-route rate limit, 501 is a
+ * provider/currency this milestone does not support, and 503 is the payment adapter being down.
+ */
+export function checkoutErrorForStatus(status: number, code?: string): CheckoutErrorCode {
+  if (status === 422 && code === 'PAYMENT_RECIPIENT_UNRESOLVED') return 'payment_unavailable';
+  switch (status) {
+    case 400:
+      return 'invalid';
+    case 404:
+      return 'not_found';
+    case 422:
+      return 'unpriceable';
+    case 409:
+      return 'conflict';
+    case 429:
+      return 'rate_limited';
+    case 501:
+      return 'not_implemented';
+    case 503:
+      return 'unavailable';
+    default:
+      return 'failed';
+  }
+}
