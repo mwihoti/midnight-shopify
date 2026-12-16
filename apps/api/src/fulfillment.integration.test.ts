@@ -403,3 +403,48 @@ describe.skipIf(!available)(
           orgName: 'Fulfillment Org',
         },
         remoteAddress: MERCHANT_IP,
+      });
+      expect(registered.statusCode, registered.body).toBe(201);
+      token = registered.cookies.find((cookie) => cookie.name === SESSION_COOKIE)?.value ?? '';
+      mainOrgId = (registered.json() as { org: { id: string } }).org.id;
+
+      shopId = await createStore(shopSlug, 'USD');
+      await setStoreStatus(shopId, 'published');
+      widgetId = await createProduct(shopId, widgetSlug, '2500');
+      assetBytes = Buffer.from('%PDF-1.4 fulfillment test fixture bytes, not a real PDF\n');
+      await seedVerifiedAssetWithBytes(
+        shopId,
+        widgetId,
+        'widget.pdf',
+        'application/pdf',
+        assetBytes,
+      );
+      await publishProduct(shopId, widgetId);
+    }, 60_000);
+
+    afterAll(async () => {
+      await app?.close();
+      await handle?.close();
+      if (admin) {
+        await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
+        await admin.end({ timeout: 2 });
+      }
+      if (fsRoot) await rm(fsRoot, { recursive: true, force: true });
+    });
+
+    // -------------------------------------------------------------------------
+    // Fulfilment: one entitlement per unit, two outbox rows, and "delivers once logically".
+    // -------------------------------------------------------------------------
+
+    it('a settled webhook creates one active entitlement per unit and exactly two outbox rows', async () => {
+      const { orderId } = await checkoutAndSettle({
+        lines: [{ productSlug: widgetSlug, quantity: 2 }],
+      });
+
+      const entitlements = await entitlementsForOrder(orderId);
+      expect(entitlements).toHaveLength(2);
+      for (const entitlement of entitlements) expect(entitlement.state).toBe('active');
+
+      const outboxRows = await outboxRowsForOrder(orderId);
+      const types = outboxRows.map((row) => row.type).sort();
+      expect(types).toEqual(['deliver_order', 'send_order_email']);
