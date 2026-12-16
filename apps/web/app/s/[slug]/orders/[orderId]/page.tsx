@@ -80,7 +80,7 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
       `GET ${path} failed: ${result.error.code} (status ${result.status}, request ${result.error.requestId})`,
     );
   }
-  const { order, paymentAttempt } = result.data;
+  const { order, paymentAttempt, downloads } = result.data;
   const isPending = order.status === 'pending_payment';
   const isSimulated = paymentAttempt.provider === 'fake';
 
