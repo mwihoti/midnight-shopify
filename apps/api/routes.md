@@ -149,35 +149,38 @@ reset until M4.
 
 ## Versioned surface (plan section 5) and the milestone that delivers it
 
-| Method/path                                                        | Purpose                                            | Milestone | Status                 |
-| ------------------------------------------------------------------ | -------------------------------------------------- | --------- | ---------------------- |
-| `GET /v1/meta`                                                     | Build / environment / simulation flag              | M0        | live                   |
-| `GET /v1/stores`                                                   | Caller's stores with their role per item           | M1        | implemented (M1)       |
-| `POST /v1/stores`                                                  | Create tenant-scoped store                         | M1        | implemented (M1)       |
-| `GET /v1/stores/:id`                                               | One store the caller can see                       | M1        | implemented (M1)       |
-| `PATCH /v1/stores/:id`                                             | Branding and publish settings                      | M1        | implemented (M1)       |
-| `GET /v1/public/stores/:slug`                                      | Storefront shell + first page of products          | M1 / M2   | implemented (M2)       |
-| `GET /v1/stores/:id/products`                                      | Caller's products (`?status&limit&cursor`)         | M2        | implemented (M2)       |
-| `POST /v1/stores/:id/products`                                     | Create product                                     | M2        | implemented (M2)       |
-| `GET /v1/stores/:id/products/:productId`                           | One product the caller can see                     | M2        | implemented (M2)       |
-| `PATCH /v1/stores/:id/products/:productId`                         | Update product (draft/published/archived)          | M2        | implemented (M2)       |
-| `GET /v1/stores/:id/products/:productId/assets`                    | Files of one product (merchant view)               | M2        | implemented (M2)       |
-| `POST /v1/stores/:id/products/:productId/assets/upload-intent`     | Authorized private upload (size/type limits)       | M2        | implemented (M2)       |
-| `POST /v1/stores/:id/products/:productId/assets/:assetId/complete` | Verify the stored bytes; quarantine on failure     | M2        | implemented (M2)       |
-| `DELETE /v1/stores/:id/products/:productId/assets/:assetId`        | Remove a `pending`/`quarantined` upload            | M2        | implemented (M2)       |
-| `PUT /v1/uploads/:token`                                           | Development upload sink (`fs`/`memory` only)       | M2        | implemented (M2, dev)  |
-| `GET /v1/public/stores/:slug/products`                             | Published products of one store                    | M2        | implemented (M2)       |
-| `GET /v1/public/stores/:slug/products/:productSlug`                | One published product                              | M2        | implemented (M2)       |
-| `POST /v1/public/stores/:slug/cart/quote`                          | Server-computed cart totals                        | M2        | implemented (M2)       |
-| `POST /v1/stores/:id/payment-accounts`                             | Configure merchant adapter (encrypted secret ref)  | M3        | not implemented (404)  |
-| `POST /v1/checkout`                                                | Server price snapshot + idempotent order/invoice   | M3        | not implemented (404)  |
-| `GET /v1/orders/:publicToken`                                      | Authorized order status (opaque token, not seq id) | M3        | not implemented (404)  |
-| `POST /v1/webhooks/:provider/:accountRef`                          | Authenticate provider event on raw bytes           | M3        | scope only (see below) |
-| `GET /v1/stores/:id/orders`                                        | Scoped merchant orders (paginated)                 | M4        | not implemented (404)  |
-| `POST /v1/entitlements/:id/download`                               | Authorized short-lived signed URL                  | M4        | not implemented (404)  |
-| `POST /v1/entitlements/:id/credential-claim`                       | Verify entitlement + holder binding, enqueue issue | M5        | not implemented (404)  |
-| `POST /v1/credentials/challenge`                                   | One-time verification nonce                        | M5        | not implemented (404)  |
-| `POST /v1/credentials/verify`                                      | Validate proof against the current challenge       | M5        | not implemented (404)  |
+| Method/path                                                        | Purpose                                            | Milestone | Status                |
+| ------------------------------------------------------------------ | -------------------------------------------------- | --------- | --------------------- |
+| `GET /v1/meta`                                                     | Build / environment / simulation flag              | M0        | live                  |
+| `GET /v1/stores`                                                   | Caller's stores with their role per item           | M1        | implemented (M1)      |
+| `POST /v1/stores`                                                  | Create tenant-scoped store                         | M1        | implemented (M1)      |
+| `GET /v1/stores/:id`                                               | One store the caller can see                       | M1        | implemented (M1)      |
+| `PATCH /v1/stores/:id`                                             | Branding and publish settings                      | M1        | implemented (M1)      |
+| `GET /v1/public/stores/:slug`                                      | Storefront shell + first page of products          | M1 / M2   | implemented (M2)      |
+| `GET /v1/stores/:id/products`                                      | Caller's products (`?status&limit&cursor`)         | M2        | implemented (M2)      |
+| `POST /v1/stores/:id/products`                                     | Create product                                     | M2        | implemented (M2)      |
+| `GET /v1/stores/:id/products/:productId`                           | One product the caller can see                     | M2        | implemented (M2)      |
+| `PATCH /v1/stores/:id/products/:productId`                         | Update product (draft/published/archived)          | M2        | implemented (M2)      |
+| `GET /v1/stores/:id/products/:productId/assets`                    | Files of one product (merchant view)               | M2        | implemented (M2)      |
+| `POST /v1/stores/:id/products/:productId/assets/upload-intent`     | Authorized private upload (size/type limits)       | M2        | implemented (M2)      |
+| `POST /v1/stores/:id/products/:productId/assets/:assetId/complete` | Verify the stored bytes; quarantine on failure     | M2        | implemented (M2)      |
+| `DELETE /v1/stores/:id/products/:productId/assets/:assetId`        | Remove a `pending`/`quarantined` upload            | M2        | implemented (M2)      |
+| `PUT /v1/uploads/:token`                                           | Development upload sink (`fs`/`memory` only)       | M2        | implemented (M2, dev) |
+| `GET /v1/public/stores/:slug/products`                             | Published products of one store                    | M2        | implemented (M2)      |
+| `GET /v1/public/stores/:slug/products/:productSlug`                | One published product                              | M2        | implemented (M2)      |
+| `POST /v1/public/stores/:slug/cart/quote`                          | Server-computed cart totals                        | M2        | implemented (M2)      |
+| `POST /v1/stores/:id/payment-accounts`                             | Configure merchant adapter (encrypted secret ref)  | M3        | implemented (M3)      |
+| `GET /v1/stores/:id/payment-accounts`                              | List the store's payment accounts                  | M3        | implemented (M3)      |
+| `PATCH /v1/stores/:id/payment-accounts/:accountId`                 | Update / deactivate a payment account              | M3        | implemented (M3)      |
+| `POST /v1/public/stores/:slug/checkout`                            | Server price snapshot + idempotent order/invoice   | M3        | implemented (M3)      |
+| `GET /v1/public/stores/:slug/orders/:orderId`                      | Authorized buyer order status                      | M3        | implemented (M3)      |
+| `POST /v1/webhooks/:provider/:accountRef`                          | Authenticate provider event on raw bytes           | M3        | implemented (M3)      |
+| `GET /v1/stores/:id/orders`                                        | Scoped merchant orders (paginated)                 | M3        | implemented (M3)      |
+| `GET /v1/stores/:id/orders/:orderId`                               | One order the caller's store owns                  | M3        | implemented (M3)      |
+| `POST /v1/entitlements/:id/download`                               | Authorized short-lived signed URL                  | M4        | not implemented (404) |
+| `POST /v1/entitlements/:id/credential-claim`                       | Verify entitlement + holder binding, enqueue issue | M5        | not implemented (404) |
+| `POST /v1/credentials/challenge`                                   | One-time verification nonce                        | M5        | not implemented (404) |
+| `POST /v1/credentials/verify`                                      | Validate proof against the current challenge       | M5        | not implemented (404) |
 
 ### M1 store routes (implemented; `docs/M1_DESIGN.md` §4.2)
 
@@ -297,7 +300,7 @@ A sink token embeds the object key, so a token is as sensitive as a key: neither
 URL nor an object key is ever logged (M2 design §2.5, THREAT_MODEL T17). `curl` against the sink
 needs no `Origin`; every other mutating route does.
 
-### `/v1/webhooks/*` scope (registered in M0, handlers in M3)
+### M3 checkout, payment-accounts, orders and webhooks (implemented; `docs/M3_DESIGN.md`)
 
 The scope already replaces Fastify's JSON parser with a Buffer parser (`request.rawBody`, 512 KiB
 limit) so signatures are verified on the exact bytes the provider sent (plan section 6, step 3).
