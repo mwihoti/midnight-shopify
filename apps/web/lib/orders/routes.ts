@@ -1,5 +1,6 @@
 /**
- * Merchant order list route helpers (M3 design, docs/M3_DESIGN.md), mirroring
+ * Merchant order route helpers (M3 design, docs/M3_DESIGN.md section 6; the detail-page helpers
+ * and the exception/refund action flags are M4, docs/M4_DESIGN.md §6/§8), mirroring
  * `lib/products/routes.ts`. Pure; unit tested in `routes.test.ts`.
  */
 import { type MerchantOrderDto, uuidSchema } from '@veilcommerce/shared';
