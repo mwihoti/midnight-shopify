@@ -167,6 +167,8 @@ export interface DownloadLinkDto {
 export interface CheckoutResultDto {
   order: OrderDto;
   paymentAttempt: PaymentAttemptDto;
+  /** Present once the order is `fulfilled` (M4); a fresh token is minted on every call that asks. */
+  downloads: DownloadLinkDto[];
 }
 
 /** Merchant dashboard projection: adds nothing secret, but does add the `storeId` the buyer never sees. */
