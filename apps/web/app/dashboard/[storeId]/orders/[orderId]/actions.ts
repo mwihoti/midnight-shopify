@@ -74,3 +74,39 @@ export async function resolveExceptionConfirmAction(formData: FormData): Promise
     settledAmount,
   });
 }
+
+/** `{ decision: 'cancel' }`. */
+export async function resolveExceptionCancelAction(formData: FormData): Promise<void> {
+  const ids = readIds(formData);
+  if (ids === null) redirect(DASHBOARD_PATH);
+  const { storeId, orderId } = ids;
+
+  await postOrderAction(storeId, orderId, 'exception', { decision: 'cancel' });
+}
+
+/** `{ action: 'request' }`: `none`/`refund_rejected` -> `refund_pending`. */
+export async function refundRequestAction(formData: FormData): Promise<void> {
+  const ids = readIds(formData);
+  if (ids === null) redirect(DASHBOARD_PATH);
+  const { storeId, orderId } = ids;
+
+  await postOrderAction(storeId, orderId, 'refund', { action: 'request' });
+}
+
+/** `{ action: 'confirm' }`: `refund_pending` -> `refunded`; also revokes the order's entitlements. */
+export async function refundConfirmAction(formData: FormData): Promise<void> {
+  const ids = readIds(formData);
+  if (ids === null) redirect(DASHBOARD_PATH);
+  const { storeId, orderId } = ids;
+
+  await postOrderAction(storeId, orderId, 'refund', { action: 'confirm' });
+}
+
+/** `{ action: 'reject' }`: `refund_pending` -> `refund_rejected`. */
+export async function refundRejectAction(formData: FormData): Promise<void> {
+  const ids = readIds(formData);
+  if (ids === null) redirect(DASHBOARD_PATH);
+  const { storeId, orderId } = ids;
+
+  await postOrderAction(storeId, orderId, 'refund', { action: 'reject' });
+}
