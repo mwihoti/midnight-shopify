@@ -449,6 +449,9 @@ importers:
       '@veilcommerce/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@veilcommerce/payments':
+        specifier: workspace:*
+        version: link:../../packages/payments
       '@veilcommerce/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -458,6 +461,9 @@ importers:
       dotenv:
         specifier: 18.0.10
         version: 18.0.10
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(postgres@4.3.0)
       ioredis:
         specifier: 6.1.1
         version: 6.1.1
@@ -467,6 +473,9 @@ importers:
       pino-pretty:
         specifier: 13.2.0
         version: 13.2.0
+      postgres:
+        specifier: 4.3.0
+        version: 4.3.0
       tsx:
         specifier: 4.23.15
         version: 4.23.15
@@ -477,6 +486,9 @@ importers:
       '@types/node':
         specifier: 22.20.8
         version: 22.20.8
+      '@veilcommerce/api':
+        specifier: workspace:*
+        version: link:../api
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
