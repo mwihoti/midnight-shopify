@@ -109,6 +109,41 @@ export type {
   PublicProductDetailRow,
   PublicProductRow,
 } from './repositories/public-catalog.js';
+export { checkoutCatalogRepository } from './repositories/checkout-catalog.js';
+export type { CheckoutProductRow } from './repositories/checkout-catalog.js';
+export {
+  ORDER_PAGE_LIMIT_DEFAULT,
+  ORDER_PAGE_LIMIT_MAX,
+  ordersRepository,
+} from './repositories/orders.js';
+export type {
+  NewOrderInput,
+  NewOrderLineInput,
+  OrderItemRow,
+  OrderListFilter,
+  OrderListPage,
+  OrderRow,
+  OrderStatus,
+} from './repositories/orders.js';
+export { paymentAttemptsRepository } from './repositories/payment-attempts.js';
+export type {
+  NewPaymentAttemptInput,
+  PaymentAttemptRow,
+  PaymentState,
+} from './repositories/payment-attempts.js';
+export { paymentAccountsRepository } from './repositories/payment-accounts.js';
+export type {
+  NewPaymentAccountInput,
+  PaymentAccountPatch,
+  PaymentAccountRow,
+  PaymentAccountStatus,
+} from './repositories/payment-accounts.js';
+export { webhookEventsRepository } from './repositories/webhook-events.js';
+export type {
+  InsertWebhookEventResult,
+  NewWebhookEventInput,
+  WebhookEventRow,
+} from './repositories/webhook-events.js';
 export { auditEventsRepository, statusTransitionVerb } from './repositories/audit-events.js';
 export type {
   AuditActor,
