@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   ORDER_CURSOR_MAX_LENGTH,
   merchantOrdersPath,
+  orderDetailErrorForStatus,
+  orderDetailPath,
+  parseOrderDetailFlags,
   parseOrderIdParam,
   parseOrderListFlags,
 } from './routes';
