@@ -227,6 +227,19 @@ export const paymentAttempts = pgTable(
       'payment_attempts_hushh_no_mainnet_check',
       sql`${t.provider}::text <> 'hushh' OR ${t.network} NOT ILIKE '%mainnet%'`,
     ),
+    /**
+     * The M3 USDC sandbox providers (ADR-0007) are sandbox-only in the MVP; no mainnet funds
+     * before provider onboarding, legal review and security gates (plan section 1). Same shape as
+     * the Hushh check above, added by `drizzle/0007_request_network_provider.sql`.
+     */
+    check(
+      'payment_attempts_request_network_no_mainnet_check',
+      sql`${t.provider}::text <> 'request-network' OR ${t.network} NOT ILIKE '%mainnet%'`,
+    ),
+    check(
+      'payment_attempts_onchain_watcher_no_mainnet_check',
+      sql`${t.provider}::text <> 'onchain-watcher' OR ${t.network} NOT ILIKE '%mainnet%'`,
+    ),
   ],
 );
 
