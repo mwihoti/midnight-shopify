@@ -32,6 +32,7 @@
  */
 import {
   type DbHandle,
+  fulfillmentRepository,
   type OrderRow,
   ordersRepository,
   type PaymentAttemptRow,
