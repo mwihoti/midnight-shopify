@@ -63,6 +63,12 @@ export class Sim<C extends SimContract<PS>, PS, L> {
   readonly address = sampleContractAddress();
   /** Coin public key of the caller for the next call(); change with as(). */
   coinPublicKey: string;
+  /**
+   * Block time (Unix seconds) for the next call()'s kernel block-time operations (`blockTimeLt`
+   * and friends). `undefined` leaves compact-runtime's own default ("now") in effect; set it to get
+   * a deterministic clock for deadline tests instead of depending on wall-clock time.
+   */
+  time: number | undefined;
   /** The private state the next call's witnesses see. Assign to swap it (e.g. to an attacker). */
   privateState: PS;
   /** The context the last call returned. */
@@ -80,6 +86,7 @@ export class Sim<C extends SimContract<PS>, PS, L> {
     this.state = state;
     this.privateState = privateState;
     this.coinPublicKey = coinPublicKey;
+    this.time = undefined;
   }
 
   /** Runs the constructor and returns a simulation of the deployed contract. */
@@ -125,6 +132,7 @@ export class Sim<C extends SimContract<PS>, PS, L> {
       coinPublicKeyOrZswapState: this.coinPublicKey,
       contractState: this.state,
       privateState: this.privateState,
+      ...(this.time === undefined ? {} : { time: this.time }),
     });
     const out = await (
       fn as (

@@ -22,6 +22,7 @@ import type {
   OrganizationForUser,
   PaymentAccountRow,
   PaymentAttemptRow,
+  PrivacyCredentialRow,
   ProductAssetRow,
   ProductRow,
   PublicCatalogPage,
@@ -43,6 +44,7 @@ import {
   type OrgSummaryDto,
   type PaymentAccountDto,
   type PaymentAttemptDto,
+  type PrivacyCredentialDto,
   type ProductAssetDto,
   type ProductAssetListDto,
   productAssetStateSchema,
@@ -507,6 +509,14 @@ export const checkoutResultDtoSchema = z.object({
   downloads: z.array(downloadLinkDtoSchema),
 }) satisfies z.ZodType<CheckoutResultDto>;
 
+export const privacyCredentialDtoSchema = z.object({
+  id: uuidSchema,
+  entitlementId: uuidSchema,
+  status: z.string(),
+  commitment: z.string(),
+  createdAt: isoDate,
+}) satisfies z.ZodType<PrivacyCredentialDto>;
+
 /**
  * `hasApiKey` is the only signal a client ever gets about `secret_ref`: true once a value has been
  * sealed into it, never the value, never even whether it decrypts (that would leak key health).
@@ -580,5 +590,18 @@ export function toPaymentAccountDto(account: PaymentAccountRow): PaymentAccountD
     settlementConfig: account.settlementConfig,
     createdAt: account.createdAt.toISOString(),
     updatedAt: account.updatedAt.toISOString(),
+  };
+}
+
+export function toPrivacyCredentialDto(credential: PrivacyCredentialRow): PrivacyCredentialDto {
+  return {
+    id: credential.id,
+    entitlementId: credential.entitlementId,
+    status: credential.status,
+    // Never null on the wire: every row this DTO wraps was created WITH a commitment
+    // (`privacyCredentialsRepository.createForEntitlement` requires one), so the column's
+    // nullability exists only for a hypothetical future issuer-initiated row, not this path.
+    commitment: credential.commitment ?? '',
+    createdAt: credential.createdAt.toISOString(),
   };
 }

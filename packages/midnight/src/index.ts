@@ -21,9 +21,10 @@ import {
 
 export { MIDNIGHT_TOOLCHAIN, CONTRACT_BINDINGS, type MidnightToolchain } from './toolchain.js';
 export type { MidnightConfig, MidnightProviders, NetworkId };
+export { PurchaseEntitlementSimulation, type CommitmentLedgerState } from './simulation.js';
 
 export const MIDNIGHT_PACKAGE_STATUS =
-  'M0: config + types only; providers/wallet/issuance arrive in M5 (not implemented)' as const;
+  'M5: adds the in-process purchase-entitlement simulation backend (./simulation.js); real devnet/Preview providers and wallet connection are still not implemented' as const;
 
 /** Network ids this MVP may talk to. `mainnet` is intentionally absent. */
 export const ALLOWED_MIDNIGHT_NETWORK_IDS = KNOWN_MIDNIGHT_NETWORK_IDS.filter(

@@ -29,7 +29,8 @@ async function main(): Promise<void> {
       keyRef: redactKeyRef(env.ISSUER_SECRET_REF),
       internalAuth: env.ISSUER_INTERNAL_TOKEN === undefined ? 'LOCKED (no token)' : 'enabled',
     },
-    'privacy-issuer M0 skeleton: no signing keys loaded, no chain calls are made',
+    'privacy-issuer M5: ISSUER_SECRET_REF resolves to a real signer only for local-dev:// ' +
+      '(in-process simulation, no chain); every other scheme stays not_configured',
   );
   if (!isLoopbackHost(env.ISSUER_BIND_HOST)) {
     app.log.warn(

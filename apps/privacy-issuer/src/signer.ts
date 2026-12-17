@@ -40,9 +40,13 @@
  *     `issue()`. The contract rejects duplicate issuance as well, so a double-submit costs fees
  *     and leaks timing metadata but cannot mint a second credential.
  *
- * NOTHING HERE IS IMPLEMENTED IN M0. `NotConfiguredSigner` is the only implementation and throws
- * on every operation. The Midnight.js-backed signer, bound to the compiled purchase-entitlement
- * contract and the validated toolchain tuple (contracts/purchase-entitlement, docs/), is M5.
+ * `NotConfiguredSigner` was the only implementation in M0. M5 (docs/M5_DESIGN.md) adds
+ * `MidnightSimulationSigner` (`./midnight-simulation-signer.js`), which runs the real compiled
+ * purchase-entitlement contract through an in-process compact-runtime simulation - no proof
+ * server, node, indexer or real deployment. `NotConfiguredSigner` stays the fallback for every
+ * `ISSUER_SECRET_REF` scheme the simulation signer cannot use (`./secret-resolver.js`) and for an
+ * unset reference entirely, so a misrouted request still fails loudly instead of silently
+ * "succeeding" against nothing.
  */
 
 export type IssuerStatus =
@@ -106,12 +110,8 @@ export interface IssuerSigner {
 export class IssuerNotConfiguredError extends Error {
   override readonly name = 'IssuerNotConfiguredError';
   readonly operation: string;
-  constructor(operation: string) {
-    super(
-      `issuer signer is not configured: cannot ${operation}. ` +
-        'No key material is loaded and no chain client exists in the M0 skeleton; ' +
-        'the Midnight.js-backed signer arrives in M5.',
-    );
+  constructor(operation: string, detail: string) {
+    super(`issuer signer is not configured: cannot ${operation}. ${detail}`);
     this.operation = operation;
   }
 }
@@ -121,11 +121,22 @@ export interface NotConfiguredSignerOptions {
   readonly contractAddress?: string | null | undefined;
   /** Already-redacted reference; pass `redactKeyRef(env.ISSUER_SECRET_REF)`. */
   readonly redactedKeyRef: string;
+  /**
+   * Why this signer is not_configured. Defaults to the M0 "nothing is implemented yet" reason;
+   * M5's `resolveSigner` (`./app.js`) passes a more specific one for a reference whose scheme has
+   * no secret-backend integration (`./secret-resolver.js`'s `UnsupportedSecretBackendError`).
+   */
+  readonly reason?: string | undefined;
 }
 
+const DEFAULT_REASON =
+  'no key material is loaded and no chain client exists for this ISSUER_SECRET_REF';
+
 /**
- * The only signer in M0. Reports `not_configured` and throws a clear error on every operation,
- * so a misrouted request can never silently "succeed".
+ * Fallback signer for any `ISSUER_SECRET_REF` this build cannot resolve into real key material
+ * (unset entirely, or a scheme `./secret-resolver.js` does not implement). Reports
+ * `not_configured` and throws a clear error on every operation, so a misrouted request can never
+ * silently "succeed".
  */
 export class NotConfiguredSigner implements IssuerSigner {
   readonly status: IssuerStatus = 'not_configured';
@@ -135,25 +146,32 @@ export class NotConfiguredSigner implements IssuerSigner {
     this.options = options;
   }
 
+  private get reason(): string {
+    return this.options.reason ?? DEFAULT_REASON;
+  }
+
   describe(): IssuerDescription {
     return {
       status: this.status,
       networkId: this.options.networkId,
       contractAddress: this.options.contractAddress ?? null,
       keyRef: this.options.redactedKeyRef,
-      implementation: 'NotConfiguredSigner (M0 placeholder, no keys, no chain calls)',
+      implementation:
+        this.options.reason === undefined
+          ? 'NotConfiguredSigner (M0 placeholder, no keys, no chain calls)'
+          : `NotConfiguredSigner (${this.options.reason})`,
     };
   }
 
   async issue(_request: IssuanceRequest): Promise<SubmissionReceipt> {
-    throw new IssuerNotConfiguredError('issue a credential');
+    throw new IssuerNotConfiguredError('issue a credential', this.reason);
   }
 
   async revoke(_request: RevocationRequest): Promise<SubmissionReceipt> {
-    throw new IssuerNotConfiguredError('revoke a credential');
+    throw new IssuerNotConfiguredError('revoke a credential', this.reason);
   }
 
   async findByCommitment(_commitment: string): Promise<CommitmentState> {
-    throw new IssuerNotConfiguredError('look up a commitment');
+    throw new IssuerNotConfiguredError('look up a commitment', this.reason);
   }
 }

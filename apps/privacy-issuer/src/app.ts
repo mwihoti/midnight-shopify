@@ -1,13 +1,17 @@
 /**
  * Privacy issuer service (plan sections 2 and 7). Runs on loopback / an internal network only;
- * the API talks to it with a shared-secret header (`internal-auth.ts`). M0 ships the process
- * skeleton, `/health`, `/v1/issuer/info` and honest 501 routes for issue/revoke.
+ * the API talks to it with a shared-secret header (`internal-auth.ts`). M0 shipped the process
+ * skeleton, `/health` and `/v1/issuer/info`. M5 (docs/M5_DESIGN.md) wires real `/v1/issue`,
+ * `/v1/revoke` and `/v1/commitments/:commitment` routes against whatever `resolveSigner` below
+ * resolves `ISSUER_SECRET_REF` to - today that is either `MidnightSimulationSigner` (a
+ * `local-dev://` reference) or `NotConfiguredSigner` (everything else: unset, or a real
+ * secret-backend scheme this build does not integrate with yet).
  *
  * Trust boundary reminders:
  * - Issuer signing keys are referenced via ISSUER_SECRET_REF and resolved from secret storage;
  *   they are never read from .env or logged. Only the redacted reference is ever returned.
  * - Only test networks; `env.ts` refuses mainnet regardless of other flags.
- * - No signing and no chain calls exist in this milestone (`NotConfiguredSigner`).
+ * - The simulation signer makes no real chain calls either - see its own file header.
  */
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
@@ -24,9 +28,50 @@ import { z } from 'zod';
 
 import { redactKeyRef } from './env.js';
 import { INTERNAL_TOKEN_HEADER, registerInternalAuth } from './internal-auth.js';
+import { MidnightSimulationSigner } from './midnight-simulation-signer.js';
+import { resolveIssuerSecretKey, UnsupportedSecretBackendError } from './secret-resolver.js';
 import { IssuerNotConfiguredError, NotConfiguredSigner, type IssuerSigner } from './signer.js';
 
-export const ISSUER_MILESTONE = 'M0' as const;
+export const ISSUER_MILESTONE = 'M5' as const;
+
+/**
+ * Resolves `ISSUER_SECRET_REF` into a real signer when it can, and otherwise returns an honestly
+ * `not_configured` `NotConfiguredSigner` - never throws, so a deployment pointed at a real
+ * vault/KMS scheme (not yet integrated) stays up and answers 503/`not_configured` rather than
+ * crashing the whole process at boot, the same "fail closed but keep serving" shape unset
+ * ISSUER_INTERNAL_TOKEN already has.
+ */
+async function resolveSigner(options: {
+  issuerSecretRef: string | undefined;
+  networkId: string;
+  contractAddress: string | null;
+  redactedKeyRef: string;
+}): Promise<IssuerSigner> {
+  if (options.issuerSecretRef === undefined) {
+    return new NotConfiguredSigner({
+      networkId: options.networkId,
+      contractAddress: options.contractAddress,
+      redactedKeyRef: options.redactedKeyRef,
+    });
+  }
+  try {
+    const issuerSecretKey = resolveIssuerSecretKey(options.issuerSecretRef);
+    return await MidnightSimulationSigner.create(issuerSecretKey, {
+      networkId: options.networkId,
+      redactedKeyRef: options.redactedKeyRef,
+    });
+  } catch (error) {
+    if (error instanceof UnsupportedSecretBackendError) {
+      return new NotConfiguredSigner({
+        networkId: options.networkId,
+        contractAddress: options.contractAddress,
+        redactedKeyRef: options.redactedKeyRef,
+        reason: error.message,
+      });
+    }
+    throw error;
+  }
+}
 
 export interface BuildIssuerOptions {
   logLevel?: string | undefined;
@@ -60,17 +105,63 @@ export const issuerInfoResponseSchema = z.object({
 });
 export type IssuerInfoResponse = z.infer<typeof issuerInfoResponseSchema>;
 
+const issueRequestSchema = z.object({
+  storeId: z.string().min(1),
+  credentialId: z.string().min(1),
+  /** Opaque commitment, hex-encoded; never an email, SKU or amount (plan section 7). */
+  commitment: z.string().min(1),
+  issuanceId: z.string().min(1),
+});
+
+const revokeRequestSchema = z.object({
+  storeId: z.string().min(1),
+  credentialId: z.string().min(1),
+  commitment: z.string().min(1),
+  reason: z.enum(['refund_confirmed', 'chargeback_confirmed', 'operator_action']),
+});
+
+const submissionReceiptSchema = z.object({
+  txId: z.string(),
+  networkId: z.string(),
+  contractAddress: z.string(),
+  submittedAt: z.string(),
+});
+
+const commitmentParamsSchema = z.object({ commitment: z.string().min(1) });
+
+const commitmentStateSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('absent') }),
+  z.object({ state: z.literal('issued'), txId: z.string().optional() }),
+  z.object({ state: z.literal('revoked'), txId: z.string().optional() }),
+  z.object({ state: z.literal('unknown'), reason: z.string() }),
+]);
+
+function toReceiptDto(receipt: {
+  txId: string;
+  networkId: string;
+  contractAddress: string;
+  submittedAt: Date;
+}): z.infer<typeof submissionReceiptSchema> {
+  return {
+    txId: receipt.txId,
+    networkId: receipt.networkId,
+    contractAddress: receipt.contractAddress,
+    submittedAt: receipt.submittedAt.toISOString(),
+  };
+}
+
 export async function buildIssuerApp(options: BuildIssuerOptions = {}): Promise<FastifyInstance> {
   const networkId = options.networkId ?? 'undeployed';
   const redactedKeyRef =
     options.issuerSecretRef !== undefined ? redactKeyRef(options.issuerSecretRef) : '***';
   const signer =
     options.signer ??
-    new NotConfiguredSigner({
+    (await resolveSigner({
+      issuerSecretRef: options.issuerSecretRef,
       networkId,
       contractAddress: options.contractAddress ?? null,
       redactedKeyRef,
-    });
+    }));
 
   const app = Fastify({
     logger: {
@@ -114,8 +205,13 @@ export async function buildIssuerApp(options: BuildIssuerOptions = {}): Promise<
       return reply.status(statusCode).send(body);
     }
     if (error instanceof IssuerNotConfiguredError) {
+      // Same class as an unset ISSUER_INTERNAL_TOKEN: the issuer process is up, but this
+      // operation cannot run against whatever ISSUER_SECRET_REF currently resolves to (unset, or
+      // a secret-backend scheme this build does not integrate with yet) - 503, not 501: the
+      // feature exists (MidnightSimulationSigner, M5), this deployment's configuration does not
+      // select it.
       const { statusCode, body } = toHttpResponse(
-        new AppError('NOT_IMPLEMENTED', error.message, { details: { milestone: 'M5' } }),
+        new AppError('UPSTREAM_UNAVAILABLE', error.message),
       );
       return reply.status(statusCode).send(body);
     }
@@ -140,7 +236,7 @@ export async function buildIssuerApp(options: BuildIssuerOptions = {}): Promise<
             service: z.literal('privacy-issuer'),
             milestone: z.literal(ISSUER_MILESTONE),
             networkId: z.string(),
-            issuerKeyLoaded: z.literal(false),
+            issuerKeyLoaded: z.boolean(),
           }),
         },
       },
@@ -150,8 +246,7 @@ export async function buildIssuerApp(options: BuildIssuerOptions = {}): Promise<
       service: 'privacy-issuer' as const,
       milestone: ISSUER_MILESTONE,
       networkId,
-      // Honest: no signing key material is loaded in the M0 skeleton.
-      issuerKeyLoaded: false as const,
+      issuerKeyLoaded: signer.status !== 'not_configured',
     }),
   );
 
@@ -178,15 +273,23 @@ export async function buildIssuerApp(options: BuildIssuerOptions = {}): Promise<
     },
   );
 
-  app.post('/v1/issue', async () => {
-    throw AppError.notImplemented('credential issuance', 'M5');
-  });
-  app.post('/v1/revoke', async () => {
-    throw AppError.notImplemented('credential revocation', 'M5');
-  });
-  app.get('/v1/commitments/:commitment', async () => {
-    throw AppError.notImplemented('commitment reconciliation lookup', 'M5');
-  });
+  app.post(
+    '/v1/issue',
+    { schema: { body: issueRequestSchema, response: { 200: submissionReceiptSchema } } },
+    async (request) => toReceiptDto(await signer.issue(request.body)),
+  );
+  app.post(
+    '/v1/revoke',
+    { schema: { body: revokeRequestSchema, response: { 200: submissionReceiptSchema } } },
+    async (request) => toReceiptDto(await signer.revoke(request.body)),
+  );
+  app.get(
+    '/v1/commitments/:commitment',
+    {
+      schema: { params: commitmentParamsSchema, response: { 200: commitmentStateSchema } },
+    },
+    async (request) => signer.findByCommitment(request.params.commitment),
+  );
 
   return app;
 }

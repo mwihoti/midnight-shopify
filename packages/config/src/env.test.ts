@@ -207,6 +207,15 @@ describe('loadServerEnv', () => {
     expect(() => loadServerEnv({ ...validServer, API_BIND_HOST: '' })).toThrow(/API_BIND_HOST/);
   });
 
+  it('defaults PRIVACY_ISSUER_URL to match PRIVACY_ISSUER_PORT and accepts an override', () => {
+    const defaults = loadServerEnv(validServer);
+    expect(defaults.PRIVACY_ISSUER_URL).toBe('http://127.0.0.1:4100');
+    expect(
+      loadServerEnv({ ...validServer, PRIVACY_ISSUER_URL: 'http://privacy-issuer.internal:4100' })
+        .PRIVACY_ISSUER_URL,
+    ).toBe('http://privacy-issuer.internal:4100');
+  });
+
   it('parses TRUST_PROXY as false by default, a boolean, or a list of IPs/CIDRs', () => {
     expect(loadServerEnv(validServer).TRUST_PROXY).toBe(false);
     expect(loadServerEnv({ ...validServer, TRUST_PROXY: '' }).TRUST_PROXY).toBe(false);

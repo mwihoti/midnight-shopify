@@ -481,6 +481,12 @@ export const serverEnvSchema = z
      */
     ISSUER_INTERNAL_TOKEN: optionalString,
     ISSUER_BIND_HOST: z.string().trim().min(1).default('127.0.0.1'),
+    /**
+     * Base URL apps/worker's `credential-issuance` queue uses to reach apps/privacy-issuer (M5,
+     * docs/M5_DESIGN.md §3). Internal network only - never exposed to a browser. Default matches
+     * `PRIVACY_ISSUER_PORT`'s own default; override both together if either changes.
+     */
+    PRIVACY_ISSUER_URL: httpUrl.default('http://127.0.0.1:4100'),
 
     /**
      * "Pay with Hushh - NIGHT on Midnight testnet" (`@veilcommerce/payments-hushh`). Test networks

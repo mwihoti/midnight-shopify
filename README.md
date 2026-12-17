@@ -1,4 +1,4 @@
-# VeilCommerce (provisional name) — pre-alpha, M4 complete, M5 not started
+# VeilCommerce (provisional name) — pre-alpha, M4 complete, M5 partial (issuance/revocation, local-only)
 
 VeilCommerce is a Shopify-inspired, independent multi-tenant commerce SaaS for **digital
 products**: merchants create branded storefronts, receive crypto payments **directly into their own
@@ -6,7 +6,8 @@ merchant payment accounts** (no custody, no pooling), and can optionally issue
 **privacy-preserving purchase entitlements** on the Midnight test network. Buyers never need a
 wallet to buy.
 
-**Status: M0 through M4 code complete; M5 (Midnight privacy) not started.** Merchants can register
+**Status: M0 through M4 code complete; M5 (Midnight privacy) partial — issuance/revocation done,
+local simulation only, no test-network deployment, no buyer-facing UI.** Merchants can register
 with email + password, sign in, create stores, edit their settings and publish them; a published
 store is served at `/s/<slug>` and a draft or archived one answers 404. Two accounts cannot see
 each other's stores, products or orders (RLS plus per-request scoping; the M1 gate, extended
@@ -22,17 +23,28 @@ RPC/indexer), signed webhook ingress and a worker-side payment-reconciliation sw
 entitlement minting on a settled order, a real Postgres-backed outbox and delivery worker, magic-link
 download tokens that are always freshly minted and never reused, a streamed (not signed-URL)
 download route gated on an entitlement + token check, transactional email, and merchant
-exception-resolution/refund routes. The HTTP API runs as a Vercel function inside `apps/web`
+exception-resolution/refund routes. M5 adds a real Midnight `purchase-entitlement` contract
+(`HistoricMerkleTree` membership, `issue`/`revoke`/`proveEntitlement`/`rotateIssuer` circuits,
+verified against the pinned Compact compiler 0.37.0) and wires it end to end through
+`apps/privacy-issuer`'s `MidnightSimulationSigner` (the real compiled contract running in-process
+via `@midnight-ntwrk/compact-runtime`, no proof server/node/indexer), `apps/worker`'s
+issue/revoke job processors with reconcile-by-commitment-before-resubmit, and an
+`apps/api` credential-claim route nested under the order path (the order id is the capability).
+The HTTP API runs as a Vercel function inside `apps/web`
 ([ADR-0010](docs/ADRs/0010-api-as-vercel-functions-in-web.md)) against a Neon Postgres with a
 restricted login role; accounts and sessions are our own
-([ADR-0011](docs/ADRs/0011-built-in-accounts-and-sessions.md)). **What is NOT there:** any Midnight
-privacy entitlement/credential (issuer signing, commitments, wallet connect, claim/prove/revoke —
-all M5), malware scanning, email verification, password reset and an admin role (M6). Unimplemented
-API routes answer with the standard `404 NOT_FOUND` envelope (`apps/api/routes.md` is the contract)
+([ADR-0011](docs/ADRs/0011-built-in-accounts-and-sessions.md)). **What is NOT there:** any
+Midnight test-network or devnet deployment (host memory pressure; M5 never submitted a
+transaction to a real Midnight network), the buyer-facing browser wallet/commitment UI and
+`/credentials/challenge`+`/credentials/verify` routes (blocked on the same WASM-bundling risk
+`packages/payments-hushh` needed a dedicated Vite island for), any secret-backend integration
+beyond the `local-dev://` scheme (`vault://`/KMS/Secret Manager refs stay `not_configured`),
+malware scanning, email verification, password reset and an admin role (M6). Unimplemented API
+routes answer with the standard `404 NOT_FOUND` envelope (`apps/api/routes.md` is the contract)
 and every placeholder page names the milestone that delivers it. Nothing here handles real money or
 Midnight mainnet, and every simulation is labelled as such. Read
 [docs/BUILD_MVP_PLAN.md](docs/BUILD_MVP_PLAN.md) for the full plan, and each milestone's own report
-(`docs/M1_REPORT.md` through `docs/M4_REPORT.md`) for what it delivered and verified.
+(`docs/M1_REPORT.md` through `docs/M5_REPORT.md`) for what it delivered and verified.
 
 **User-directed addition (2026-12-11): "Pay with Hushh" — NIGHT on Midnight testnet**
 ([ADR-0009](docs/ADRs/0009-hushh-payment-adapter.md)). `packages/payments-hushh` implements the
@@ -58,7 +70,7 @@ recipient's identity is not in the tip. Integration report: [docs/HUSHH_REPORT.m
 | M2 Product and storefront  | Product CRUD, private uploads, storefront, cart                                                                           | **Code complete (2026-12-15)**: contract in [docs/M2_DESIGN.md](docs/M2_DESIGN.md), storage port and asset quarantine in [ADR-0012](docs/ADRs/0012-object-storage-port-and-asset-quarantine.md); gate asserted in `apps/api`'s integration suites and in `apps/web/e2e/m2-catalogue.spec.ts`; report: [docs/M2_REPORT.md](docs/M2_REPORT.md)                                                                                                              |
 | M3 Checkout                | Adapter interface, fake adapter, USDC sandbox, webhooks, reconciliation                                                   | **Code complete (2026-12-16)**: `PaymentAdapter` interface + `fake`/`request-network`/`onchain-watcher`/`hushh` implementations (only `fake` is live-exercised; the other three are OWNER-BLOCKED, see above), server-side pricing, signed webhook ingress, worker reconciliation sweep; contract in [docs/M3_DESIGN.md](docs/M3_DESIGN.md), report: [docs/M3_REPORT.md](docs/M3_REPORT.md)                                                               |
 | M4 Delivery and operations | Entitlements, outbox worker, magic links, signed downloads, email                                                         | **Code complete (2026-12-17)**: entitlement minting, Postgres-backed outbox + delivery worker, never-reused download tokens, a streamed signed-download route, `@veilcommerce/email`, merchant exception/refund routes; contract in [docs/M4_DESIGN.md](docs/M4_DESIGN.md), report: [docs/M4_REPORT.md](docs/M4_REPORT.md)                                                                                                                                |
-| M5 Midnight privacy        | Issuer, commitments, wallet connect, claim/prove/revoke, test-network deployment                                          | Not started (contract spike + locked issuer skeleton; see [docs/spikes/midnight-spike.md](docs/spikes/midnight-spike.md))                                                                                                                                                                                                                                                                                                                                 |
+| M5 Midnight privacy        | Issuer, commitments, wallet connect, claim/prove/revoke, test-network deployment                                          | **Partial (2026-12-17)**: contract (`HistoricMerkleTree` membership) + issuer/worker/API issuance and revocation done against a real in-process simulation (`MidnightSimulationSigner`); no test-network deployment, no buyer-facing wallet/commitment UI; contract in [docs/M5_DESIGN.md](docs/M5_DESIGN.md), report: [docs/M5_REPORT.md](docs/M5_REPORT.md)                                                                                             |
 | M6 Pilot hardening         | Security review, backups, observability, e2e, runbook                                                                     | Not started                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## Prerequisites

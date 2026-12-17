@@ -12,7 +12,8 @@ test.describe('landing', () => {
   test('the roadmap reports the real milestone statuses', async ({ page }) => {
     // Asserted against the roadmap cards, which render `lib/milestones.ts`, rather than against the
     // hard-coded badge next to the heading: the badge is copy in `app/page.tsx` and the cards are
-    // the data. M0 through M4 are done; M5 (Midnight privacy) has not started yet.
+    // the data. M0 through M4 are done; M5 (Midnight privacy) is in progress (issuance/revocation
+    // shipped, wallet connect and testnet deployment still open); M6 has not started yet.
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 2, name: 'Build status' })).toBeVisible();
     const roadmap = page.locator('section[aria-labelledby="roadmap"] li');
@@ -22,7 +23,8 @@ test.describe('landing', () => {
     await expect(roadmap.filter({ hasText: 'Product & storefront' })).toContainText('done');
     await expect(roadmap.filter({ hasText: 'Checkout' })).toContainText('done');
     await expect(roadmap.filter({ hasText: 'Delivery & operations' })).toContainText('done');
-    await expect(roadmap.filter({ hasText: 'Midnight privacy' })).toContainText('planned');
+    await expect(roadmap.filter({ hasText: 'Midnight privacy' })).toContainText('in progress');
+    await expect(roadmap.filter({ hasText: 'Pilot hardening' })).toContainText('planned');
   });
 
   test('states the trust boundary (payments settle with the provider)', async ({ page }) => {

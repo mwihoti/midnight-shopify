@@ -4,14 +4,16 @@ Background worker for VeilCommerce (plan §2: `PostgreSQL -> transactional outbo
 It moves due outbox rows onto BullMQ queues and runs the processors that deliver orders, talk
 to the privacy issuer and reconcile payments.
 
-**Milestone status: M4 done.** The outbox poller, queue layout, dedupe mapping, backoff and
+**Milestone status: M4 and M5 done.** The outbox poller, queue layout, dedupe mapping, backoff and
 graceful shutdown are real and unit-tested, as are the `delivery` queue's processors
 (`send_order_email`, `deliver_order`) wired to `@veilcommerce/email` and the real download-token
 repository. The outbox store wired at startup is `@veilcommerce/db`'s Postgres-backed
 `OutboxRepository` (`SELECT ... FOR UPDATE SKIP LOCKED`); `InMemoryOutboxStore` remains only as the
-test/simulation adapter. `credential-issuance` and `reconciliation` queue processors are still open
-(M5; `reconciliation`'s payment sweep for the OWNER-BLOCKED providers is tracked separately,
-`docs/M3_REPORT.md` §7 item 4).
+test/simulation adapter. The `credential-issuance` queue's processors (`issue_credential`,
+`revoke_credential`, `src/jobs/credential-issuance.ts`) call `apps/privacy-issuer` over the
+internal network (`src/issuer-client.ts`) and reconcile by commitment before ever resubmitting
+(docs/M5_DESIGN.md §4). The `reconciliation` queue's own job types stay open (`reconciliation`'s
+payment sweep for the OWNER-BLOCKED providers is tracked separately, `docs/M3_REPORT.md` §7 item 4).
 
 ## Running
 
@@ -100,18 +102,23 @@ knobs in `.env` are honoured and the test never silently hits another project's 
 is not reachable it **skips loudly** on a developer machine and **fails when `CI=true`** (CI
 provides Redis, so a skip there would hide a broken test).
 
-## What M4 delivered, and what is still open for M5
+## What M4 and M5 delivered, and what is still open
 
-Delivered (see `docs/M4_REPORT.md`):
+Delivered (see `docs/M4_REPORT.md`, `docs/M5_REPORT.md`):
 
 - `@veilcommerce/db` `OutboxRepository` implementing `OutboxStore` with row locking.
 - The `delivery` queue's processors: order e-mail + magic link, both idempotent per `dedupeKey`.
 - `src/jobs/delivery.integration.test.ts` against a real Postgres (4 tests).
+- The `credential-issuance` queue's processors: `processIssueCredential` and
+  `processRevokeCredential`, each reconciling by commitment with `apps/privacy-issuer` before ever
+  resubmitting, so a crash between "issuer confirmed" and "DB write recorded" repairs itself on
+  retry instead of double-submitting.
+- `src/jobs/credential-issuance.integration.test.ts` against a real Postgres AND a real
+  `apps/privacy-issuer` instance (its `MidnightSimulationSigner`, running the real compiled
+  purchase-entitlement contract) - 6 tests.
 
-Still open, deferred to M5 (`docs/M4_DESIGN.md` §10, `docs/M3_REPORT.md` §7 item 4):
+Still open:
 
-- The `credential-issuance` queue's processors (`issue_credential`/`revoke_credential`, hand-off to
-  `apps/privacy-issuer`).
 - The `reconciliation` queue's own job types (`reconcile_payment`/`reconcile_credential`) — M3's
   payment reconciliation runs as an independent periodic sweep
   (`apps/worker/src/reconcile/payment-sweep.ts`), not routed through this outbox/queue pipeline yet.

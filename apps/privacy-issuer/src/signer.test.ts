@@ -34,7 +34,27 @@ describe('NotConfiguredSigner', () => {
         commitment: 'c0ffee',
         reason: 'refund_confirmed',
       }),
-    ).rejects.toThrow(/not configured.*revoke.*M5/s);
+    ).rejects.toThrow(/not configured.*revoke/s);
     await expect(signer.findByCommitment('c0ffee')).rejects.toThrow(IssuerNotConfiguredError);
+  });
+
+  it('reports a custom reason when one is given (M5: an unsupported secret-backend scheme)', async () => {
+    const withReason = new NotConfiguredSigner({
+      networkId: 'undeployed',
+      contractAddress: null,
+      redactedKeyRef: 'vault://***cret',
+      reason: 'ISSUER_SECRET_REF scheme "vault" has no secret-backend integration in this build',
+    });
+    expect(withReason.describe().implementation).toBe(
+      'NotConfiguredSigner (ISSUER_SECRET_REF scheme "vault" has no secret-backend integration in this build)',
+    );
+    await expect(
+      withReason.issue({
+        storeId: STORE,
+        credentialId: CRED,
+        commitment: 'c0ffee',
+        issuanceId: 'i1',
+      }),
+    ).rejects.toThrow(/has no secret-backend integration/);
   });
 });

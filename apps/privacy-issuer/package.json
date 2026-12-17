@@ -5,6 +5,12 @@
   "description": "Isolated Midnight issuer signing / chain transaction service (internal network only)",
   "license": "MIT",
   "type": "module",
+  "exports": {
+    "./app": {
+      "types": "./src/app.ts",
+      "default": "./src/app.ts"
+    }
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "node ../../scripts/bundle-node-app.mjs",
@@ -18,6 +24,8 @@
     "@fastify/rate-limit": "11.3.0",
     "@fastify/sensible": "6.0.8",
     "@fastify/under-pressure": "9.2.2",
+    "@midnight-ntwrk/compact-runtime": "0.22.0",
+    "@midnightntwrk/midnight-js-protocol": "6.0.0",
     "@veilcommerce/config": "workspace:*",
     "@veilcommerce/midnight": "workspace:*",
     "@veilcommerce/shared": "workspace:*",

@@ -4,11 +4,16 @@ Isolated Midnight issuer service (plan §2, §7). It is the **only** process tha
 issuer signing keys or submit `issue` / `revoke` transactions to the purchase-entitlement
 contract. The API and worker call it over a private network with ids; it never exposes keys.
 
-**Milestone status: M0 skeleton.** Env validation, loopback binding, shared-secret auth,
-`/health`, `/v1/issuer/info` and honest 501 routes exist. There is **no signing and no chain
-access**: the only `IssuerSigner` implementation is `NotConfiguredSigner`, which throws on every
-operation. The Midnight.js-backed signer, bound to the compiled contract and the validated
-toolchain tuple from the M0 spike, arrives in M5.
+**Milestone status: M5 done for issuance/revocation; local-only, not deployed.** `MidnightSimulationSigner`
+(`src/midnight-simulation-signer.ts`) runs the real compiled `purchase-entitlement` contract
+through `@midnight-ntwrk/compact-runtime` in-process — no proof server, node or indexer, and
+ledger state lives only in this process's memory (lost on restart). It is selected only when
+`ISSUER_SECRET_REF` resolves through the `local-dev://` scheme (`src/secret-resolver.ts`); any
+other scheme (`vault://`, `arn:aws:kms:…`, …) stays `not_configured` via `NotConfiguredSigner`,
+since no real secret-backend integration exists yet. **No local devnet or Preview-network
+deployment has been attempted** (host memory pressure; see `docs/M5_DESIGN.md` and
+`docs/spikes/midnight-spike.md`) — this service has never submitted a transaction to any real
+Midnight network.
 
 ## Running
 
@@ -37,16 +42,19 @@ Generate a local token with `openssl rand -hex 32`; never commit it.
 
 ## Routes
 
-| Route                             | Auth  | M0 behaviour                                                                                                    |
-| --------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                     | none  | `{ status, service, milestone, networkId, issuerKeyLoaded: false }`                                             |
-| `GET /v1/issuer/info`             | token | `{ networkId, contractAddress: null \| string, keyRef: <redacted>, status: 'not_configured', capabilities, … }` |
-| `POST /v1/issue`                  | token | 501 `NOT_IMPLEMENTED` (M5)                                                                                      |
-| `POST /v1/revoke`                 | token | 501 `NOT_IMPLEMENTED` (M5)                                                                                      |
-| `GET /v1/commitments/:commitment` | token | 501 `NOT_IMPLEMENTED` (M5) - reconcile-by-commitment lookup                                                     |
+| Route                             | Auth  | Behaviour                                                                                                                                                               |
+| --------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                     | none  | `{ status, service, milestone, networkId, issuerKeyLoaded }` - `issuerKeyLoaded` is `true` once `resolveSigner()` built a real signer.                                  |
+| `GET /v1/issuer/info`             | token | `{ networkId, contractAddress: null \| string, keyRef: <redacted>, status, capabilities, … }` - `status` is `'ready'` for `local-dev://`, `'not_configured'` otherwise. |
+| `POST /v1/issue`                  | token | `local-dev://`: 200 with a `SubmissionReceipt` from `MidnightSimulationSigner`. Any other scheme: 503 `UPSTREAM_UNAVAILABLE`.                                           |
+| `POST /v1/revoke`                 | token | Same split as `/v1/issue`.                                                                                                                                              |
+| `GET /v1/commitments/:commitment` | token | `local-dev://`: 200 reconcile-by-commitment lookup (`absent \| issued \| revoked`) against the in-process ledger. Any other scheme: 503 `UPSTREAM_UNAVAILABLE`.         |
 
 `keyRef` is `redactKeyRef(ISSUER_SECRET_REF)`: scheme plus the last four characters
-(`local-dev://***lder`). The full reference never appears in responses or logs.
+(`local-dev://***lder`). The full reference never appears in responses or logs. For
+`local-dev://`, `contractAddress` is a freshly sampled address from
+`PurchaseEntitlementSimulation.deploy()` on each boot - it is not a real deployed contract and
+will not resolve on any real Midnight network.
 
 ## Internal auth (`src/internal-auth.ts`)
 
@@ -75,7 +83,10 @@ is the policy of record for:
 pnpm --filter @veilcommerce/privacy-issuer test
 ```
 
-`fastify.inject` tests cover health without auth, 401/503 auth behaviour, the redacted info
-payload, contract address pass-through and the 501 routes; env tests cover mainnet refusal
-(network id and endpoint hosts), raw-secret refusal, reference shapes, token length and loopback
-default; signer tests cover `NotConfiguredSigner`.
+`fastify.inject` tests cover health with and without a configured signer, 401/503 auth
+behaviour, the redacted info payload for both `'ready'` and `'not_configured'` signers, a real
+issue -> lookup -> revoke -> lookup round trip against `MidnightSimulationSigner`, malformed
+commitments, and 503 `UPSTREAM_UNAVAILABLE` for unsupported `ISSUER_SECRET_REF` schemes; env
+tests cover mainnet refusal (network id and endpoint hosts), raw-secret refusal, reference
+shapes, token length and loopback default; signer tests cover `NotConfiguredSigner` and
+`MidnightSimulationSigner`.

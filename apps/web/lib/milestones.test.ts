@@ -14,7 +14,7 @@ describe('milestones', () => {
     expect(MILESTONES.map((m) => m.id)).toEqual([...MILESTONE_IDS]);
   });
 
-  it('marks M0 through M4 done and M5/M6 not yet started', () => {
+  it('marks M0 through M4 done, M5 in progress and M6 not yet started', () => {
     expect(MILESTONES.filter((m) => m.status === 'done').map((m) => m.id)).toEqual([
       'M0',
       'M1',
@@ -22,27 +22,33 @@ describe('milestones', () => {
       'M3',
       'M4',
     ]);
-    expect(MILESTONES.filter((m) => m.status === 'in-progress').map((m) => m.id)).toEqual([]);
-    expect(MILESTONES.filter((m) => m.status === 'planned').map((m) => m.id)).toEqual(['M5', 'M6']);
+    expect(MILESTONES.filter((m) => m.status === 'in-progress').map((m) => m.id)).toEqual(['M5']);
+    expect(MILESTONES.filter((m) => m.status === 'planned').map((m) => m.id)).toEqual(['M6']);
   });
 
-  it('never leaves a gap: every milestone before the one in progress is done', () => {
+  it('never leaves a gap: done, then at most one in-progress, then planned', () => {
     // The landing roadmap reads top to bottom, so a `planned` milestone above an `in-progress` one,
-    // or above a `done` one, would be a contradiction rather than a cosmetic ordering issue. With no
-    // milestone currently in progress (between M4 and the start of M5), the rule is simply: every
-    // `done` entry comes before every `planned` entry.
-    const firstPlanned = MILESTONES.findIndex((m) => m.status === 'planned');
+    // or above a `done` one, would be a contradiction rather than a cosmetic ordering issue.
+    const statuses = MILESTONES.map((m) => m.status);
+    const firstInProgress = statuses.indexOf('in-progress');
+    const firstPlanned = statuses.indexOf('planned');
     expect(firstPlanned).toBeGreaterThanOrEqual(0);
-    expect(MILESTONES.slice(0, firstPlanned).every((m) => m.status === 'done')).toBe(true);
-    expect(MILESTONES.slice(firstPlanned).every((m) => m.status === 'planned')).toBe(true);
+    expect(firstInProgress === -1 || firstInProgress < firstPlanned).toBe(true);
+    expect(
+      statuses
+        .slice(0, firstInProgress === -1 ? firstPlanned : firstInProgress)
+        .every((s) => s === 'done'),
+    ).toBe(true);
+    expect(statuses.filter((s) => s === 'in-progress').length).toBeLessThanOrEqual(1);
+    expect(statuses.slice(firstPlanned).every((s) => s === 'planned')).toBe(true);
   });
 
   it('derives the landing badge from the table, so it cannot go stale', () => {
     // app/page.tsx renders this string; it used to be the literal "M1 in progress", which stayed on
     // the page for the whole of M2's implementation, and later the table itself (not a literal) went
     // stale and kept reporting "M2 in progress" straight through M3 and M4.
-    expect(currentMilestone().id).toBe('M4');
-    expect(currentMilestoneLabel()).toBe('M4 complete');
+    expect(currentMilestone().id).toBe('M5');
+    expect(currentMilestoneLabel()).toBe('M5 in progress');
   });
 
   it('phrases the placeholder sentence consistently', () => {

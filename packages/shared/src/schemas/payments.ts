@@ -171,6 +171,23 @@ export interface CheckoutResultDto {
   downloads: DownloadLinkDto[];
 }
 
+/**
+ * Optional Midnight privacy credential for one entitlement (M5 design, docs/M5_DESIGN.md §5; plan
+ * section 6 step 7: "separate from order delivery"). `status` is one of `@veilcommerce/shared`'s
+ * `CREDENTIAL_STATES` (`unclaimed`/`issuing`/`active`/`issue_failed`/`revoked`); kept as `string`
+ * here rather than importing that enum, the same `@veilcommerce/db` already depends on
+ * `@veilcommerce/shared` layering reason documented at the top of this file. Never the holder
+ * secret or an unredacted ledger artefact - only what the buyer themselves already submitted.
+ */
+export interface PrivacyCredentialDto {
+  id: string;
+  entitlementId: string;
+  status: string;
+  /** The commitment the server stored for this entitlement (first-submitted wins). */
+  commitment: string;
+  createdAt: string;
+}
+
 /** Merchant dashboard projection: adds nothing secret, but does add the `storeId` the buyer never sees. */
 export interface MerchantOrderDto extends OrderDto {
   storeId: string;

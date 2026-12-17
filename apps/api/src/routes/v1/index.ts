@@ -23,6 +23,7 @@ import { sinkPortOf } from '../../storage.js';
 import { assetRoutes } from './assets.js';
 import { authRoutes } from './auth.js';
 import { checkoutRoutes } from './checkout.js';
+import { credentialRoutes } from './credentials.js';
 import { downloadRoutes } from './downloads.js';
 import { metaRoutes } from './meta.js';
 import { orderRoutes } from './orders.js';
@@ -50,6 +51,7 @@ export const v1Routes: FastifyPluginAsyncZod<V1Options> = async (app, options) =
   await app.register(checkoutRoutes);
   await app.register(orderRoutes);
   await app.register(downloadRoutes);
+  await app.register(credentialRoutes);
 
   const sink = sinkPortOf(app.storage);
   if (sink !== null) {

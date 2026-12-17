@@ -6,7 +6,7 @@
 // `disclose()` + ledger writes, not here.
 //
 // This module is also meant for the browser in M5: keep it free of `node:*` imports.
-import type { WitnessContext } from '@midnight-ntwrk/compact-runtime';
+import type { MerkleTreePath, WitnessContext } from '@midnight-ntwrk/compact-runtime';
 
 import type { Ledger, Witnesses } from './managed/purchase-entitlement/contract/index.js';
 
@@ -36,8 +36,68 @@ export function emptyPrivateState(
 
 type Ctx = WitnessContext<Ledger, PurchaseEntitlementPrivateState>;
 
+/**
+ * The holder's own entitlement commitment, so the `entitlementPath` witness can look it up in the
+ * CALLER's locally-seen ledger (`context.ledger.entitlements`) rather than needing it passed in as
+ * a circuit argument. The caller (holder device or a test) must call `rememberCommitment` first --
+ * there is no way to derive it from the three scalar witnesses alone without re-running the pure
+ * `entitlementCommitment` circuit, and witnesses must stay synchronous and side-effect free.
+ */
+const knownCommitment = new WeakMap<object, Uint8Array>();
+/** An explicitly remembered path wins over a live lookup -- see `rememberPath`. */
+const knownPath = new WeakMap<object, MerkleTreePath<Uint8Array>>();
+
+/**
+ * Associates a private-state object with the commitment its `entitlementPath` witness should look
+ * up live, against whatever the caller currently sees as `context.ledger.entitlements`. Call this
+ * once after computing `pureCircuits.entitlementCommitment(...)` for a given private state object,
+ * before passing that object into a `proveEntitlement` call. The association is keyed by object
+ * identity (a `WeakMap`), not by value, so each distinct private-state object needs its own call --
+ * which is also why `PurchaseEntitlementPrivateState` itself does not carry this field: it is
+ * compiled-circuit-adjacent bookkeeping, not real caller state.
+ */
+export function rememberCommitment(
+  privateState: PurchaseEntitlementPrivateState,
+  commitment: Uint8Array,
+): void {
+  knownCommitment.set(privateState, commitment);
+}
+
+/**
+ * Associates a private-state object with an already-computed `MerkleTreePath`, bypassing the live
+ * lookup entirely. This is what lets a holder (or a test) prove membership against an OLDER root
+ * that `HistoricMerkleTree.checkRoot` still accepts, even after later `issue()` calls have changed
+ * what the CURRENT tree/root looks like -- `rememberCommitment`'s live lookup only ever returns a
+ * path consistent with the tree as it stands right now, which cannot exercise that property.
+ */
+export function rememberPath(
+  privateState: PurchaseEntitlementPrivateState,
+  path: MerkleTreePath<Uint8Array>,
+): void {
+  knownPath.set(privateState, path);
+}
+
 export const witnesses: Witnesses<PurchaseEntitlementPrivateState> = {
   issuerSecretKey: ({ privateState }: Ctx) => [privateState, privateState.issuerSecretKey],
   holderSecret: ({ privateState }: Ctx) => [privateState, privateState.holderSecret],
   entitlementSalt: ({ privateState }: Ctx) => [privateState, privateState.entitlementSalt],
+  entitlementPath: ({ ledger: l, privateState }: Ctx) => {
+    const remembered = knownPath.get(privateState);
+    if (remembered !== undefined) {
+      return [privateState, remembered];
+    }
+    const commitment = knownCommitment.get(privateState);
+    if (commitment === undefined) {
+      throw new Error(
+        'entitlementPath witness: call rememberCommitment or rememberPath on this private state before proveEntitlement',
+      );
+    }
+    const path = l.entitlements.findPathForLeaf(commitment);
+    if (path === undefined) {
+      throw new Error(
+        'entitlementPath witness: commitment is not a member of the entitlements tree',
+      );
+    }
+    return [privateState, path];
+  },
 };

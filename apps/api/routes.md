@@ -393,6 +393,24 @@ every `entitlements` row for the order (`state = 'revoked'`); no `download_token
 separate action because the download route above re-checks the owning entitlement's state on every
 redemption, so revocation takes effect immediately.
 
+### M5 Midnight credential claim (implemented; `docs/M5_DESIGN.md`)
+
+| Method | Path                                                                                   | Auth                                              | Body / params                                              | Success                    | Errors                                                                                                                                          |
+| ------ | -------------------------------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/v1/public/stores/:slug/orders/:orderId/entitlements/:entitlementId/credential-claim` | none (the order id in the path is the capability) | `{ commitment: <64-hex-char string, with or without 0x> }` | 200 `PrivacyCredentialDto` | 400 BAD_REQUEST (malformed commitment); 404 NOT_FOUND (unknown store/order, an entitlement from a different order, or one that is not `active`) |
+
+Nested under the order path, not the plan's illustrative bare `/entitlements/:id/credential-claim`
+— the order id doubles as the capability every other buyer-facing order/download route already
+relies on, so knowing an entitlement id alone is never enough. Idempotent per entitlement
+(`privacy_credentials_entitlement_id_unique`): a second claim for the same entitlement, even with a
+different `commitment`, returns the SAME row — the first commitment submitted wins, and only the
+first claim enqueues the worker's `issue_credential` job (`privacyCredentialsRepository.
+claimForEntitlement`, one transaction, same pairing `fulfillmentRepository.fulfillOrder` already
+uses for entitlements + delivery). `commitment` crosses the wire as 32-byte hex computed entirely
+on the buyer's device from a holder secret this platform never sees (plan section 7); no web UI
+computes it yet (docs/M5_DESIGN.md §6 — deferred, the same WASM-bundling blocker the M0 spike
+flagged for Next.js + ledger WASM), so this route exists ahead of the UI that will call it.
+
 ## Not an API concern
 
 Public/merchant pages (`/`, `/register`, `/login`, `/dashboard/...`, `/s/[slug]/...`,

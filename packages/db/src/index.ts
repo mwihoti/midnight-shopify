@@ -147,6 +147,13 @@ export type {
   MintDownloadTokenInput,
   MintedDownloadToken,
 } from './repositories/download-tokens.js';
+export { privacyCredentialsRepository } from './repositories/privacy-credentials.js';
+export type {
+  MarkActiveInput,
+  MarkRevokedInput,
+  PrivacyCredentialRow,
+  PrivacyCredentialStatus,
+} from './repositories/privacy-credentials.js';
 export { outboxRepository } from './repositories/outbox.js';
 export type {
   FetchDueOutboxJobsInput,

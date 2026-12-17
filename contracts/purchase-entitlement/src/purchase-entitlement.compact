@@ -1,19 +1,67 @@
-// VeilCommerce purchase-entitlement contract -- M0 DESIGN SPIKE, NOT THE FINAL M5 CONTRACT.
+// VeilCommerce purchase-entitlement contract -- M5 (plan section 7).
 //
-// What this spike demonstrates (plan section 7):
-//   * issuer authorization via a witness secret key + persistentHash-derived public key
-//     (ownPublicKey() is prover-controlled and documented as unsafe for authentication);
-//   * an issued-commitment set, duplicate rejection, issuer-only revocation;
-//   * proveEntitlement: the holder re-opens a salted persistentCommit commitment from private
-//     witnesses (holder secret + salt), the contract checks it is issued and not revoked, and a
-//     nullifier bound to a fresh verifier challenge prevents replay.
+// Evolves the M0 spike (docs/spikes/midnight-spike.md section 7 "Recommended M5 approach", item 1)
+// from Set-membership to HistoricMerkleTree-membership so that proveEntitlement discloses only a
+// tree ROOT, not which leaf (issuance event) is being proven. Verified against the real pinned
+// compiler (0.37.0) -- every ledger ADT method and stdlib circuit used here (HistoricMerkleTree,
+// MerkleTreePath, merkleTreePathRoot, blockTimeLt) is taken from
+// https://docs.midnight.network/compact/reference/ledger-adt.md and
+// https://docs.midnight.network/compact/standard-library/exports.md, not invented.
 //
-// Known leakage of this minimal design (documented in docs/spikes/midnight-spike.md):
-//   * proveEntitlement discloses WHICH commitment is being proven (Set membership needs the
-//     disclosed key), so a verifier/observer can link a proof to its issuance event.
-//     M5 fix: HistoricMerkleTree membership + bound Merkle path, so only the root is checked.
-//   * circuit names (entryPoint), timing and the caller's fee wallet are public on chain.
-//   * nullifiers are public and grow forever; scope them per epoch in M5.
+// What changed since the M0 spike, and why:
+//   1. commitments: Set<Bytes<32>> -> entitlements: HistoricMerkleTree<16, Bytes<32>>. issue() still
+//      discloses the raw commitment (the issuer must insert the real value), so issuance itself is
+//      not hidden -- but proveEntitlement no longer has to disclose WHICH leaf it opens. It takes a
+//      witness-supplied MerkleTreePath, recomputes the root with merkleTreePathRoot and checks it
+//      with checkRoot (true for ANY past root, not just the latest -- HistoricMerkleTree's point:
+//      a proof stays valid even if someone else's issue() landed in between). Anonymity set = tree
+//      size (up to 2^16 = 65536 entries), not "exactly one disclosed entry".
+//   2. CRITICAL soundness fix, independently confirmed against a Midnight forum report of the same
+//      pitfall (forum.midnight.network topic 1282, Aug 2026): merkleTreePathRoot only proves "this
+//      path is consistent with some past root"; it does NOT by itself prove the path's leaf is the
+//      value the caller just derived from their own witnesses. Omitting `assert(path.leaf == c)`
+//      would let any caller replay ANOTHER holder's real, publicly reconstructible path (indexers
+///     see every disclosed issue() argument) while supplying unrelated scope/entitlementId/holder
+//      witnesses, decoupling "I hold an opening" from "that opening is a tree member" entirely. The
+//      assert below is therefore load-bearing, not defensive style.
+//   3. revoked -> revokedHandles, keyed by persistentHash([domain, commitment]) instead of the raw
+//      commitment (spike's revocation recommendation), so a revocation entry is not byte-identical
+//      to anything an observer could see land in the entitlements tree's insert calldata.
+//   4. challengeNullifier takes an additional epoch: Uint<64>, scoping nullifiers so two epochs
+//      never collide. This bounds collisions, not storage: the nullifier Set still grows forever on
+//      this contract; periodic per-epoch pruning (e.g. a scheduled reset once an epoch's challenges
+//      can no longer be fresh) is an M6+ operational concern, not implemented here.
+//   5. proveEntitlement takes a caller-supplied deadline: Uint<64> and asserts blockTimeLt(deadline)
+//      -- "stale proof" rejection the spike flagged as missing (Unix-seconds block time per the
+//      Kernel ADT docs; the verifier chooses the deadline when it issues the challenge).
+//   6. rotateIssuer(newIssuerPk), guarded by the CURRENT issuer secret -- key rotation without
+//      redeploying, per spike section 5 "Toolchain stability" / section 7 item 1.
+//   7. Domain-separation strings bumped v0 -> v1 so this contract's hashes/commitments never
+//      collide with the M0 spike contract's, if both were ever reachable from the same environment.
+//   8. issue() no longer rejects a duplicate commitment. The spike's `assert(!commitments.member(c))`
+//      had no Merkle-tree equivalent: `findPathForLeaf`/`pathForLeaf` are documented as TypeScript-
+//      side-only (not callable from inside a circuit), and nothing else on MerkleTree/
+//      HistoricMerkleTree answers "is this value already a leaf anywhere in the tree". Duplicate-
+//      issuance prevention therefore moves to the application layer -- a unique constraint on the
+//      issuing side before `issue()` is ever called (packages/db, see docs/M5_DESIGN.md) -- the same
+//      place M3/M4 already enforce idempotency for payment settlement and outbox jobs, not a new
+//      pattern for this codebase.
+//
+// Known residual leakage (honest, carried forward from the spike's own disclosure):
+//   * Revocation-checking still discloses a value derived 1:1 from the commitment (the handle), so
+//     a party who already knows which commitment they are checking can link "this commitment was
+//     revoked" even though they cannot derive the commitment FROM the handle alone. A revocation
+//     check that itself needs no disclosure (e.g. a second Merkle tree proving non-membership) is an
+//     active, unresolved design question in the Midnight developer community as of this build (see
+//     forum topic 1282 above) and is explicitly NOT attempted here -- shipping an unverified
+//     non-membership circuit would be exactly the "invented API" the build plan forbids.
+//   * issue()/revoke() still disclose the raw commitment/handle as public CIRCUIT ARGUMENTS (not
+//     ledger fields, but visible in transaction calldata to anyone running an indexer), same as the
+//     spike. Circuit names, call timing and the caller's fee wallet remain public, same as the spike.
+//   * No deployment evidence yet: this contract has been compiled and run under compact-runtime
+//     simulation only (test/purchase-entitlement.sim.test.ts), not submitted to any network. See
+//     docs/M5_DESIGN.md and docs/M5_REPORT.md for why (host memory pressure at build time -- running
+//     a local node+indexer+proof-server devnet was the spike's own open blocker and remains one).
 pragma language_version 0.29;
 
 import CompactStandardLibrary;
@@ -24,11 +72,13 @@ import CompactStandardLibrary;
 
 // Issuer identity: persistentHash(domain, issuerSecretKey). Never the secret itself.
 export ledger issuer: Bytes<32>;
-// Issued entitlement commitments (opaque 32-byte values; see entitlementCommitment()).
-export ledger commitments: Set<Bytes<32>>;
-// Revoked commitments. Revocation is public by construction (plan section 7 accepts this).
-export ledger revoked: Set<Bytes<32>>;
-// Spent challenge nullifiers: one per (challenge, holder) -> replay of a proof is rejected.
+// Issued entitlement commitments, as an append-only Merkle tree (depth 16 -> 65 536 leaves).
+// HistoricMerkleTree.checkRoot accepts any PAST root, not only the current one, so a proof built
+// against an older root stays valid even if a later issue() has since landed.
+export ledger entitlements: HistoricMerkleTree<16, Bytes<32>>;
+// Revocation handles (persistentHash([domain, commitment])), never the raw commitment.
+export ledger revokedHandles: Set<Bytes<32>>;
+// Spent challenge nullifiers, one per (epoch, challenge, holder) -> replay of a proof is rejected.
 export ledger nullifiers: Set<Bytes<32>>;
 
 // ---------------------------------------------------------------------------
@@ -38,13 +88,18 @@ export ledger nullifiers: Set<Bytes<32>>;
 witness issuerSecretKey(): Bytes<32>;
 witness holderSecret(): Bytes<32>;
 witness entitlementSalt(): Bytes<32>;
+// The Merkle path for this holder's own commitment in `entitlements`, as it currently stands in the
+// ledger the caller can see (compiler-generated `findPathForLeaf`/`pathForLeaf` on the ledger side;
+// see src/witnesses.ts). Supplying a path for a DIFFERENT leaf is harmless on its own -- see the
+// mandatory path.leaf == c assert in proveEntitlement below, which is what makes that unprofitable.
+witness entitlementPath(): MerkleTreePath<16, Bytes<32>>;
 
 // ---------------------------------------------------------------------------
 // Pure helpers (also exported to TypeScript as pureCircuits)
 // ---------------------------------------------------------------------------
 
 export pure circuit deriveIssuerPk(sk: Bytes<32>): Bytes<32> {
-  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "veil:issuer:pk:v0"), sk]);
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "veil:issuer:pk:v1"), sk]);
 }
 
 // Commitment = persistentCommit(domain || holderSecret || scope || entitlementId, salt).
@@ -56,14 +111,26 @@ export pure circuit entitlementCommitment(
   salt: Bytes<32>
 ): Bytes<32> {
   return persistentCommit<Vector<4, Bytes<32>>>(
-    [pad(32, "veil:entitlement:v0"), holder, scope, entitlementId],
+    [pad(32, "veil:entitlement:v1"), holder, scope, entitlementId],
     salt
   );
 }
 
-// Nullifier bound to the verifier's fresh challenge and the holder secret.
-export pure circuit challengeNullifier(challenge: Bytes<32>, holder: Bytes<32>): Bytes<32> {
-  return persistentHash<Vector<3, Bytes<32>>>([pad(32, "veil:nullifier:v0"), challenge, holder]);
+// Revocation handle: a one-way function of the commitment, so the revocation set never stores a
+// value byte-identical to anything the entitlements tree's insert calldata discloses.
+export pure circuit revocationHandle(commitment: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "veil:revoke:v1"), commitment]);
+}
+
+// Nullifier bound to the verifier's fresh challenge, the holder secret and an epoch (so two epochs'
+// nullifier spaces never collide, even if a challenge value were ever reused across them). Uint<64>
+// cannot sit in a Bytes<32> Vector directly, so epoch is hashed on its own first and the resulting
+// Bytes<32> folded into the outer hash alongside the other Bytes<32> inputs.
+export pure circuit challengeNullifier(challenge: Bytes<32>, holder: Bytes<32>, epoch: Uint<64>): Bytes<32> {
+  const epochHash = persistentHash<Vector<1, Uint<64>>>([epoch]);
+  return persistentHash<Vector<4, Bytes<32>>>(
+    [pad(32, "veil:nullifier:v1"), challenge, holder, epochHash]
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -78,34 +145,55 @@ constructor(issuerPk: Bytes<32>) {
 // Issuer-only transitions
 // ---------------------------------------------------------------------------
 
+// Rotate the authorized issuer key without redeploying. Guarded by proof of the CURRENT issuer
+// secret, same witness-authorization pattern as issue()/revoke() (ownPublicKey() is deliberately
+// never used for authorization -- it is prover-controlled and documented as unsafe for this).
+export circuit rotateIssuer(newIssuerPk: Bytes<32>): [] {
+  assert(deriveIssuerPk(issuerSecretKey()) == issuer, "not issuer");
+  issuer = disclose(newIssuerPk);
+}
+
 export circuit issue(commitment: Bytes<32>): [] {
   assert(deriveIssuerPk(issuerSecretKey()) == issuer, "not issuer");
+  assert(!entitlements.isFull(), "entitlement tree full");
   const c = disclose(commitment);
-  assert(!commitments.member(c), "duplicate commitment");
-  commitments.insert(c);
+  entitlements.insert(c);
 }
 
 export circuit revoke(commitment: Bytes<32>): [] {
   assert(deriveIssuerPk(issuerSecretKey()) == issuer, "not issuer");
-  const c = disclose(commitment);
-  assert(commitments.member(c), "unknown commitment");
-  assert(!revoked.member(c), "already revoked");
-  revoked.insert(c);
+  const handle = disclose(revocationHandle(commitment));
+  assert(!revokedHandles.member(handle), "already revoked");
+  revokedHandles.insert(handle);
 }
 
 // ---------------------------------------------------------------------------
-// Holder transition: prove knowledge of the opening of an active commitment.
-// scope / entitlementId / challenge are circuit arguments: private by default, only their
-// derived hashes are disclosed. This is a state-changing transaction (nullifier insert); there
-// is no off-chain proof-verification API in Midnight.js 6 (see spike doc).
+// Holder transition: prove knowledge of the opening of an active, unrevoked, unexpired, not yet
+// replayed commitment -- without disclosing WHICH tree entry it is (only the checked root).
+// This is a state-changing transaction (nullifier insert); there is no off-chain proof-verification
+// API in Midnight.js 6 (spike section 5), so the merchant backend still reads the result back
+// through the indexer rather than verifying a standalone proof locally.
 // ---------------------------------------------------------------------------
 
-export circuit proveEntitlement(scope: Bytes<32>, entitlementId: Bytes<32>, challenge: Bytes<32>): [] {
+export circuit proveEntitlement(
+  scope: Bytes<32>,
+  entitlementId: Bytes<32>,
+  challenge: Bytes<32>,
+  epoch: Uint<64>,
+  deadline: Uint<64>
+): [] {
+  assert(blockTimeLt(disclose(deadline)), "challenge expired");
   const holder = holderSecret();
-  const c = disclose(entitlementCommitment(holder, scope, entitlementId, entitlementSalt()));
-  assert(commitments.member(c), "unknown entitlement");
-  assert(!revoked.member(c), "entitlement revoked");
-  const nul = disclose(challengeNullifier(challenge, holder));
+  const c = entitlementCommitment(holder, scope, entitlementId, entitlementSalt());
+  const path = entitlementPath();
+  // Load-bearing binding (see the file header): without this, the path and the derived commitment
+  // would never be connected, and a replayed public path would "prove" an unrelated entitlement.
+  assert(path.leaf == c, "path does not open to this entitlement");
+  const root = disclose(merkleTreePathRoot<16, Bytes<32>>(path));
+  assert(entitlements.checkRoot(root), "unknown entitlement");
+  const handle = disclose(revocationHandle(c));
+  assert(!revokedHandles.member(handle), "entitlement revoked");
+  const nul = disclose(challengeNullifier(challenge, holder, epoch));
   assert(!nullifiers.member(nul), "challenge already used");
   nullifiers.insert(nul);
 }

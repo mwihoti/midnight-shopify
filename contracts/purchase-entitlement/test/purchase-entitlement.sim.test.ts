@@ -15,6 +15,8 @@ import {
 import {
   emptyPrivateState,
   type PurchaseEntitlementPrivateState as PS,
+  rememberCommitment,
+  rememberPath,
   witnesses,
 } from '../src/witnesses.js';
 import { assertNotInPublicState, collectPublicBytes } from './privacy.js';
@@ -31,28 +33,49 @@ const ATTACKER_SK = randomBytes(32);
 const HOLDER_SECRET = randomBytes(32);
 const OTHER_HOLDER_SECRET = randomBytes(32);
 const SALT = randomBytes(32);
+const OTHER_SALT = randomBytes(32);
 const SCOPE = bytes32('store:demo/product:ebook'); // merchant/product scope (hashed input only)
 const OTHER_SCOPE = bytes32('store:demo/product:other');
 const ENTITLEMENT_ID = randomBytes(32);
+const OTHER_ENTITLEMENT_ID = randomBytes(32);
 const CHALLENGE_1 = randomBytes(32);
 const CHALLENGE_2 = randomBytes(32);
+const EPOCH_1 = 1n;
+const EPOCH_2 = 2n;
+const NOW = 1_700_000_000; // arbitrary fixed Unix-seconds instant, deterministic for deadline tests
+const FUTURE_DEADLINE = BigInt(NOW + 3600);
+const PAST_DEADLINE = BigInt(NOW - 1);
 
 const ISSUER_PK = pureCircuits.deriveIssuerPk(ISSUER_SK);
 const COMMITMENT = pureCircuits.entitlementCommitment(HOLDER_SECRET, SCOPE, ENTITLEMENT_ID, SALT);
+const OTHER_COMMITMENT = pureCircuits.entitlementCommitment(
+  OTHER_HOLDER_SECRET,
+  OTHER_SCOPE,
+  OTHER_ENTITLEMENT_ID,
+  OTHER_SALT,
+);
 
 const issuerState: PS = emptyPrivateState({ issuerSecretKey: ISSUER_SK });
 const attackerState: PS = emptyPrivateState({ issuerSecretKey: ATTACKER_SK });
-const holderState: PS = emptyPrivateState({ holderSecret: HOLDER_SECRET, entitlementSalt: SALT });
+
+/** A holder private state wired to look up its own commitment's CURRENT path on every call. */
+function holderStateFor(holderSecret: Uint8Array, salt: Uint8Array, commitment: Uint8Array): PS {
+  const ps = emptyPrivateState({ holderSecret, entitlementSalt: salt });
+  rememberCommitment(ps, commitment);
+  return ps;
+}
 
 type PESim = Sim<Contract<PS>, PS, Ledger>;
 
 async function deploy(): Promise<PESim> {
-  return Sim.deploy({
+  const sim = await Sim.deploy({
     contract: new Contract<PS>(witnesses),
     ledger,
     privateState: issuerState,
     args: [ISSUER_PK],
   });
+  sim.time = NOW;
+  return sim;
 }
 
 describe('purchase-entitlement (compact-runtime simulation)', () => {
@@ -62,9 +85,9 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
   });
 
   describe('pure helpers match the TypeScript-side runtime primitives', () => {
-    it('deriveIssuerPk is persistentHash([pad("veil:issuer:pk:v0"), sk])', () => {
+    it('deriveIssuerPk is persistentHash([pad("veil:issuer:pk:v1"), sk])', () => {
       const expected = RT.persistentHash(new RT.CompactTypeVector(2, new RT.CompactTypeBytes(32)), [
-        bytes32('veil:issuer:pk:v0'),
+        bytes32('veil:issuer:pk:v1'),
         ISSUER_SK,
       ]);
       expect(Buffer.from(ISSUER_PK)).toEqual(Buffer.from(expected));
@@ -73,7 +96,7 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
     it('entitlementCommitment is persistentCommit over a domain-separated 4-vector with the salt', () => {
       const expected = RT.persistentCommit(
         new RT.CompactTypeVector(4, new RT.CompactTypeBytes(32)),
-        [bytes32('veil:entitlement:v0'), HOLDER_SECRET, SCOPE, ENTITLEMENT_ID],
+        [bytes32('veil:entitlement:v1'), HOLDER_SECRET, SCOPE, ENTITLEMENT_ID],
         SALT,
       );
       expect(Buffer.from(COMMITMENT)).toEqual(Buffer.from(expected));
@@ -86,30 +109,62 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
       );
       expect(Buffer.from(other)).not.toEqual(Buffer.from(COMMITMENT));
     });
+
+    it('revocationHandle is a one-way function distinct from the commitment', () => {
+      const handle = pureCircuits.revocationHandle(COMMITMENT);
+      expect(Buffer.from(handle)).not.toEqual(Buffer.from(COMMITMENT));
+    });
   });
 
   describe('constructor', () => {
-    it('pins the issuer public key, not the secret', () => {
+    it('pins the issuer public key, not the secret, with an empty tree and empty sets', () => {
       const l = sim.ledger();
       expect(Buffer.from(l.issuer)).toEqual(Buffer.from(ISSUER_PK));
       expect(Buffer.from(l.issuer)).not.toEqual(Buffer.from(ISSUER_SK));
-      expect(l.commitments.isEmpty()).toBe(true);
-      expect(l.revoked.isEmpty()).toBe(true);
+      expect(l.entitlements.isFull()).toBe(false);
+      expect(l.entitlements.firstFree()).toBe(0n);
+      expect(l.revokedHandles.isEmpty()).toBe(true);
       expect(l.nullifiers.isEmpty()).toBe(true);
     });
   });
 
-  describe('issue', () => {
-    it('issuer can issue; the commitment lands in the public set', async () => {
+  describe('rotateIssuer', () => {
+    it('the current issuer can rotate to a new key', async () => {
+      const newSk = randomBytes(32);
+      const newPk = pureCircuits.deriveIssuerPk(newSk);
+      const { ledger: l } = await sim.call('rotateIssuer', newPk);
+      expect(Buffer.from(l.issuer)).toEqual(Buffer.from(newPk));
+    });
+
+    it('rejects rotation from anyone but the current issuer', async () => {
+      sim.privateState = attackerState;
+      await expectRejects(
+        () => sim.call('rotateIssuer', pureCircuits.deriveIssuerPk(randomBytes(32))),
+        'not issuer',
+      );
+    });
+
+    it('after rotation, only the new key can issue', async () => {
+      const newSk = randomBytes(32);
+      await sim.call('rotateIssuer', pureCircuits.deriveIssuerPk(newSk));
+      await expectRejects(() => sim.call('issue', COMMITMENT), 'not issuer'); // old key, now stale
+      sim.privateState = emptyPrivateState({ issuerSecretKey: newSk });
       const { ledger: l } = await sim.call('issue', COMMITMENT);
-      expect(l.commitments.member(COMMITMENT)).toBe(true);
-      expect(l.commitments.size()).toBe(1n);
+      expect(l.entitlements.findPathForLeaf(COMMITMENT)).not.toBeUndefined();
+    });
+  });
+
+  describe('issue', () => {
+    it('issuer can issue; the commitment becomes a leaf of the entitlements tree', async () => {
+      const { ledger: l } = await sim.call('issue', COMMITMENT);
+      expect(l.entitlements.findPathForLeaf(COMMITMENT)).not.toBeUndefined();
+      expect(l.entitlements.firstFree()).toBe(1n);
     });
 
     it('rejects an unauthorized issuer (wrong secret key)', async () => {
       sim.privateState = attackerState;
       await expectRejects(() => sim.call('issue', COMMITMENT), 'not issuer');
-      expect(sim.ledger().commitments.isEmpty()).toBe(true);
+      expect(sim.ledger().entitlements.firstFree()).toBe(0n);
     });
 
     it('rejects a missing issuer secret (zeroed private state)', async () => {
@@ -117,24 +172,22 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
       await expectRejects(() => sim.call('issue', COMMITMENT), 'not issuer');
     });
 
-    it('rejects duplicate issuance', async () => {
+    it('allows the same commitment to be issued twice (no contract-level dedupe; see file header item 8)', async () => {
       await sim.call('issue', COMMITMENT);
-      await expectRejects(() => sim.call('issue', COMMITMENT), 'duplicate commitment');
-      expect(sim.ledger().commitments.size()).toBe(1n);
+      const { ledger: l } = await sim.call('issue', COMMITMENT);
+      expect(l.entitlements.firstFree()).toBe(2n);
     });
   });
 
   describe('revoke', () => {
-    it('issuer can revoke an issued commitment', async () => {
+    it('issuer can revoke an issued commitment, recording a handle rather than the commitment', async () => {
       await sim.call('issue', COMMITMENT);
       const { ledger: l } = await sim.call('revoke', COMMITMENT);
-      expect(l.revoked.member(COMMITMENT)).toBe(true);
+      const expectedHandle = pureCircuits.revocationHandle(COMMITMENT);
+      expect(l.revokedHandles.member(expectedHandle)).toBe(true);
+      expect(l.revokedHandles.member(COMMITMENT)).toBe(false);
       // Issuance history stays (revocation is additive and public).
-      expect(l.commitments.member(COMMITMENT)).toBe(true);
-    });
-
-    it('rejects revoking an unknown commitment', async () => {
-      await expectRejects(() => sim.call('revoke', COMMITMENT), 'unknown commitment');
+      expect(l.entitlements.findPathForLeaf(COMMITMENT)).not.toBeUndefined();
     });
 
     it('rejects a double revoke', async () => {
@@ -147,95 +200,276 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
       await sim.call('issue', COMMITMENT);
       sim.privateState = attackerState;
       await expectRejects(() => sim.call('revoke', COMMITMENT), 'not issuer');
-      expect(sim.ledger().revoked.isEmpty()).toBe(true);
+      expect(sim.ledger().revokedHandles.isEmpty()).toBe(true);
     });
   });
 
   describe('proveEntitlement', () => {
+    let holderState: PS;
     beforeEach(async () => {
       await sim.call('issue', COMMITMENT);
+      holderState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
       sim.privateState = holderState; // the buyer now calls, with only holder secret + salt
     });
 
     it('succeeds for the right secret, salt, scope and entitlement id; records a nullifier', async () => {
-      const { ledger: l } = await sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1);
-      const expectedNullifier = pureCircuits.challengeNullifier(CHALLENGE_1, HOLDER_SECRET);
+      const { ledger: l } = await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_1,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
+      const expectedNullifier = pureCircuits.challengeNullifier(
+        CHALLENGE_1,
+        HOLDER_SECRET,
+        EPOCH_1,
+      );
       expect(l.nullifiers.member(expectedNullifier)).toBe(true);
       expect(l.nullifiers.size()).toBe(1n);
     });
 
     it('a second proof with a fresh challenge succeeds (different nullifier)', async () => {
-      await sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1);
-      const { ledger: l } = await sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_2);
+      await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_1,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
+      const { ledger: l } = await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_2,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
       expect(l.nullifiers.size()).toBe(2n);
     });
 
-    it('rejects a replayed challenge', async () => {
-      await sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1);
+    it('rejects a replayed challenge within the same epoch', async () => {
+      await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_1,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
       await expectRejects(
-        () => sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1),
+        () =>
+          sim.call(
+            'proveEntitlement',
+            SCOPE,
+            ENTITLEMENT_ID,
+            CHALLENGE_1,
+            EPOCH_1,
+            FUTURE_DEADLINE,
+          ),
         'challenge already used',
       );
     });
 
-    it('fails for the wrong holder secret', async () => {
-      sim.privateState = emptyPrivateState({
-        holderSecret: OTHER_HOLDER_SECRET,
-        entitlementSalt: SALT,
-      });
+    it('the same challenge in a DIFFERENT epoch is a fresh nullifier, not a replay', async () => {
+      await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_1,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
+      const { ledger: l } = await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_1,
+        EPOCH_2,
+        FUTURE_DEADLINE,
+      );
+      expect(l.nullifiers.size()).toBe(2n);
+    });
+
+    it('rejects a stale proof (deadline already in the past)', async () => {
       await expectRejects(
-        () => sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1),
-        'unknown entitlement',
+        () =>
+          sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1, EPOCH_1, PAST_DEADLINE),
+        'challenge expired',
+      );
+    });
+
+    it('fails for the wrong holder secret', async () => {
+      sim.privateState = holderStateFor(OTHER_HOLDER_SECRET, SALT, COMMITMENT);
+      await expectRejects(
+        () =>
+          sim.call(
+            'proveEntitlement',
+            SCOPE,
+            ENTITLEMENT_ID,
+            CHALLENGE_1,
+            EPOCH_1,
+            FUTURE_DEADLINE,
+          ),
+        'path does not open to this entitlement',
       );
     });
 
     it('fails for the wrong salt (invalid opening)', async () => {
-      sim.privateState = emptyPrivateState({
-        holderSecret: HOLDER_SECRET,
-        entitlementSalt: randomBytes(32),
-      });
+      sim.privateState = holderStateFor(HOLDER_SECRET, randomBytes(32), COMMITMENT);
       await expectRejects(
-        () => sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1),
-        'unknown entitlement',
+        () =>
+          sim.call(
+            'proveEntitlement',
+            SCOPE,
+            ENTITLEMENT_ID,
+            CHALLENGE_1,
+            EPOCH_1,
+            FUTURE_DEADLINE,
+          ),
+        'path does not open to this entitlement',
       );
     });
 
     it('fails for the wrong scope or entitlement id', async () => {
       await expectRejects(
-        () => sim.call('proveEntitlement', OTHER_SCOPE, ENTITLEMENT_ID, CHALLENGE_1),
-        'unknown entitlement',
+        () =>
+          sim.call(
+            'proveEntitlement',
+            OTHER_SCOPE,
+            ENTITLEMENT_ID,
+            CHALLENGE_1,
+            EPOCH_1,
+            FUTURE_DEADLINE,
+          ),
+        'path does not open to this entitlement',
       );
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
       await expectRejects(
-        () => sim.call('proveEntitlement', SCOPE, randomBytes(32), CHALLENGE_1),
-        'unknown entitlement',
+        () =>
+          sim.call(
+            'proveEntitlement',
+            SCOPE,
+            randomBytes(32),
+            CHALLENGE_1,
+            EPOCH_1,
+            FUTURE_DEADLINE,
+          ),
+        'path does not open to this entitlement',
       );
     });
 
     it('fails once the commitment is revoked', async () => {
       sim.privateState = issuerState;
       await sim.call('revoke', COMMITMENT);
-      sim.privateState = holderState;
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
       await expectRejects(
-        () => sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1),
+        () =>
+          sim.call(
+            'proveEntitlement',
+            SCOPE,
+            ENTITLEMENT_ID,
+            CHALLENGE_1,
+            EPOCH_1,
+            FUTURE_DEADLINE,
+          ),
         'entitlement revoked',
       );
     });
 
-    it('fails for a never-issued entitlement', async () => {
+    it('fails for a never-issued entitlement (no path in a fresh, empty tree)', async () => {
       const fresh = await deploy();
-      fresh.privateState = holderState;
+      fresh.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
       await expectRejects(
-        () => fresh.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1),
-        'unknown entitlement',
+        () =>
+          fresh.call(
+            'proveEntitlement',
+            SCOPE,
+            ENTITLEMENT_ID,
+            CHALLENGE_1,
+            EPOCH_1,
+            FUTURE_DEADLINE,
+          ),
+        'entitlementPath witness',
       );
+    });
+  });
+
+  describe('anonymity: proveEntitlement discloses a root, not which leaf', () => {
+    it('two different holders can each prove membership against the same current root', async () => {
+      await sim.call('issue', COMMITMENT);
+      await sim.call('issue', OTHER_COMMITMENT);
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
+      const first = await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_1,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
+      sim.privateState = holderStateFor(OTHER_HOLDER_SECRET, OTHER_SALT, OTHER_COMMITMENT);
+      const second = await sim.call(
+        'proveEntitlement',
+        OTHER_SCOPE,
+        OTHER_ENTITLEMENT_ID,
+        CHALLENGE_2,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
+      // Both succeeded, and nothing public distinguishes "which leaf" either proof opened: the only
+      // new public state either call added is one nullifier, which is a hash of (challenge, holder
+      // secret, epoch) -- never the commitment, scope or entitlement id.
+      expect(second.ledger.nullifiers.size()).toBe(2n);
+      assertNotInPublicState(second.ledger, {
+        commitment: COMMITMENT,
+        otherCommitment: OTHER_COMMITMENT,
+        holderSecret: HOLDER_SECRET,
+        otherHolderSecret: OTHER_HOLDER_SECRET,
+      });
+      void first;
+    });
+
+    it('a path captured against an OLDER root still verifies after a later issue() (HistoricMerkleTree)', async () => {
+      await sim.call('issue', COMMITMENT);
+      const oldLedger = sim.ledger();
+      const oldPath = oldLedger.entitlements.findPathForLeaf(COMMITMENT);
+      if (oldPath === undefined) throw new Error('test setup: path missing');
+      // A second, unrelated issuance changes the tree's CURRENT root.
+      const { ledger: newLedger } = await sim.call('issue', OTHER_COMMITMENT);
+      expect(newLedger.entitlements.root().field).not.toEqual(oldLedger.entitlements.root().field);
+      const holderState = emptyPrivateState({ holderSecret: HOLDER_SECRET, entitlementSalt: SALT });
+      rememberPath(holderState, oldPath);
+      sim.privateState = holderState;
+      const { ledger: l } = await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_1,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
+      expect(l.nullifiers.size()).toBe(1n);
     });
   });
 
   describe('public-state privacy invariants', () => {
     it('never publishes the issuer secret, holder secret, salt, scope, entitlement id or challenge', async () => {
       await sim.call('issue', COMMITMENT);
-      sim.privateState = holderState;
-      await sim.call('proveEntitlement', SCOPE, ENTITLEMENT_ID, CHALLENGE_1);
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
+      await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_1,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
       sim.privateState = issuerState;
       await sim.call('revoke', COMMITMENT);
 
@@ -248,14 +482,19 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
         entitlementId: ENTITLEMENT_ID,
         challenge: CHALLENGE_1,
       });
-      // What IS public, by design (documented leakage): issuer pk, commitment, revocation, nullifier.
+      // What IS public, by design (documented leakage, file header): issuer pk, revocation handle
+      // (not the commitment), nullifier. The entitlements tree itself exposes no enumerable public
+      // bytes through this decoded-ledger walker -- it has no `[Symbol.iterator]`, only root/path
+      // queries -- which is exactly the anonymity property this milestone adds: an indexer can see
+      // THAT a leaf was inserted (via issue()'s calldata) but collectPublicBytes over the resulting
+      // STATE object alone cannot enumerate tree contents the way it could for a plain Set.
       const labels = collectPublicBytes(l)
         .map((b) => b.label)
         .sort();
-      expect(labels).toEqual(['commitments[0]', 'issuer', 'nullifiers[0]', 'revoked[0]']);
+      expect(labels).toEqual(['issuer', 'nullifiers[0]', 'revokedHandles[0]']);
     });
 
-    it('also holds when the holder secret is short-entropy-looking (containment check)', async () => {
+    it('also holds when the issuer secret is short-entropy-looking (containment check)', async () => {
       // Guards against a secret being embedded inside a larger published value.
       const found = collectPublicBytes(sim.ledger()).some((b) =>
         Buffer.from(b.bytes).toString('hex').includes(Buffer.from(ISSUER_SK).toString('hex')),

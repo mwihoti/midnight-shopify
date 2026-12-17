@@ -8,10 +8,13 @@
  *
  * M4 (docs/M4_DESIGN.md §3-4) replaces the simulation store with `createDbOutboxStore`
  * (`@veilcommerce/db`'s real `outboxRepository`) and fills in the `delivery` queue's two
- * processors (`processSendOrderEmail`, `processDeliverOrder`, `./jobs/delivery.js`). The
- * `credential-issuance` queue stays the M0 "not implemented" stub (M5 scope) and so does the
- * `reconciliation` queue's own job types (§1: nothing yet triggers a one-off per-item
- * reconciliation job; the periodic sweep below already covers automatic reconciliation).
+ * processors (`processSendOrderEmail`, `processDeliverOrder`, `./jobs/delivery.js`).
+ *
+ * M5 (docs/M5_DESIGN.md §4) fills in the `credential-issuance` queue's two processors
+ * (`processIssueCredential`, `processRevokeCredential`, `./jobs/credential-issuance.js`), calling
+ * `apps/privacy-issuer` over the internal network (`./issuer-client.js`). The `reconciliation`
+ * queue's own job types stay unimplemented (§1: nothing yet triggers a one-off per-item
+ * reconciliation job; the periodic sweep below already covers automatic payment reconciliation).
  *
  * M3 adds the payment reconciliation sweep (`./reconcile/payment-sweep.js`; plan section 6, step 8):
  * a periodic scan against the REAL database, independent of the outbox/BullMQ pipeline above (it is
@@ -36,6 +39,12 @@ import { Redis } from 'ioredis';
 
 import { DEFAULT_BACKOFF } from './backoff.js';
 import { resolveEmailAdapter } from './email.js';
+import { IssuerClient } from './issuer-client.js';
+import {
+  processIssueCredential,
+  processRevokeCredential,
+  type CredentialIssuanceJobDeps,
+} from './jobs/credential-issuance.js';
 import {
   processDeliverOrder,
   processSendOrderEmail,
@@ -95,6 +104,19 @@ async function main(): Promise<void> {
     appBaseUrl: env.APP_BASE_URL.replace(/\/+$/, ''),
   };
 
+  if (!env.ISSUER_INTERNAL_TOKEN) {
+    logger.warn(
+      'ISSUER_INTERNAL_TOKEN is not set; issue_credential and revoke_credential jobs will fail until it is',
+    );
+  }
+  const credentialIssuanceDeps: CredentialIssuanceJobDeps = {
+    db,
+    issuer: new IssuerClient({
+      baseUrl: env.PRIVACY_ISSUER_URL,
+      internalToken: env.ISSUER_INTERNAL_TOKEN ?? '',
+    }),
+  };
+
   const queues = Object.fromEntries(
     ALL_QUEUE_NAMES.map((name) => [name, new BullmqQueue(name, { connection })]),
   ) as Record<QueueName, BullmqQueue>;
@@ -128,12 +150,31 @@ async function main(): Promise<void> {
         { connection, concurrency: env.WORKER_CONCURRENCY },
       );
     }
+    if (name === QUEUE_NAMES.credentialIssuance) {
+      return new Worker(
+        name,
+        async (job: Job) => {
+          if (job.name === 'issue_credential') {
+            await processIssueCredential(credentialIssuanceDeps, job.data);
+          } else if (job.name === 'revoke_credential') {
+            await processRevokeCredential(credentialIssuanceDeps, job.data);
+          } else {
+            throw new Error(`credential-issuance queue: unknown job name "${job.name}"`);
+          }
+          await settleOutboxRow(job, 'succeeded');
+          return { ok: true };
+        },
+        { connection, concurrency: env.WORKER_CONCURRENCY },
+      );
+    }
     return new Worker(
       name,
       async (job: Job) => {
         logger.warn(
           { queue: name, jobId: job.id, type: job.name, storeId: job.data?.storeId },
-          'processor not implemented; job acknowledged without side effects (M5 scope)',
+          // Only the `reconciliation` queue reaches here now: no job type is ever enqueued onto
+          // it yet (file header §1) - the periodic sweep below covers reconciliation instead.
+          'reconciliation queue: no job types defined yet; job acknowledged without side effects',
         );
         return { skipped: true, reason: 'not implemented' };
       },
@@ -146,7 +187,7 @@ async function main(): Promise<void> {
       // Only once BullMQ has exhausted its own `attempts` (set at enqueue time, `poller.ts`) -
       // short of that, BullMQ itself retries the job and the outbox row must stay `processing`.
       if (
-        worker.name === QUEUE_NAMES.delivery &&
+        (worker.name === QUEUE_NAMES.delivery || worker.name === QUEUE_NAMES.credentialIssuance) &&
         job &&
         job.attemptsMade >= (job.opts.attempts ?? 1)
       ) {
@@ -237,7 +278,7 @@ async function main(): Promise<void> {
       backoff: DEFAULT_BACKOFF,
       reconciliationIntervalMs: RECONCILIATION_INTERVAL_MS,
     },
-    'worker started (delivery queue: M4, live; credential-issuance queue: M5 skeleton, acknowledge only; payment reconciliation: M3, live)',
+    'worker started (delivery queue: M4, live; credential-issuance queue: M5, live; payment reconciliation: M3, live)',
   );
 }
 

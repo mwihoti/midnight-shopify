@@ -2,7 +2,7 @@
   "name": "@veilcommerce/midnight",
   "version": "0.0.1",
   "private": true,
-  "description": "Midnight configuration layer: pinned SDK tuple, network-id/endpoint helpers and provider types (no wallet code until M5)",
+  "description": "Midnight configuration layer: pinned SDK tuple, network-id/endpoint helpers, provider types and the M5 in-process purchase-entitlement simulation backend",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -27,7 +27,8 @@
     "@midnight-ntwrk/compact-runtime": "0.22.0",
     "@midnightntwrk/midnight-js-protocol": "6.0.0",
     "@midnightntwrk/midnight-js-types": "6.0.0",
-    "@veilcommerce/config": "workspace:*"
+    "@veilcommerce/config": "workspace:*",
+    "@veilcommerce/contracts-purchase-entitlement": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
