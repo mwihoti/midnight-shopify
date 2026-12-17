@@ -1,11 +1,14 @@
 # @veilcommerce/api
 
-Fastify 5 REST API and webhook ingress for VeilCommerce. **Milestone M2**: the catalogue - products
-with exact integer pricing, private file uploads with server-side byte verification and quarantine,
-the published-only storefront and a server-computed cart quote - on top of M1's built-in accounts,
-server-side sessions and tenant-scoped store management. See [routes.md](./routes.md) for what exists
-today versus the M1-M5 contract, `docs/M2_DESIGN.md` §3 and §7 for the normative contract of the M2
-routes and ADR-0012 for the storage port.
+Fastify 5 REST API and webhook ingress for VeilCommerce. **Milestones M0-M4 done, M5 not started**:
+the catalogue (products with exact integer pricing, private file uploads with server-side byte
+verification and quarantine, the published-only storefront and a server-computed cart quote, M2);
+checkout against a `PaymentAdapter`, server-side pricing, signed webhook ingress and worker
+reconciliation (M3); entitlement minting, signed downloads, transactional email and merchant
+exception/refund routes (M4) - on top of M1's built-in accounts, server-side sessions and
+tenant-scoped store management. See [routes.md](./routes.md) for what exists today versus the
+M1-M5 contract, and `docs/M2_DESIGN.md`/`docs/M3_DESIGN.md`/`docs/M4_DESIGN.md` for each
+milestone's normative contract (ADR-0012 for the storage port).
 
 ## Where it runs
 
