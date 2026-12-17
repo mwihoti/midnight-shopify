@@ -33,19 +33,19 @@ export const MILESTONES: readonly Milestone[] = [
     id: 'M2',
     name: 'Product & storefront',
     summary: 'Product CRUD, private file upload, product pages, cart, exact pricing.',
-    status: 'in-progress',
+    status: 'done',
   },
   {
     id: 'M3',
     name: 'Checkout',
     summary: 'Payment adapter interface, labelled fake adapter, USDC sandbox, signed webhooks.',
-    status: 'planned',
+    status: 'done',
   },
   {
     id: 'M4',
     name: 'Delivery & operations',
     summary: 'Entitlements, outbox worker, magic links, signed downloads, order dashboard.',
-    status: 'planned',
+    status: 'done',
   },
   {
     id: 'M5',
@@ -70,14 +70,15 @@ export const MILESTONES: readonly Milestone[] = [
 export function currentMilestone(): Milestone {
   const current = MILESTONES.find((m) => m.status === 'in-progress');
   if (current !== undefined) return current;
-  // Every milestone shipped: name the last done one rather than inventing a status.
+  // No milestone is actively in progress right now: name the last done one rather than
+  // inventing a status (true both mid-build, between milestones, and once everything ships).
   const done = MILESTONES.filter((m) => m.status === 'done');
   const last = done[done.length - 1];
   if (last === undefined) throw new Error('No milestone is done or in progress');
   return last;
 }
 
-/** Badge copy for the landing roadmap: `M2 in progress`, or `M6 complete` once everything is done. */
+/** Badge copy for the landing roadmap: `M4 complete`, or `M5 in progress` once it starts. */
 export function currentMilestoneLabel(): string {
   const current = currentMilestone();
   return `${current.id} ${current.status === 'in-progress' ? 'in progress' : 'complete'}`;

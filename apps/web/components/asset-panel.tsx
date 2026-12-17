@@ -43,9 +43,10 @@ export interface AssetPanelProps {
  * The files attached to one product (M2 design §3, §8.1).
  *
  * Every row is metadata only: the merchant's own file name, the declared type, the size the SERVER
- * measured and the verification state. There is deliberately **no download affordance anywhere** —
- * M2 ships no code path that returns asset bytes or an address for them, for a merchant or for a
- * buyer; signed downloads arrive in M4 behind the entitlement check (ADR-0012 decision 6).
+ * measured and the verification state. There is deliberately **no download affordance here** — M2
+ * shipped no code path that returns asset bytes or an address for them, for a merchant or for a
+ * buyer, and this merchant-facing file panel still doesn't add one. Downloads are gated behind a
+ * paid entitlement and a single-use token instead (M4, `/downloads/[token]`, ADR-0012 decision 6).
  *
  * A new upload always creates a new version: a `verified` version is immutable and can only be
  * superseded, never replaced, because a sold file must keep resolving.

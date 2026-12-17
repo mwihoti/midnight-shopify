@@ -12,15 +12,17 @@ test.describe('landing', () => {
   test('the roadmap reports the real milestone statuses', async ({ page }) => {
     // Asserted against the roadmap cards, which render `lib/milestones.ts`, rather than against the
     // hard-coded badge next to the heading: the badge is copy in `app/page.tsx` and the cards are
-    // the data. M1 is done and M2 is in progress since the M2 catalogue landed.
+    // the data. M0 through M4 are done; M5 (Midnight privacy) has not started yet.
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 2, name: 'Build status' })).toBeVisible();
     const roadmap = page.locator('section[aria-labelledby="roadmap"] li');
     await expect(roadmap).toHaveCount(7);
     await expect(roadmap.filter({ hasText: 'Foundation & spikes' })).toContainText('done');
     await expect(roadmap.filter({ hasText: 'Multi-tenancy' })).toContainText('done');
-    await expect(roadmap.filter({ hasText: 'Product & storefront' })).toContainText('in progress');
-    await expect(roadmap.filter({ hasText: 'Checkout' })).toContainText('planned');
+    await expect(roadmap.filter({ hasText: 'Product & storefront' })).toContainText('done');
+    await expect(roadmap.filter({ hasText: 'Checkout' })).toContainText('done');
+    await expect(roadmap.filter({ hasText: 'Delivery & operations' })).toContainText('done');
+    await expect(roadmap.filter({ hasText: 'Midnight privacy' })).toContainText('planned');
   });
 
   test('states the trust boundary (payments settle with the provider)', async ({ page }) => {
@@ -81,10 +83,12 @@ test.describe('auth pages (M1)', () => {
 });
 
 test.describe('M1 placeholders', () => {
-  // Only /admin stays a placeholder after M1, and it points at M4: M1 adds no admin role.
+  // /admin is still a placeholder after M0-M4: none of them add an admin role, and M4 shipped
+  // delivery/operations without building the platform support view the plan never pinned to a
+  // specific milestone row, so it now points at M6 (pilot hardening) rather than M4.
   test('/admin is an honest placeholder', async ({ page }) => {
     await page.goto('/admin');
-    await expect(page.getByText(/arrives in M4 \(delivery & operations milestone\)/)).toBeVisible();
+    await expect(page.getByText(/arrives in M6 \(pilot hardening milestone\)/)).toBeVisible();
     await expect(page.locator('form')).toHaveCount(0);
   });
 });
