@@ -40,7 +40,7 @@
     "@veilcommerce/storage": "workspace:*",
     "dotenv": "18.0.10",
     "drizzle-orm": "0.45.4",
-    "fastify": "5.12.8",
+    "fastify": "5.12.9",
     "fastify-type-provider-zod": "7.0.0",
     "ioredis": "6.1.1",
     "pino": "10.4.0",
