@@ -21,3 +21,5 @@ docs/BUILD_MVP_PLAN.md
 apps/web/next-env.d.ts
 # Published by apps/web/scripts/hushh-sync.mjs (gitignored): Vite-built Hushh island + Compact zk assets.
 apps/web/public/hushh
+# Published by apps/web/scripts/credential-island-sync.mjs (gitignored): Vite-built credential island + zk assets.
+apps/web/public/credentials
