@@ -3,3 +3,7 @@
 public/hushh/
 .vercel
 .env*
+
+# Published by scripts/credential-island-sync.mjs (predev/prebuild): the buyer privacy-credential island
+# (credential-panel.js + WASM) and the purchase-entitlement proving keys. Regenerable.
+public/credentials/

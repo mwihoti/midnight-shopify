@@ -24,6 +24,8 @@ export default tseslint.config(
       'packages/payments-hushh/src/managed/**',
       // Vite-built Hushh island + zk assets published by apps/web/scripts/hushh-sync.mjs (gitignored).
       'apps/web/public/hushh/**',
+      // Buyer credential island + zk assets published by apps/web/scripts/credential-island-sync.mjs (gitignored).
+      'apps/web/public/credentials/**',
     ],
   },
   js.configs.recommended,
