@@ -23,54 +23,73 @@ export type PrivacyCredentialRow = typeof privacyCredentials.$inferSelect;
 export type PrivacyCredentialStatus = PrivacyCredentialRow['status'];
 
 /**
- * Create the one credential row an entitlement may ever have, with the buyer-supplied commitment
- * already attached - `onConflictDoNothing` on `privacy_credentials_entitlement_id_unique` is the
- * actual idempotency guarantee (docs/M5_DESIGN.md §2): calling this twice for the same entitlement
- * (a retried claim request) creates nothing extra and the FIRST commitment wins, exactly the
- * pattern `entitlementsRepository.createForOrder` already uses for order-item idempotency.
+ * Create the one credential row an entitlement may ever have. `onConflictDoNothing` on
+ * `privacy_credentials_entitlement_id_unique` is the idempotency guarantee: a retried claim creates
+ * nothing and the FIRST commitment and holder key win (`claimForEntitlement` reports the conflict).
  */
 async function createForEntitlement(
   scope: ServiceScope,
   storeId: string,
   entitlementId: string,
-  commitment: string,
-): Promise<PrivacyCredentialRow> {
-  await scope.tx
+  claim: ClaimInput,
+): Promise<{ row: PrivacyCredentialRow; created: boolean }> {
+  const inserted = await scope.tx
     .insert(privacyCredentials)
-    .values({ storeId, entitlementId, commitment })
-    .onConflictDoNothing();
+    .values({
+      storeId,
+      entitlementId,
+      commitment: claim.commitment,
+      holderPublicKey: claim.holderPublicKey,
+    })
+    .onConflictDoNothing()
+    .returning({ id: privacyCredentials.id });
   const row = await getByEntitlementId(scope, storeId, entitlementId);
   if (!row) {
     throw new Error(
       `privacyCredentials: row for entitlement ${entitlementId} vanished immediately after insert`,
     );
   }
-  return row;
+  return { row, created: inserted.length > 0 };
+}
+
+export interface ClaimInput {
+  readonly commitment: string;
+  readonly holderPublicKey: string;
+}
+
+export interface ClaimResult {
+  readonly row: PrivacyCredentialRow;
+  /** False when an earlier claim already created the row. */
+  readonly created: boolean;
+  /** True when the earlier claim used a different commitment or holder key. */
+  readonly conflict: boolean;
 }
 
 /**
- * The buyer-facing claim entry point (docs/M5_DESIGN.md §5): creates the credential row (or finds
- * the one an earlier, retried claim already created - `createForEntitlement`'s own idempotency)
- * and enqueues the `issue_credential` outbox job in the SAME transaction, so a row never exists
- * without a matching hand-off to the worker, the exact pairing `fulfillmentRepository.fulfillOrder`
- * already relies on for entitlements + delivery. Safe to call more than once for the same
- * entitlement: both inserts are `onConflictDoNothing` on their own unique constraint.
+ * The buyer-facing claim entry point (docs/M5_DESIGN.md §5): creates the credential row and enqueues
+ * the `issue_credential` outbox job in the SAME transaction, and only when this call created the row,
+ * so a row never exists without a matching hand-off to the worker. A repeated claim with the same
+ * commitment and holder key returns the existing row; any other repeat reports `conflict`.
  */
 async function claimForEntitlement(
   scope: ServiceScope,
   storeId: string,
   entitlementId: string,
-  commitment: string,
-): Promise<PrivacyCredentialRow> {
-  const row = await createForEntitlement(scope, storeId, entitlementId, commitment);
-  await outboxRepository.enqueue(scope, {
-    storeId,
-    eventId: row.id,
-    type: 'issue_credential',
-    dedupeKey: `issue_credential/${row.id}`,
-    payload: { type: 'issue_credential', storeId, credentialId: row.id, entitlementId },
-  });
-  return row;
+  claim: ClaimInput,
+): Promise<ClaimResult> {
+  const { row, created } = await createForEntitlement(scope, storeId, entitlementId, claim);
+  const conflict =
+    row.commitment !== claim.commitment || row.holderPublicKey !== claim.holderPublicKey;
+  if (created) {
+    await outboxRepository.enqueue(scope, {
+      storeId,
+      eventId: row.id,
+      type: 'issue_credential',
+      dedupeKey: `issue_credential/${row.id}`,
+      payload: { type: 'issue_credential', storeId, credentialId: row.id, entitlementId },
+    });
+  }
+  return { row, created, conflict };
 }
 
 async function getById(

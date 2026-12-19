@@ -6,6 +6,7 @@
  */
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   check,
   foreignKey,
   index,
@@ -18,7 +19,11 @@ import {
 
 import { createdAt, timestamptz, updatedAt, uuidPrimaryKey } from './columns.js';
 import { orderItems } from './commerce.js';
-import { credentialStatusEnum, entitlementStateEnum } from './enums.js';
+import {
+  credentialChallengeStatusEnum,
+  credentialStatusEnum,
+  entitlementStateEnum,
+} from './enums.js';
 import { stores } from './stores.js';
 
 export const entitlements = pgTable(
@@ -105,6 +110,11 @@ export const privacyCredentials = pgTable(
      * lives only in the buyer's wallet / private state - it is NEVER stored by the platform.
      */
     commitment: text('commitment'),
+    /**
+     * Holder binding (M5 design §1 deviation): the ed25519 public key the buyer's device derived from
+     * its holder secret. Only the public half is stored; later holder-signed requests check against it.
+     */
+    holderPublicKey: text('holder_public_key'),
     /** Deployed purchase-entitlement contract address (test networks only in MVP). */
     contractAddress: text('contract_address'),
     /** Midnight network id the credential lives on, e.g. undeployed/preprod. Never mainnet. */
@@ -127,12 +137,55 @@ export const privacyCredentials = pgTable(
       foreignColumns: [entitlements.id, entitlements.storeId],
     }).onDelete('restrict'),
     unique('privacy_credentials_entitlement_id_unique').on(t.entitlementId),
+    unique('privacy_credentials_id_store_id_unique').on(t.id, t.storeId),
     unique('privacy_credentials_commitment_unique').on(t.contractAddress, t.commitment),
     index('privacy_credentials_store_id_status_idx').on(t.storeId, t.status),
     check('privacy_credentials_attempts_nonnegative_check', sql`${t.attempts} >= 0`),
     check(
+      'privacy_credentials_holder_public_key_hex_check',
+      sql`${t.holderPublicKey} IS NULL OR ${t.holderPublicKey} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
       'privacy_credentials_no_mainnet_check',
       sql`${t.networkId} IS NULL OR ${t.networkId} NOT LIKE '%mainnet%'`,
     ),
+  ],
+);
+
+/**
+ * A verifier-issued challenge for one active credential (plan section 7 "claim/prove/revoke"). The
+ * challenge is random and public; `proof_record` is `proofRecord(challenge, scope, entitlementId)`
+ * from the contract, the value `proveEntitlement` writes to the public `fulfilled` set. Verification
+ * is that membership check through the indexer, never a trust in the buyer's client.
+ */
+export const credentialChallenges = pgTable(
+  'credential_challenges',
+  {
+    id: uuidPrimaryKey(),
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'restrict' }),
+    entitlementId: uuid('entitlement_id').notNull(),
+    credentialId: uuid('credential_id').notNull(),
+    challenge: text('challenge').notNull(),
+    epoch: bigint('epoch', { mode: 'number' }).notNull().default(1),
+    deadline: timestamptz('deadline').notNull(),
+    proofRecord: text('proof_record').notNull(),
+    status: credentialChallengeStatusEnum('status').notNull().default('issued'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    verifiedAt: timestamptz('verified_at'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'credential_challenges_credential_store_fk',
+      columns: [t.credentialId, t.storeId],
+      foreignColumns: [privacyCredentials.id, privacyCredentials.storeId],
+    }).onDelete('restrict'),
+    unique('credential_challenges_challenge_unique').on(t.challenge),
+    index('credential_challenges_credential_id_status_idx').on(t.credentialId, t.status),
+    check('credential_challenges_challenge_hex_check', sql`${t.challenge} ~ '^[0-9a-f]{64}$'`),
+    check('credential_challenges_proof_record_hex_check', sql`${t.proofRecord} ~ '^[0-9a-f]{64}$'`),
+    check('credential_challenges_epoch_positive_check', sql`${t.epoch} > 0`),
   ],
 );

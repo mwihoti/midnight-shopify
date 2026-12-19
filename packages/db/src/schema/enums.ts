@@ -68,4 +68,9 @@ export const auditActorTypeEnum = pgEnum('audit_actor_type', AUDIT_ACTOR_TYPES);
 export const orderStatusEnum = pgEnum('order_status', ORDER_STATES);
 export const paymentStatusEnum = pgEnum('payment_status', PAYMENT_STATES);
 export const credentialStatusEnum = pgEnum('credential_status', CREDENTIAL_STATES);
+export const credentialChallengeStatusEnum = pgEnum('credential_challenge_status', [
+  'issued',
+  'verified',
+  'expired',
+]);
 export const refundStatusEnum = pgEnum('refund_status', REFUND_STATES);

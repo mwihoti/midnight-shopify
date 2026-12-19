@@ -64,6 +64,20 @@
       "when": 1797424399204,
       "tag": "0008_payment_accounts_active_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797608223067,
+      "tag": "0009_credential_challenges_holder_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797608227759,
+      "tag": "0010_rls_credential_challenges",
+      "breakpoints": true
     }
   ]
 }
