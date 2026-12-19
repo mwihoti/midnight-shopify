@@ -169,6 +169,8 @@ export interface CheckoutResultDto {
   paymentAttempt: PaymentAttemptDto;
   /** Present once the order is `fulfilled` (M4); a fresh token is minted on every call that asks. */
   downloads: DownloadLinkDto[];
+  /** Active digital entitlements the buyer may claim a privacy credential for (M5). */
+  entitlements: { id: string }[];
 }
 
 /**
@@ -186,6 +188,36 @@ export interface PrivacyCredentialDto {
   /** The commitment the server stored for this entitlement (first-submitted wins). */
   commitment: string;
   createdAt: string;
+}
+
+/** Buyer-facing credential state for one active entitlement; the scope is what the island commits to. */
+export interface CredentialDescriptorDto {
+  entitlementId: string;
+  scopeHex: string;
+  networkId: string | null;
+  contractAddress: string | null;
+  claimed: boolean;
+  credentialStatus: string | null;
+}
+
+export interface CredentialChallengeDto {
+  challengeId: string;
+  challenge: string;
+  epoch: string;
+  deadline: number;
+  deadlineAt: string;
+  scopeHex: string;
+  entitlementIdHex: string;
+  proofRecordHex: string;
+  contractAddress: string;
+  networkId: string;
+}
+
+export interface CredentialChallengeStatusDto {
+  challengeId: string;
+  status: 'issued' | 'verified' | 'expired';
+  deadline: number;
+  verifiedAt: string | null;
 }
 
 /** Merchant dashboard projection: adds nothing secret, but does add the `storeId` the buyer never sees. */
