@@ -148,6 +148,10 @@ export type {
   MintedDownloadToken,
 } from './repositories/download-tokens.js';
 export { privacyCredentialsRepository } from './repositories/privacy-credentials.js';
+export {
+  type CredentialChallengeRow,
+  credentialChallengesRepository,
+} from './repositories/credential-challenges.js';
 export type {
   MarkActiveInput,
   MarkRevokedInput,
