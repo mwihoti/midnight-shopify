@@ -586,6 +586,10 @@ export const apiEnvSchema = z
     R2_REGION: optionalString.pipe(r2Region.default(DEFAULT_R2_REGION)),
 
     MIDNIGHT_NETWORK_ID: midnightNetworkIdSchema.default('undeployed'),
+    /** Credential routes read the deployed purchase-entitlement contract and its indexer (M5). */
+    MIDNIGHT_CONTRACT_ADDRESS: optionalString,
+    MIDNIGHT_INDEXER_URL: httpUrl.optional(),
+    MIDNIGHT_INDEXER_WS_URL: wsUrl.optional(),
     HUSHH_NETWORK: hushhNetworkSchema.default('undeployed'),
     /**
      * The `hushh` payment adapter's chain access (M3 wiring, ADR-0009 follow-up). Same defaults
