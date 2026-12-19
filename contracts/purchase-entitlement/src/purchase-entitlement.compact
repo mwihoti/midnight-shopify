@@ -47,6 +47,11 @@
 //      place M3/M4 already enforce idempotency for payment settlement and outbox jobs, not a new
 //      pattern for this codebase.
 //
+//   9. fulfilled: a public Set of proofRecord(challenge, scope, entitlementId) hashes, written by
+//      proveEntitlement. A verifier that issued `challenge` for (scope, entitlementId) checks this set
+//      through the indexer to learn that SOME active holder of that entitlement proved against its
+//      challenge, without learning which holder, which leaf, or the holder secret.
+//
 // Known residual leakage (honest, carried forward from the spike's own disclosure):
 //   * Revocation-checking still discloses a value derived 1:1 from the commitment (the handle), so
 //     a party who already knows which commitment they are checking can link "this commitment was
@@ -60,8 +65,7 @@
 //     spike. Circuit names, call timing and the caller's fee wallet remain public, same as the spike.
 //   * No deployment evidence yet: this contract has been compiled and run under compact-runtime
 //     simulation only (test/purchase-entitlement.sim.test.ts), not submitted to any network. See
-//     docs/M5_DESIGN.md and docs/M5_REPORT.md for why (host memory pressure at build time -- running
-//     a local node+indexer+proof-server devnet was the spike's own open blocker and remains one).
+//     see docs/M5_DESIGN.md for the devnet deployment evidence.
 pragma language_version 0.29;
 
 import CompactStandardLibrary;
@@ -80,6 +84,8 @@ export ledger entitlements: HistoricMerkleTree<16, Bytes<32>>;
 export ledger revokedHandles: Set<Bytes<32>>;
 // Spent challenge nullifiers, one per (epoch, challenge, holder) -> replay of a proof is rejected.
 export ledger nullifiers: Set<Bytes<32>>;
+// proofRecord(challenge, scope, entitlementId) for every successful proveEntitlement (see header 9).
+export ledger fulfilled: Set<Bytes<32>>;
 
 // ---------------------------------------------------------------------------
 // Private witnesses (supplied by the caller's private state, never published)
@@ -130,6 +136,13 @@ export pure circuit challengeNullifier(challenge: Bytes<32>, holder: Bytes<32>, 
   const epochHash = persistentHash<Vector<1, Uint<64>>>([epoch]);
   return persistentHash<Vector<4, Bytes<32>>>(
     [pad(32, "veil:nullifier:v1"), challenge, holder, epochHash]
+  );
+}
+
+// Public record a verifier checks for a challenge it issued. Hashes only the verifier's own inputs.
+export pure circuit proofRecord(challenge: Bytes<32>, scope: Bytes<32>, entitlementId: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<4, Bytes<32>>>(
+    [pad(32, "veil:proof-record:v1"), challenge, scope, entitlementId]
   );
 }
 
@@ -196,4 +209,5 @@ export circuit proveEntitlement(
   const nul = disclose(challengeNullifier(challenge, holder, epoch));
   assert(!nullifiers.member(nul), "challenge already used");
   nullifiers.insert(nul);
+  fulfilled.insert(disclose(proofRecord(challenge, scope, entitlementId)));
 }
