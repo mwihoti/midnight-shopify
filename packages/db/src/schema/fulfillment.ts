@@ -6,6 +6,7 @@
  */
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   check,
   foreignKey,
   index,
@@ -18,7 +19,11 @@ import {
 
 import { createdAt, timestamptz, updatedAt, uuidPrimaryKey } from './columns.js';
 import { orderItems } from './commerce.js';
-import { credentialStatusEnum, entitlementStateEnum } from './enums.js';
+import {
+  credentialChallengeStatusEnum,
+  credentialStatusEnum,
+  entitlementStateEnum,
+} from './enums.js';
 import { stores } from './stores.js';
 
 export const entitlements = pgTable(
