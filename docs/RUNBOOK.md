@@ -730,3 +730,73 @@ object** and leaves a `quarantined` row carrying a machine-readable reason, whic
 in plain language; only a `verified` asset can be published. There is **no malware scanning** in the
 MVP (M6). A signature-correct PDF carrying a malicious payload is accepted and stored, and from M4
 would be delivered to buyers — that is a known, recorded consequence of ADR-0012, not an oversight.
+
+## 13. Privacy credentials (M5): how to test locally
+
+Everything below runs on your own machine. Nothing here touches a public Midnight network, and the
+devnet uses the public genesis seed, which must never be used for real funds.
+
+### 13.1 What runs where
+
+| Check                                              | Needs                                                  | Command                                                                                                                              |
+| -------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Unit, component and API tests                      | nothing extra (API integration tests use local Postgres, §4) | `pnpm turbo run test --filter='!./contracts/*' --filter='!@veilcommerce/payments-hushh'`                                             |
+| Contract simulation tests                          | Compact CLI 0.37.0 (`pnpm contracts:compile`)          | `pnpm contracts:test`                                                                                                                 |
+| Full ZK compile (proving keys)                     | Compact CLI                                            | `node contracts/purchase-entitlement/scripts/compile.mjs`                                                                            |
+| Local devnet (node, indexer, proof server)         | Docker, about 2 GB RAM free                            | `pnpm --filter @veilcommerce/contracts-purchase-entitlement run env:up` (stop: `env:down`)                                            |
+| Chain integration (real devnet)                    | devnet from above                                      | `MIDNIGHT_INTEGRATION=1 pnpm --filter @veilcommerce/midnight exec vitest run src/chain/chain.integration.test.ts`                    |
+| Contract regression on devnet                      | devnet from above                                      | `pnpm --filter @veilcommerce/contracts-purchase-entitlement run e2e:onchain`                                                          |
+| Deploy to the devnet and write the manifest        | devnet, env vars below                                 | `MIDNIGHT_NETWORK_ID=undeployed MIDNIGHT_ISSUER_SECRET_HEX=<64 hex> MIDNIGHT_PRIVATE_STATE_PASSWORD=<16+ chars> pnpm --filter @veilcommerce/midnight run deploy:purchase-entitlement` |
+| Browser e2e (credential panel is route-stubbed)    | Playwright Chromium                                    | `pnpm --filter @veilcommerce/web exec playwright install chromium` then `pnpm --filter @veilcommerce/web run e2e`                    |
+| Manual check in a browser                          | `pnpm dev`                                             | open `/dev/credential-panel`, then a published order at `/s/<slug>/orders/<orderId>`                                                  |
+
+### 13.2 Devnet lifecycle
+
+1. `pnpm --filter @veilcommerce/contracts-purchase-entitlement run env:up` (waits for health).
+2. Deploy with the command in §13.1. It rewrites `docs/deployments/purchase-entitlement.undeployed.json`.
+   Commit the manifest only after the contract source is committed, or it will say `sourceDirty`.
+3. Run the chain integration test (§13.1).
+4. `pnpm --filter @veilcommerce/contracts-purchase-entitlement run env:down`.
+
+**Reset the devnet when a run fails for money reasons.** The genesis wallet's DUST is spent by every
+run, and once it is exhausted you see `Wallet.InsufficientFunds: … declined the remaining … dust
+coin(s)`. Fix it with a clean volume:
+`docker compose -f contracts/purchase-entitlement/compose.midnight.yml --profile network down -v`,
+then `env:up` again.
+
+**Private-state store and password.** The deploy and the chain tests keep private state in a local
+LevelDB store under `packages/midnight/midnight-level-db` (gitignored). It is locked to the password
+it was created with. If you see `The password does not match this store`, delete that directory after
+a devnet reset. Never reuse it with another network.
+
+### 13.3 Proving keys and the ZK manifest
+
+`compiler/contract-manifest.json` must certify every file in `keys/`. A compile with `--skip-zk`
+rewrites the manifest without the keys, and the ZK provider then refuses them with
+`ZkArtifactIntegrityError`. `compile.mjs` now upgrades `--skip-zk` to a full compile when `keys/`
+exists, so `pnpm contracts:test` keeps working. If you see the error anyway, run
+`node contracts/purchase-entitlement/scripts/compile.mjs` once to regenerate the keys and the manifest.
+
+### 13.4 The buyer flow (what the browser does)
+
+- The island (`packages/midnight-credentials`, published to `apps/web/public/credentials/` by
+  `credentials:sync`, which runs in `predev` and `prebuild`) creates a holder secret and salt, stored
+  in the browser's localStorage under `veilcommerce:credential:v1:<entitlementId>`. Clearing site data
+  loses the credential.
+- `POST …/credential-claim` binds the commitment and an ed25519 holder key. The first valid claim wins;
+  a different claim later gets 409. Read `docs/THREAT_MODEL.md` T11 before testing the claim flow with
+  real data.
+- `POST …/credential-challenges` issues a challenge with a 15-minute deadline. The buyer proves with a
+  Lace DApp connector, which is **not verified** (no wallet in CI or on this machine). Until that is done,
+  `prove` is exercised only by the Node path (`chain.integration.test.ts`, `e2e:onchain`).
+- `GET …/credential-challenges/:id` reports `verified` only after the indexer shows the proof record on
+  chain. An indexer outage returns 503 and leaves the challenge `issued`, so the status is never wrong in
+  either direction.
+
+### 13.5 Known limits you should expect
+
+- Preview and mainnet are not deployed. Setting `MIDNIGHT_NETWORK_ID=mainnet` is refused by design (T8).
+- The Node version used for every M5 check was 26.x. `classic-level` (needed by the issuer's private
+  state) builds from source there; if `pnpm install` cannot find a prebuilt binary, run
+  `pnpm rebuild classic-level`.
+- The browser test cannot reach a wallet, so the DApp-connector proof path has no automated coverage.
