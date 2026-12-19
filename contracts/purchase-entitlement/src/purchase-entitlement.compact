@@ -84,6 +84,8 @@ export ledger entitlements: HistoricMerkleTree<16, Bytes<32>>;
 export ledger revokedHandles: Set<Bytes<32>>;
 // Spent challenge nullifiers, one per (epoch, challenge, holder) -> replay of a proof is rejected.
 export ledger nullifiers: Set<Bytes<32>>;
+// proofRecord(challenge, scope, entitlementId) for every successful proveEntitlement (see header 9).
+export ledger fulfilled: Set<Bytes<32>>;
 
 // ---------------------------------------------------------------------------
 // Private witnesses (supplied by the caller's private state, never published)
@@ -134,6 +136,13 @@ export pure circuit challengeNullifier(challenge: Bytes<32>, holder: Bytes<32>, 
   const epochHash = persistentHash<Vector<1, Uint<64>>>([epoch]);
   return persistentHash<Vector<4, Bytes<32>>>(
     [pad(32, "veil:nullifier:v1"), challenge, holder, epochHash]
+  );
+}
+
+// Public record a verifier checks for a challenge it issued. Hashes only the verifier's own inputs.
+export pure circuit proofRecord(challenge: Bytes<32>, scope: Bytes<32>, entitlementId: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<4, Bytes<32>>>(
+    [pad(32, "veil:proof-record:v1"), challenge, scope, entitlementId]
   );
 }
 
@@ -200,4 +209,5 @@ export circuit proveEntitlement(
   const nul = disclose(challengeNullifier(challenge, holder, epoch));
   assert(!nullifiers.member(nul), "challenge already used");
   nullifiers.insert(nul);
+  fulfilled.insert(disclose(proofRecord(challenge, scope, entitlementId)));
 }
