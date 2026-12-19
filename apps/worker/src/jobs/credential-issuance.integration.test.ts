@@ -111,6 +111,7 @@ if (!available && required) {
 }
 
 /** `apps/api/src/plugins/session.ts`'s `SESSION_COOKIE`; not re-exported from `@veilcommerce/api/server`. */
+const HOLDER_PUBLIC_KEY = 'ab'.repeat(32);
 const SESSION_COOKIE = 'vc_session';
 
 const ORIGIN = 'http://localhost:3000';
@@ -275,13 +276,11 @@ describe.skipIf(!available)(
     }> {
       const entitlementId = await seedEntitlement();
       const commitment = commitmentHex(`${suffix}-${entitlementId}`);
-      const row = await withServiceScope(handle, (scope) =>
-        privacyCredentialsRepository.createForEntitlement(
-          scope,
-          storeId,
-          entitlementId,
+      const { row } = await withServiceScope(handle, (scope) =>
+        privacyCredentialsRepository.createForEntitlement(scope, storeId, entitlementId, {
           commitment,
-        ),
+          holderPublicKey: HOLDER_PUBLIC_KEY,
+        }),
       );
       return { credentialId: row.id, entitlementId, commitment };
     }
