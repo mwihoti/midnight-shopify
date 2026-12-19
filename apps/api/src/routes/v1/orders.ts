@@ -96,6 +96,7 @@ export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
         const attempt = attempts[attempts.length - 1];
         if (!attempt) throw new Error('orders: order has no payment attempt');
         const downloads: DownloadLinkDto[] = [];
+        const entitlementIds: string[] = [];
         if (order.status === 'fulfilled') {
           const orderItems = await ordersRepository.getItemsForOrder(scope, order.id, store.id);
           const entitlements = await entitlementsRepository.listByOrderItemIds(
