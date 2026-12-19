@@ -1,0 +1,50 @@
+{
+  "name": "@veilcommerce/midnight-credentials",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Buyer-side Midnight credential panel (M5): claim, prove and verify a purchase-entitlement credential in the browser. Isolated Midnight.js 6 browser island.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "exports": {
+    "./island": {
+      "types": "./src/island/index.ts",
+      "default": "./src/island/index.ts"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "build:island": "vite build --config vite.island.config.ts",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@midnightntwrk/compact-runtime": "0.22.0",
+    "@midnightntwrk/dapp-connector-api": "4.1.0",
+    "@midnightntwrk/ledger-v9": "1.0.2",
+    "@midnightntwrk/midnight-js-contracts": "6.0.0",
+    "@midnightntwrk/midnight-js-dapp-connector-proof-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-fetch-zk-config-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-http-client-proof-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-indexer-public-data-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-protocol": "6.0.0",
+    "@midnightntwrk/midnight-js-types": "6.0.0",
+    "@veilcommerce/contracts-purchase-entitlement": "workspace:*",
+    "@veilcommerce/midnight": "workspace:*",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "jsdom": "31.1.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vite-plugin-wasm": "3.6.0",
+    "vitest": "5.1.2"
+  }
+}
