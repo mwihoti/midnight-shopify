@@ -28,7 +28,9 @@ import { z } from 'zod';
 
 import { redactKeyRef } from './env.js';
 import { INTERNAL_TOKEN_HEADER, registerInternalAuth } from './internal-auth.js';
+import { ChainIssuerSigner } from './chain-issuer-signer.js';
 import { MidnightSimulationSigner } from './midnight-simulation-signer.js';
+import type { ChainSignerSettings } from './signer-mode.js';
 import { resolveIssuerSecretKey, UnsupportedSecretBackendError } from './secret-resolver.js';
 import { IssuerNotConfiguredError, NotConfiguredSigner, type IssuerSigner } from './signer.js';
 
@@ -46,6 +48,7 @@ async function resolveSigner(options: {
   networkId: string;
   contractAddress: string | null;
   redactedKeyRef: string;
+  chain: ChainSignerSettings | undefined;
 }): Promise<IssuerSigner> {
   if (options.issuerSecretRef === undefined) {
     return new NotConfiguredSigner({
@@ -56,6 +59,17 @@ async function resolveSigner(options: {
   }
   try {
     const issuerSecretKey = resolveIssuerSecretKey(options.issuerSecretRef);
+    if (options.chain !== undefined && options.contractAddress !== null) {
+      return await ChainIssuerSigner.connect({
+        networkId: options.networkId,
+        redactedKeyRef: options.redactedKeyRef,
+        endpoints: options.chain.endpoints,
+        contractAddress: options.contractAddress,
+        issuerSecretKey,
+        walletSeed: resolveIssuerSecretKey(options.chain.walletSeedRef),
+        privateStatePassword: options.chain.privateStatePassword,
+      });
+    }
     return await MidnightSimulationSigner.create(issuerSecretKey, {
       networkId: options.networkId,
       redactedKeyRef: options.redactedKeyRef,
@@ -82,6 +96,8 @@ export interface BuildIssuerOptions {
   issuerSecretRef?: string | undefined;
   /** ISSUER_INTERNAL_TOKEN. Undefined = issuer locked (503 on every protected route). */
   internalToken?: string | undefined;
+  /** Chain submission settings; undefined keeps the in-process simulation. */
+  chain?: ChainSignerSettings | undefined;
   /** Injected for tests; defaults to `NotConfiguredSigner`. */
   signer?: IssuerSigner | undefined;
 }
@@ -161,6 +177,7 @@ export async function buildIssuerApp(options: BuildIssuerOptions = {}): Promise<
       networkId,
       contractAddress: options.contractAddress ?? null,
       redactedKeyRef,
+      chain: options.chain,
     }));
 
   const app = Fastify({

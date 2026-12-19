@@ -144,12 +144,22 @@ const bindHost = z
   .regex(/^[A-Za-z0-9.:_-]+$/, 'must be an IP address or hostname')
   .default(DEFAULT_BIND_HOST);
 
+const blankToUndefined = (value: unknown): unknown =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
 export const issuerEnvSchema = z.object({
   ISSUER_SECRET_REF: issuerSecretRefSchema,
   /** Shared secret the API presents in `x-veilcommerce-internal-token`. Unset = issuer locked. */
   ISSUER_INTERNAL_TOKEN: optionalToken,
   /** Interface to bind. Loopback by default; anything else must sit behind a private network. */
   ISSUER_BIND_HOST: bindHost,
+  /** Reference to the fee-paying wallet seed. Chain mode only (see `resolveChainSettings`). */
+  MIDNIGHT_WALLET_SEED_REF: z.preprocess(blankToUndefined, issuerSecretRefSchema.optional()),
+  /** Encrypts the issuer's private state store. Required in chain mode. */
+  MIDNIGHT_PRIVATE_STATE_PASSWORD: z.preprocess(
+    blankToUndefined,
+    z.string().min(16).max(512).optional(),
+  ),
 });
 
 export type IssuerOnlyEnv = z.infer<typeof issuerEnvSchema>;

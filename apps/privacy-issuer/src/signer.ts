@@ -37,8 +37,10 @@
  * RECONCILE BY COMMITMENT BEFORE RESUBMITTING
  *   - A timeout between "transaction sent" and "confirmed" leaves the outcome unknown. Before any
  *     resubmission the caller MUST call `findByCommitment()`; only `absent` permits a new
- *     `issue()`. The contract rejects duplicate issuance as well, so a double-submit costs fees
- *     and leaks timing metadata but cannot mint a second credential.
+ *     `issue()`. The contract does not reject duplicate commitments (its `issue()` only appends to
+ *     the entitlements tree), so a double-submit would add a second leaf: the guard is this
+ *     reconcile step plus the unique constraint on `privacy_credentials`, not the contract.
+ *     `ChainIssuerSigner` and `MidnightSimulationSigner` both refuse a second `issue()` themselves.
  *
  * `NotConfiguredSigner` was the only implementation in M0. M5 (docs/M5_DESIGN.md) adds
  * `MidnightSimulationSigner` (`./midnight-simulation-signer.js`), which runs the real compiled
@@ -64,7 +66,7 @@ export interface IssuanceRequest {
   readonly credentialId: string;
   /** Opaque commitment supplied by the buyer's client; never an email, SKU or amount. */
   readonly commitment: string;
-  /** Unique per credential; the contract rejects duplicates. */
+  /** Unique per credential; duplicates are refused by the signer and the database, not the contract. */
   readonly issuanceId: string;
 }
 
