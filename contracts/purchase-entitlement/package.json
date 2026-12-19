@@ -16,6 +16,14 @@
     "./hello-world": {
       "types": "./src/hello-world.ts",
       "default": "./src/hello-world.ts"
+    },
+    "./pure": {
+      "types": "./src/pure.ts",
+      "default": "./src/pure.ts"
+    },
+    "./browser": {
+      "types": "./src/browser.ts",
+      "default": "./src/browser.ts"
     }
   },
   "files": [
