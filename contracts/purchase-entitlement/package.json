@@ -41,7 +41,8 @@
     "proof:up": "docker compose -f compose.midnight.yml up -d --wait proof-server",
     "proof:down": "docker compose -f compose.midnight.yml down",
     "env:up": "docker compose -f compose.midnight.yml --profile network up -d --wait",
-    "env:down": "docker compose -f compose.midnight.yml --profile network down"
+    "env:down": "docker compose -f compose.midnight.yml --profile network down",
+    "e2e:onchain": "tsx e2e/run-onchain.ts"
   },
   "dependencies": {
     "@midnight-ntwrk/compact-runtime": "0.22.0",
@@ -52,7 +53,9 @@
     "@midnightntwrk/midnight-js-types": "6.0.0"
   },
   "devDependencies": {
+    "@midnightntwrk/testkit-js": "6.0.0",
     "@types/node": "22.20.8",
+    "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   }
