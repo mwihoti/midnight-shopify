@@ -15,8 +15,6 @@ import {
 import {
   emptyPrivateState,
   type PurchaseEntitlementPrivateState as PS,
-  rememberCommitment,
-  rememberPath,
   witnesses,
 } from '../src/witnesses.js';
 import { assertNotInPublicState, collectPublicBytes } from './privacy.js';
@@ -59,10 +57,13 @@ const issuerState: PS = emptyPrivateState({ issuerSecretKey: ISSUER_SK });
 const attackerState: PS = emptyPrivateState({ issuerSecretKey: ATTACKER_SK });
 
 /** A holder private state wired to look up its own commitment's CURRENT path on every call. */
-function holderStateFor(holderSecret: Uint8Array, salt: Uint8Array, commitment: Uint8Array): PS {
-  const ps = emptyPrivateState({ holderSecret, entitlementSalt: salt });
-  rememberCommitment(ps, commitment);
-  return ps;
+function holderStateFor(
+  holderSecret: Uint8Array,
+  salt: Uint8Array,
+  scope: Uint8Array = SCOPE,
+  entitlementId: Uint8Array = ENTITLEMENT_ID,
+): PS {
+  return emptyPrivateState({ holderSecret, entitlementSalt: salt, scope, entitlementId });
 }
 
 type PESim = Sim<Contract<PS>, PS, Ledger>;
@@ -208,7 +209,7 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
     let holderState: PS;
     beforeEach(async () => {
       await sim.call('issue', COMMITMENT);
-      holderState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
+      holderState = holderStateFor(HOLDER_SECRET, SALT);
       sim.privateState = holderState; // the buyer now calls, with only holder secret + salt
     });
 
@@ -239,7 +240,7 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
         EPOCH_1,
         FUTURE_DEADLINE,
       );
-      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT);
       const { ledger: l } = await sim.call(
         'proveEntitlement',
         SCOPE,
@@ -260,7 +261,7 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
         EPOCH_1,
         FUTURE_DEADLINE,
       );
-      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT);
       await expectRejects(
         () =>
           sim.call(
@@ -284,7 +285,7 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
         EPOCH_1,
         FUTURE_DEADLINE,
       );
-      sim.privateState = holderStateFor(HOLDER_SECRET, SALT, COMMITMENT);
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT);
       const { ledger: l } = await sim.call(
         'proveEntitlement',
         SCOPE,
@@ -296,6 +297,28 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
       expect(l.nullifiers.size()).toBe(2n);
     });
 
+    it('records a verifier-checkable fulfilled entry for the challenge it answered, and no other', async () => {
+      sim.privateState = issuerState;
+      await sim.call('issue', COMMITMENT);
+      sim.privateState = holderStateFor(HOLDER_SECRET, SALT);
+      const { ledger: l } = await sim.call(
+        'proveEntitlement',
+        SCOPE,
+        ENTITLEMENT_ID,
+        CHALLENGE_1,
+        EPOCH_1,
+        FUTURE_DEADLINE,
+      );
+      const record = pureCircuits.proofRecord(CHALLENGE_1, SCOPE, ENTITLEMENT_ID);
+      expect(l.fulfilled.member(record)).toBe(true);
+      expect(l.fulfilled.member(pureCircuits.proofRecord(CHALLENGE_2, SCOPE, ENTITLEMENT_ID))).toBe(
+        false,
+      );
+      expect(
+        l.fulfilled.member(pureCircuits.proofRecord(CHALLENGE_1, OTHER_SCOPE, ENTITLEMENT_ID)),
+      ).toBe(false);
+    });
+
     it('rejects a stale proof (deadline already in the past)', async () => {
       await expectRejects(
         () =>
@@ -304,8 +327,16 @@ describe('purchase-entitlement (compact-runtime simulation)', () => {
       );
     });
 
-    it('fails for the wrong holder secret', async () => {
-      sim.privateState = holderStateFor(OTHER_HOLDER_SECRET, SALT, COMMITMENT);
+    it('fails for the wrong holder secret, even with the real path handed in explicitly', async () => {
+      const realPath = sim.ledger().entitlements.findPathForLeaf(COMMITMENT);
+      if (realPath === undefined) throw new Error('test setup: path missing');
+      sim.privateState = emptyPrivateState({
+        holderSecret: OTHER_HOLDER_SECRET,
+        entitlementSalt: SALT,
+        scope: SCOPE,
+        entitlementId: ENTITLEMENT_ID,
+        entitlementPath: realPath,
+      });
       await expectRejects(
         () =>
           sim.call(
