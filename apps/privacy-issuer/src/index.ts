@@ -1,9 +1,11 @@
 import { resolve } from 'node:path';
 
 import { redactServerEnv } from '@veilcommerce/config';
+import { endpointsFromEnv } from '@veilcommerce/midnight';
 import { config as loadDotenv } from 'dotenv';
 
 import { buildIssuerApp } from './app.js';
+import { resolveChainSettings } from './signer-mode.js';
 import { isLoopbackHost, loadIssuerEnv, redactKeyRef } from './env.js';
 
 loadDotenv({ path: resolve(import.meta.dirname, '../../../.env'), quiet: true });
@@ -19,6 +21,12 @@ async function main(): Promise<void> {
     contractAddress: env.MIDNIGHT_CONTRACT_ADDRESS ?? null,
     issuerSecretRef: env.ISSUER_SECRET_REF,
     internalToken: env.ISSUER_INTERNAL_TOKEN,
+    chain: resolveChainSettings({
+      contractAddress: env.MIDNIGHT_CONTRACT_ADDRESS,
+      walletSeedRef: env.MIDNIGHT_WALLET_SEED_REF,
+      privateStatePassword: env.MIDNIGHT_PRIVATE_STATE_PASSWORD,
+      endpoints: endpointsFromEnv(process.env),
+    }),
   });
 
   app.log.debug({ env: redactServerEnv(env) }, 'effective configuration');
