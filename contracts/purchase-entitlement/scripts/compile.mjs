@@ -107,8 +107,18 @@ for (const file of sources) {
   if (ifMissing && existsSync(join(outDir, 'contract', 'index.js')) && !needsKeys) {
     continue;
   }
+  // A --skip-zk compile rewrites compiler/contract-manifest.json without the keys/ entries, and the
+  // Midnight.js ZK provider then refuses the keys it finds on disk ("manifest does not certify this
+  // artifact"). When keys already exist, compile them too so the manifest keeps certifying them.
+  const keepKeys = skipZk && existsSync(join(outDir, 'keys'));
+  const effectiveSkipZk = skipZk && !keepKeys;
+  if (keepKeys) {
+    console.log(
+      `compile: ${name} has proving keys; compiling with keys so the manifest stays valid`,
+    );
+  }
   const cmdArgs = ['compile'];
-  if (skipZk) cmdArgs.push('--skip-zk');
+  if (effectiveSkipZk) cmdArgs.push('--skip-zk');
   cmdArgs.push(join(srcDir, file), outDir);
   const started = Date.now();
   const r = run('compact', cmdArgs);
@@ -122,7 +132,7 @@ for (const file of sources) {
   const out = (r.stdout + r.stderr).trim();
   if (out) process.stdout.write(out + '\n');
   console.log(
-    `compile: ${file} -> src/managed/${name} (${skipZk ? 'skip-zk' : 'with keys'}, ${ms} ms, toolchain ${toolchain})`,
+    `compile: ${file} -> src/managed/${name} (${effectiveSkipZk ? 'skip-zk' : 'with keys'},${ms} ms, toolchain ${toolchain})`,
   );
   compiled += 1;
 }
