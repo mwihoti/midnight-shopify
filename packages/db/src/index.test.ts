@@ -27,8 +27,8 @@ import { isAppError } from '@veilcommerce/shared';
 describe('@veilcommerce/db schema (no database required)', () => {
   const schemaTables = Object.values(schema).filter((v) => is(v, PgTable));
 
-  it('declares exactly the sixteen plan section 4 tables plus the two M1 account tables', () => {
-    expect(TABLE_NAMES).toHaveLength(18);
+  it('declares exactly the plan section 4 tables, the two M1 account tables and credential_challenges', () => {
+    expect(TABLE_NAMES).toHaveLength(19);
     expect(new Set(TABLE_NAMES).size).toBe(TABLE_NAMES.length);
     expect(schemaTables.map((t) => getTableName(t)).sort()).toEqual([...TABLE_NAMES].sort());
     expect(IDENTITY_TABLES).toEqual([
