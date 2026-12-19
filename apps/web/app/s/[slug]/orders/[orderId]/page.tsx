@@ -22,8 +22,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 
+import { CredentialPanel } from '@/components/CredentialPanel';
 import { apiCall } from '@/lib/api/server';
 import { cartPath } from '@/lib/cart/routes';
+import { digitalEntitlementIds } from '@/lib/credentials/entitlements';
 import { storePath } from '@/lib/site';
 import { parsePublicSlugParam } from '@/lib/stores/routes';
 
