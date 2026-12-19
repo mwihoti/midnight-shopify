@@ -207,8 +207,9 @@ Full-text documentation lives in `apps/api/routes.md`'s M5 section.
 
 Restating §1's deferrals as forward-looking next steps, not just a list of gaps:
 
-1. A funded Preview-network or devnet deployment, replacing `PurchaseEntitlementSimulation` with
-   a real `MidnightProviders`-backed signer that submits actual transactions.
+1. A funded Preview-network deployment. The local devnet part is done (2026-12-19): the real
+   `MidnightProviders`-backed signer, `PurchaseEntitlementIssuerChain`, passes the chain integration
+   test. Preview still needs a funded seed and a human to pass the faucet captcha.
 2. A dedicated Vite island (mirroring `packages/payments-hushh`) so `apps/web` can compute a real
    commitment client-side without bundling `@midnightntwrk/onchain-runtime-v4` into Next.js.
 3. `/account/credentials`, `/credentials/challenge`, `/credentials/verify` — the actual
@@ -216,5 +217,6 @@ Restating §1's deferrals as forward-looking next steps, not just a list of gaps
    binds it into `challengeNullifier`, and checks `proveEntitlement`'s result.
 4. A real secret-backend integration (KMS, Vault, or similar) so `ISSUER_SECRET_REF` schemes other
    than `local-dev://` resolve to something real.
-5. Holder binding on `credential-claim` once (2) exists — a server-issued challenge the buyer's
-   wallet must sign over, rather than accepting any syntactically valid commitment.
+5. Holder binding on `credential-claim`: the ed25519 signature check now exists (proof of possession
+   of the holder key). Still open: a server-issued challenge the holder signs over, and a
+   wallet-derived commitment. The claim is trust-on-first-claim until then (THREAT_MODEL T11).

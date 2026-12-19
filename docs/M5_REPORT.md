@@ -211,20 +211,34 @@ No other production correctness bug (as opposed to a tooling/typecheck/build-con
 found in the M5 contract, simulation, issuer, worker or API code during this milestone's
 implementation, review, integration-test-writing or full-repo verification passes.
 
+### 5.5 A local test run silently broke the proving keys (found 2026-12-19 on a fresh devnet)
+
+`contracts:test` runs `compile.mjs --skip-zk`, which regenerates `compiler/contract-manifest.json`
+without any `keys/` entries while the key files stay on disk. The Midnight.js ZK provider then
+refuses every key it finds (`ZkArtifactIntegrityError: ZK artifact manifest has no entry for
+"keys/rotateIssuer.verifier"`), so deploy and the chain integration test both failed. The earlier
+devnet runs passed only because they happened before a local `pnpm test` overwrote the manifest.
+Fix: `compile.mjs` now upgrades a `--skip-zk` request to a full compile when `keys/` already exists,
+so the manifest keeps certifying them. Fresh CI checkouts have no keys and keep the fast path. The
+regenerated manifest hashes to the value recorded in the deploy manifest (`87624317…`), and the
+chain integration test then passed 4/4.
+
 ## 6. Deployment state
 
 Unchanged from M4 in topology, and **not yet exercised against the live deployment**: every
 `*.vercel.app` host still times out at TCP connect from this network (the M1-M4 open item, now a
-fifth milestone old). M5's gate evidence in §3 rests entirely on local suites against a real
-Postgres and a real in-process Midnight contract simulation — not a real Midnight network.
+fifth milestone old). M5's gate evidence in §3 rests on local suites against a real Postgres, the in-process contract
+simulation, and (added 2026-12-19) a local `undeployed` devnet with the real node, indexer and proof
+server. Nothing has run on a public Midnight network yet.
 
-| Step                                                 | State                                                                                                 |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Local devnet or Preview-network deployment           | **NOT DONE** — host memory pressure (`docs/spikes/midnight-spike.md`); not reattempted this milestone |
-| Any transaction submitted to a real Midnight network | **NOT DONE** — `MidnightSimulationSigner` has never talked to a proof server, node or indexer         |
-| Migrations 0007/0008 applied to Neon                 | **NOT DONE** — carried forward from M3/M4, owner step, needs the direct endpoint (RUNBOOK §10.2)      |
-| M5 gate on the live deployment                       | **NOT DONE** — no live deployment reaches Fastify at all yet (carried forward)                        |
-| A real secret backend for `ISSUER_SECRET_REF`        | **NOT DONE** — owner/infra step; every scheme but `local-dev://` stays `not_configured`               |
+| Step                                                 | State                                                                                                                                                                                                                  |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local devnet deployment (`undeployed`)               | **DONE 2026-12-19** — fresh devnet; `docs/deployments/purchase-entitlement.undeployed.json` (contract `4d0c6d3e…a469`, deploy block 15); `MIDNIGHT_INTEGRATION=1` chain test 4/4 (deploy, issue, holder proof, revoke) |
+| Preview-network deployment                           | **NOT DONE** — the Preview faucet is behind a Cloudflare Turnstile captcha, so it needs a human; needs a funded `MIDNIGHT_WALLET_SEED`                                                                                 |
+| Any transaction submitted to a real Midnight network | **NOT DONE** — everything so far ran on the local devnet, nothing on Preview or any public network                                                                                                                     |
+| Migrations 0007/0008 applied to Neon                 | **NOT DONE** — carried forward from M3/M4, owner step, needs the direct endpoint (RUNBOOK §10.2)                                                                                                                       |
+| M5 gate on the live deployment                       | **NOT DONE** — no live deployment reaches Fastify at all yet (carried forward)                                                                                                                                         |
+| A real secret backend for `ISSUER_SECRET_REF`        | **NOT DONE** — owner/infra step; every scheme but `local-dev://` stays `not_configured`                                                                                                                                |
 
 ## 7. Open items for M6 (and for whichever milestone finishes M5's deferred scope)
 
@@ -245,15 +259,17 @@ Carried forward, still open (unchanged by M5, not in M5's scope):
 New from M5, this milestone's own deferred scope (`docs/M5_DESIGN.md` §7), restated as concrete
 next steps rather than a list of gaps:
 
-7. A funded Preview-network or devnet deployment, replacing `PurchaseEntitlementSimulation` with a
-   real `MidnightProviders`-backed signer.
+7. A Preview-network deployment (needs a funded seed; the faucet needs a human captcha). The devnet
+   path is done: `PurchaseEntitlementIssuerChain` is the real `MidnightProviders`-backed signer, and
+   the chain integration test passes against the local devnet.
 8. A dedicated Vite island (mirroring `packages/payments-hushh`) so `apps/web` can compute a real
    commitment client-side without bundling `@midnightntwrk/onchain-runtime-v4` into Next.js.
 9. `/account/credentials`, `/credentials/challenge`, `/credentials/verify` — the actual buyer
    claim/prove/revoke flow, including a verifier endpoint that issues a fresh challenge, binds it
    into `challengeNullifier`, and checks `proveEntitlement`'s result.
 10. A real secret-backend integration (KMS, Vault, or similar).
-11. Holder binding on `credential-claim` once (8) exists — a server-issued challenge the buyer's
-    wallet must sign over, rather than accepting any syntactically valid commitment hex.
+11. Holder binding on `credential-claim`: the ed25519 signature check is done (proof of possession),
+    but the claim is still trust-on-first-claim. Still open: a server-issued challenge the holder
+    signs over, and a wallet-derived commitment (see THREAT_MODEL T11).
 12. Alerting on repeated issuer signing failures (T7) — not built; currently only surfaces as a
     `markIssueFailed` row and a thrown error the outbox's own retry/dead-letter handling catches.

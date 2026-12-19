@@ -51,8 +51,8 @@ export const MILESTONES: readonly Milestone[] = [
     id: 'M5',
     name: 'Midnight privacy',
     summary:
-      'Issuer, commitments, issue/revoke against a real in-process contract simulation done; ' +
-      'wallet connect, claim/prove UI and testnet deployment still open.',
+      'Issuer, commitments, issue/revoke, claim and the buyer credential panel done, verified on a ' +
+      'local devnet; wallet-based proving and a Preview-network deployment still open.',
     status: 'in-progress',
   },
   {
