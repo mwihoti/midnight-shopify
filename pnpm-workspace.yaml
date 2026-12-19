@@ -11,10 +11,15 @@ verifyDepsBeforeRun: warn
 allowBuilds:
   esbuild: true # required by vite / vitest / tsx / drizzle-kit
   msgpackr-extract: false # optional native accelerator for bullmq's msgpackr; pure-JS fallback is used
-  # LevelDB binding behind @midnightntwrk/midnight-js-level-private-state-provider (payments-hushh e2e
-  # devDependency only). Its install script just runs node-gyp-build; the npm tarball ships prebuilt
-  # binaries (linux-x64, darwin, win32) that node-gyp-build loads at require time, so no build is needed.
-  classic-level: false
+  # LevelDB binding behind @midnightntwrk/midnight-js-level-private-state-provider, used at runtime by
+  # apps/privacy-issuer (the issuer's private-state store). The npm tarball has no prebuilt binary for
+  # Node 26 (ABI 147), so it is compiled from source with node-gyp; needs g++, make and python3.
+  classic-level: true
+  # Transitive install scripts of @midnightntwrk/testkit-js (contracts devDependency only): not needed
+  # for the localnet harness, so skipped.
+  cpu-features: false
+  protobufjs: false
+  ssh2: false
 
 # ADR-0008 decision 2: one copy of each Midnight WASM package, pinned to the validated tuple in
 # docs/spikes/midnight-research.md section 1. These match what pnpm already resolved (no version
