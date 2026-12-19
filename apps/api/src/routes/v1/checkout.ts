@@ -202,6 +202,7 @@ export const checkoutRoutes: FastifyPluginAsyncZod = async (app) => {
           // A newly created or just-retried order is never already `fulfilled` (docs/
           // M4_DESIGN.md §8): nothing to mint yet.
           downloads: [],
+          entitlements: [],
         });
       }
 
@@ -340,6 +341,7 @@ export const checkoutRoutes: FastifyPluginAsyncZod = async (app) => {
         order: toOrderDto(created.order),
         paymentAttempt: toPaymentAttemptDto(created.attempt),
         downloads: [],
+        entitlements: [],
       });
     },
   );

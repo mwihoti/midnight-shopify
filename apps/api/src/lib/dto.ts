@@ -44,6 +44,9 @@ import {
   type OrgSummaryDto,
   type PaymentAccountDto,
   type PaymentAttemptDto,
+  type CredentialChallengeDto,
+  type CredentialChallengeStatusDto,
+  type CredentialDescriptorDto,
   type PrivacyCredentialDto,
   type ProductAssetDto,
   type ProductAssetListDto,
@@ -507,6 +510,7 @@ export const checkoutResultDtoSchema = z.object({
   order: orderDtoSchema,
   paymentAttempt: paymentAttemptDtoSchema,
   downloads: z.array(downloadLinkDtoSchema),
+  entitlements: z.array(z.object({ id: z.string().uuid() })),
 }) satisfies z.ZodType<CheckoutResultDto>;
 
 export const privacyCredentialDtoSchema = z.object({
@@ -516,6 +520,37 @@ export const privacyCredentialDtoSchema = z.object({
   commitment: z.string(),
   createdAt: isoDate,
 }) satisfies z.ZodType<PrivacyCredentialDto>;
+
+const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
+
+export const credentialDescriptorDtoSchema = z.object({
+  entitlementId: uuidSchema,
+  scopeHex: hex64,
+  networkId: z.string().nullable(),
+  contractAddress: z.string().nullable(),
+  claimed: z.boolean(),
+  credentialStatus: z.string().nullable(),
+}) satisfies z.ZodType<CredentialDescriptorDto>;
+
+export const credentialChallengeDtoSchema = z.object({
+  challengeId: uuidSchema,
+  challenge: hex64,
+  epoch: z.string(),
+  deadline: z.number().int(),
+  deadlineAt: isoDate,
+  scopeHex: hex64,
+  entitlementIdHex: hex64,
+  proofRecordHex: hex64,
+  contractAddress: z.string(),
+  networkId: z.string(),
+}) satisfies z.ZodType<CredentialChallengeDto>;
+
+export const credentialChallengeStatusDtoSchema = z.object({
+  challengeId: uuidSchema,
+  status: z.enum(['issued', 'verified', 'expired']),
+  deadline: z.number().int(),
+  verifiedAt: isoDate.nullable(),
+}) satisfies z.ZodType<CredentialChallengeStatusDto>;
 
 /**
  * `hasApiKey` is the only signal a client ever gets about `secret_ref`: true once a value has been

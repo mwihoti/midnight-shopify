@@ -1,25 +1,29 @@
 /**
- * Integration tests for the M5 credential-claim route (docs/M5_DESIGN.md §5) against a real
- * PostgreSQL, using the same harness as `checkout.integration.test.ts`: register a merchant,
- * create/publish a store and product, check out and settle through the real `fake` webhook
- * pipeline to get a real `fulfilled` order with a real `active` entitlement.
+ * Integration tests for the M5 credential routes (docs/M5_DESIGN.md §5-§6) against a real PostgreSQL,
+ * using the same harness as `checkout.integration.test.ts`: register a merchant, create/publish a store
+ * and product, check out and settle through the real `fake` webhook pipeline to get a real `fulfilled`
+ * order with a real `active` entitlement.
+ *
+ * The chain is stubbed at `@veilcommerce/midnight/chain-read` (`isProofFulfilled`): the indexer read is
+ * exercised by packages/midnight's own integration test against the devnet, not here.
  *
  * Proved here:
- *   - a well-formed claim creates an `unclaimed`-turned-stored `PrivacyCredentialDto` and enqueues
- *     exactly one `issue_credential` outbox row;
- *   - claiming the SAME entitlement twice, even with a DIFFERENT commitment the second time,
- *     returns the identical row (the first commitment wins) and enqueues no second outbox row;
- *   - an entitlement id that belongs to a DIFFERENT order answers the same 404 as an unknown one;
- *   - a revoked entitlement answers 404, not the credential it may already hold;
- *   - a malformed commitment (wrong length / not hex) is rejected with 400, before anything is
- *     written.
+ *   - a claim signed by the holder creates the credential and enqueues exactly one issue_credential job;
+ *   - the same claim repeated is idempotent; a different commitment or holder key is 409 CONFLICT;
+ *   - a signature that does not verify is 400 and writes nothing;
+ *   - an entitlement from another order, a revoked entitlement, an unknown store, and an unknown
+ *     challenge all answer the same 404;
+ *   - a challenge exists only for an active credential, settles to verified from the contract's
+ *     fulfilled record, expires after its deadline, and never moves out of a terminal state;
+ *   - an indexer failure leaves the challenge untouched and answers 503.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 
 import {
   createDb,
   type DbHandle,
+  credentialChallenges,
   entitlements,
   entitlementsRepository,
   ordersRepository,
@@ -30,12 +34,23 @@ import {
   withServiceScope,
   withStoreScope,
 } from '@veilcommerce/db';
+import {
+  entitlementIdBytes,
+  hexToBytes,
+  holderPublicKeyHex,
+  proofRecordFor,
+  signClaim,
+  storeScope,
+} from '@veilcommerce/midnight/credential';
 import { signFakeWebhookPayload } from '@veilcommerce/payments';
 import { config as loadDotenv } from 'dotenv';
 import { and, eq } from 'drizzle-orm';
 import type { InjectOptions, LightMyRequestResponse } from 'fastify';
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const chain = vi.hoisted(() => ({ isProofFulfilled: vi.fn(async () => false) }));
+vi.mock('@veilcommerce/midnight/chain-read', () => chain);
 
 import { SESSION_COOKIE } from './plugins/session.js';
 import { type ApiServer, buildServer } from './server.js';
@@ -96,6 +111,7 @@ const suffix = randomBytes(4).toString('hex');
 const testDbName = `veilcommerce_api_credentials_test_${suffix}`;
 const PASSWORD = 'correct horse battery staple';
 const MERCHANT_IP = '203.0.113.33';
+const CONTRACT_ADDRESS = '11'.repeat(32);
 
 interface CallOptions {
   token?: string | undefined;
@@ -103,10 +119,6 @@ interface CallOptions {
   headers?: Record<string, string> | undefined;
   remoteAddress?: string | undefined;
   withOrigin?: boolean;
-}
-
-function commitmentHex(label: string): string {
-  return Buffer.from(label.padEnd(32, '0').slice(0, 32), 'utf8').toString('hex');
 }
 
 describe.skipIf(!available)('M5 credential-claim route against real Postgres', () => {
@@ -285,6 +297,49 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
     );
   }
 
+  function descriptor(orderId: string, entitlementId: string): Promise<LightMyRequestResponse> {
+    return call(
+      'GET',
+      `/v1/public/stores/${shopSlug}/orders/${orderId}/entitlements/${entitlementId}/credential`,
+    );
+  }
+
+  function createChallenge(
+    orderId: string,
+    entitlementId: string,
+  ): Promise<LightMyRequestResponse> {
+    return call(
+      'POST',
+      `/v1/public/stores/${shopSlug}/orders/${orderId}/entitlements/${entitlementId}/credential-challenges`,
+    );
+  }
+
+  function challengeStatus(
+    orderId: string,
+    entitlementId: string,
+    challengeId: string,
+  ): Promise<LightMyRequestResponse> {
+    return call(
+      'GET',
+      `/v1/public/stores/${shopSlug}/orders/${orderId}/entitlements/${entitlementId}/credential-challenges/${challengeId}`,
+    );
+  }
+
+  function randomCommitment(): string {
+    return randomBytes(32).toString('hex');
+  }
+
+  function signedClaim(entitlementId: string, holderSecret = randomBytes(32)) {
+    const commitment = randomCommitment();
+    return {
+      commitment,
+      holderPublicKey: holderPublicKeyHex(holderSecret),
+      signature: signClaim(holderSecret, entitlementId, commitment),
+    };
+  }
+
+  const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
+
   async function outboxCountFor(credentialId: string): Promise<number> {
     const rows = await withServiceScope(handle, (scope) =>
       scope.tx
@@ -300,6 +355,63 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
     return rows.length;
   }
 
+  async function credentialRow(entitlementId: string) {
+    return withServiceScope(handle, (scope) =>
+      privacyCredentialsRepository.getByEntitlementId(scope, shopId, entitlementId),
+    );
+  }
+
+  /** Walks the guarded transitions the worker drives: unclaimed -> issuing -> active. */
+  async function activateCredential(entitlementId: string): Promise<void> {
+    await withServiceScope(handle, async (scope) => {
+      const row = await privacyCredentialsRepository.getByEntitlementId(
+        scope,
+        shopId,
+        entitlementId,
+      );
+      if (!row) throw new Error('test setup: no credential to activate');
+      await privacyCredentialsRepository.markIssuing(scope, shopId, row.id);
+      const active = await privacyCredentialsRepository.markActive(scope, shopId, row.id, {
+        contractAddress: CONTRACT_ADDRESS,
+        networkId: 'undeployed',
+        issueTxRef: 'test-issue-tx',
+        issuedAt: new Date(),
+      });
+      if (!active) throw new Error('test setup: markActive matched no row');
+    });
+  }
+
+  async function challengeRow(challengeId: string) {
+    return withServiceScope(handle, async (scope) => {
+      const rows = await scope.tx
+        .select()
+        .from(credentialChallenges)
+        .where(eq(credentialChallenges.id, challengeId))
+        .limit(1);
+      return rows[0] ?? null;
+    });
+  }
+
+  async function setDeadline(challengeId: string, deadline: Date): Promise<void> {
+    await withServiceScope(handle, (scope) =>
+      scope.tx
+        .update(credentialChallenges)
+        .set({ deadline })
+        .where(eq(credentialChallenges.id, challengeId)),
+    );
+  }
+
+  /** A real active entitlement with a holder-signed claim and an issued challenge. */
+  async function issuedChallenge() {
+    const { orderId, entitlementId } = await seedActiveEntitlement();
+    const claimed = await claim(orderId, entitlementId, signedClaim(entitlementId));
+    expect(claimed.statusCode, claimed.body).toBe(200);
+    await activateCredential(entitlementId);
+    const created = await createChallenge(orderId, entitlementId);
+    expect(created.statusCode, created.body).toBe(201);
+    return { orderId, entitlementId, challengeId: created.json().challengeId as string };
+  }
+
   beforeAll(async () => {
     admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
     await admin.unsafe(`CREATE DATABASE "${testDbName}"`);
@@ -310,7 +422,12 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
     await runMigrations(handle);
 
     app = await buildServer({
-      env: testEnv({ DATABASE_URL: testDbUrl, APP_BASE_URL: ORIGIN, REDIS_URL: '' }),
+      env: testEnv({
+        DATABASE_URL: testDbUrl,
+        APP_BASE_URL: ORIGIN,
+        REDIS_URL: '',
+        MIDNIGHT_CONTRACT_ADDRESS: CONTRACT_ADDRESS,
+      }),
       db: handle,
       rateLimit: { max: 10_000, timeWindow: '1 minute' },
     });
@@ -345,69 +462,277 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
     }
   });
 
-  it('claims a credential for a real active entitlement and enqueues one issue_credential job', async () => {
-    const { orderId, entitlementId } = await seedActiveEntitlement();
-    const commitment = commitmentHex(`${suffix}-claim-1`);
-
-    const response = await claim(orderId, entitlementId, { commitment });
-    expect(response.statusCode, response.body).toBe(200);
-    const body = response.json();
-    expect(body).toMatchObject({ entitlementId, status: 'unclaimed', commitment });
-
-    expect(await outboxCountFor(body.id)).toBe(1);
+  beforeEach(() => {
+    chain.isProofFulfilled.mockReset();
+    chain.isProofFulfilled.mockResolvedValue(false);
   });
 
-  it('claiming twice, even with a different commitment, returns the same row and queues no second job', async () => {
-    const { orderId, entitlementId } = await seedActiveEntitlement();
-    const first = await claim(orderId, entitlementId, {
-      commitment: commitmentHex(`${suffix}-first`),
-    });
-    expect(first.statusCode, first.body).toBe(200);
+  describe('credential claim', () => {
+    it('claims a credential with a holder signature and enqueues one issue_credential job', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const body = signedClaim(entitlementId);
 
-    const second = await claim(orderId, entitlementId, {
-      commitment: commitmentHex(`${suffix}-second`),
+      const response = await claim(orderId, entitlementId, body);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        entitlementId,
+        status: 'unclaimed',
+        commitment: body.commitment,
+      });
+      expect(await outboxCountFor(response.json().id)).toBe(1);
     });
-    expect(second.statusCode, second.body).toBe(200);
 
-    expect(second.json()).toEqual(first.json());
-    expect(await outboxCountFor(first.json().id)).toBe(1);
+    it('repeating the same claim returns the same row and queues no second job', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const body = signedClaim(entitlementId);
+      const first = await claim(orderId, entitlementId, body);
+      expect(first.statusCode, first.body).toBe(200);
+      const second = await claim(orderId, entitlementId, body);
+      expect(second.statusCode, second.body).toBe(200);
+
+      expect(second.json()).toEqual(first.json());
+      expect(await outboxCountFor(first.json().id)).toBe(1);
+    });
+
+    it('a different commitment or a different holder key is a 409 and leaves the first claim alone', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const first = signedClaim(entitlementId);
+      expect((await claim(orderId, entitlementId, first)).statusCode).toBe(200);
+
+      const otherCommitment = signedClaim(entitlementId);
+      const differentCommitment = await claim(orderId, entitlementId, otherCommitment);
+      expect(differentCommitment.statusCode, differentCommitment.body).toBe(409);
+
+      const otherSecret = randomBytes(32);
+      const otherKey = {
+        commitment: first.commitment,
+        holderPublicKey: holderPublicKeyHex(otherSecret),
+        signature: signClaim(otherSecret, entitlementId, first.commitment),
+      };
+      const differentKey = await claim(orderId, entitlementId, otherKey);
+      expect(differentKey.statusCode, differentKey.body).toBe(409);
+
+      const row = await credentialRow(entitlementId);
+      expect(row).toMatchObject({
+        commitment: first.commitment,
+        holderPublicKey: first.holderPublicKey,
+      });
+    });
+
+    it('rejects a signature that does not verify with 400 and writes nothing', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const good = signedClaim(entitlementId);
+      const impostor = signedClaim(entitlementId);
+      const response = await claim(orderId, entitlementId, {
+        ...good,
+        signature: impostor.signature,
+      });
+      expect(response.statusCode, response.body).toBe(400);
+      expect(response.json().error.message).toBe('invalid holder signature');
+      expect(await credentialRow(entitlementId)).toBeNull();
+    });
+
+    it('rejects malformed key or signature fields with 400 before anything is written', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const good = signedClaim(entitlementId);
+      const badKey = await claim(orderId, entitlementId, { ...good, holderPublicKey: 'not-hex' });
+      expect(badKey.statusCode).toBe(400);
+      const badSignature = await claim(orderId, entitlementId, { ...good, signature: 'ab' });
+      expect(badSignature.statusCode).toBe(400);
+      expect(await credentialRow(entitlementId)).toBeNull();
+    });
+
+    it('answers 404 for an entitlement that belongs to a different order', async () => {
+      const seeded1 = await seedActiveEntitlement();
+      const seeded2 = await seedActiveEntitlement();
+
+      const response = await claim(
+        seeded1.orderId,
+        seeded2.entitlementId,
+        signedClaim(seeded2.entitlementId),
+      );
+      expect(response.statusCode).toBe(404);
+    });
+
+    it('answers 404 for a revoked entitlement', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      // No route revokes a single entitlement directly; write the state change the same way
+      // `entitlementsRepository.revokeForOrderItems` does, just scoped to this one row.
+      await withServiceScope(handle, (scope) =>
+        scope.tx
+          .update(entitlements)
+          .set({ state: 'revoked', revokedAt: new Date(), revokedReason: 'test revocation' })
+          .where(eq(entitlements.id, entitlementId)),
+      );
+
+      const response = await claim(orderId, entitlementId, signedClaim(entitlementId));
+      expect(response.statusCode).toBe(404);
+    });
+
+    it('answers the same 404 for an unknown store', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const response = await call(
+        'GET',
+        `/v1/public/stores/no-such-shop-${suffix}/orders/${orderId}/entitlements/${entitlementId}/credential`,
+      );
+      expect(response.statusCode).toBe(404);
+    });
   });
 
-  it('answers 404 for an entitlement that belongs to a different order', async () => {
-    const seeded1 = await seedActiveEntitlement();
-    const seeded2 = await seedActiveEntitlement();
+  describe('credential descriptor', () => {
+    it('describes the scope and state before the claim and reports the claim after it', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
 
-    const response = await claim(seeded1.orderId, seeded2.entitlementId, {
-      commitment: commitmentHex(`${suffix}-cross-order`),
+      const before = await descriptor(orderId, entitlementId);
+      expect(before.statusCode, before.body).toBe(200);
+      expect(before.json()).toEqual({
+        entitlementId,
+        scopeHex: hex(storeScope(shopId)),
+        networkId: 'undeployed',
+        contractAddress: CONTRACT_ADDRESS,
+        claimed: false,
+        credentialStatus: null,
+      });
+
+      expect((await claim(orderId, entitlementId, signedClaim(entitlementId))).statusCode).toBe(
+        200,
+      );
+      const after = await descriptor(orderId, entitlementId);
+      expect(after.json()).toMatchObject({ claimed: true, credentialStatus: 'unclaimed' });
     });
-    expect(response.statusCode).toBe(404);
   });
 
-  it('answers 404 for a revoked entitlement', async () => {
-    const { orderId, entitlementId } = await seedActiveEntitlement();
-    // No route revokes a single entitlement directly; write the state change the same way
-    // `entitlementsRepository.revokeForOrderItems` does, just scoped to this one row.
-    await withServiceScope(handle, (scope) =>
-      scope.tx
-        .update(entitlements)
-        .set({ state: 'revoked', revokedAt: new Date(), revokedReason: 'test revocation' })
-        .where(eq(entitlements.id, entitlementId)),
-    );
+  describe('credential challenges', () => {
+    it('creates a challenge only for an active credential, bound to this store scope and entitlement', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      expect((await createChallenge(orderId, entitlementId)).statusCode).toBe(404);
 
-    const response = await claim(orderId, entitlementId, {
-      commitment: commitmentHex(`${suffix}-revoked`),
+      expect((await claim(orderId, entitlementId, signedClaim(entitlementId))).statusCode).toBe(
+        200,
+      );
+      expect((await createChallenge(orderId, entitlementId)).statusCode).toBe(404);
+
+      await activateCredential(entitlementId);
+      const created = await createChallenge(orderId, entitlementId);
+      expect(created.statusCode, created.body).toBe(201);
+      const body = created.json();
+      expect(body).toMatchObject({
+        epoch: '1',
+        contractAddress: CONTRACT_ADDRESS,
+        networkId: 'undeployed',
+        scopeHex: hex(storeScope(shopId)),
+        entitlementIdHex: hex(entitlementIdBytes(entitlementId)),
+      });
+      expect(body.challenge).toMatch(/^[0-9a-f]{64}$/);
+      expect(body.proofRecordHex).toBe(
+        hex(
+          proofRecordFor(
+            hexToBytes(body.challenge),
+            storeScope(shopId),
+            entitlementIdBytes(entitlementId),
+          ),
+        ),
+      );
+      expect(body.deadline).toBeGreaterThan(Date.now() / 1000);
     });
-    expect(response.statusCode).toBe(404);
+
+    it('settles an issued challenge to verified from the contract record, and never moves it again', async () => {
+      const { orderId, entitlementId, challengeId } = await issuedChallenge();
+      chain.isProofFulfilled.mockResolvedValueOnce(true);
+
+      const verified = await challengeStatus(orderId, entitlementId, challengeId);
+      expect(verified.statusCode, verified.body).toBe(200);
+      expect(verified.json()).toMatchObject({ challengeId, status: 'verified' });
+      expect(verified.json().verifiedAt).not.toBeNull();
+
+      await setDeadline(challengeId, new Date(Date.now() - 60_000));
+      const again = await challengeStatus(orderId, entitlementId, challengeId);
+      expect(again.json().status).toBe('verified');
+      expect(chain.isProofFulfilled).toHaveBeenCalledTimes(1);
+    });
+
+    it('expires an issued challenge after its deadline and cannot verify it afterwards', async () => {
+      const { orderId, entitlementId, challengeId } = await issuedChallenge();
+      await setDeadline(challengeId, new Date(Date.now() - 1_000));
+      chain.isProofFulfilled.mockResolvedValueOnce(false);
+
+      const expired = await challengeStatus(orderId, entitlementId, challengeId);
+      expect(expired.json()).toMatchObject({ status: 'expired', verifiedAt: null });
+
+      chain.isProofFulfilled.mockResolvedValueOnce(true);
+      const later = await challengeStatus(orderId, entitlementId, challengeId);
+      expect(later.json().status).toBe('expired');
+    });
+
+    it('verifies a proof the contract accepted before the deadline even when it is read after it', async () => {
+      const { orderId, entitlementId, challengeId } = await issuedChallenge();
+      await setDeadline(challengeId, new Date(Date.now() - 1_000));
+      chain.isProofFulfilled.mockResolvedValueOnce(true);
+
+      const response = await challengeStatus(orderId, entitlementId, challengeId);
+      expect(response.json().status).toBe('verified');
+    });
+
+    it('answers 503 and leaves the challenge issued when the indexer cannot be read', async () => {
+      const { orderId, entitlementId, challengeId } = await issuedChallenge();
+      chain.isProofFulfilled.mockRejectedValueOnce(new Error('indexer down'));
+
+      const response = await challengeStatus(orderId, entitlementId, challengeId);
+      expect(response.statusCode).toBe(503);
+      expect((await challengeRow(challengeId))?.status).toBe('issued');
+    });
+
+    it("answers the same 404 for an unknown challenge or another entitlement's challenge", async () => {
+      const issued = await issuedChallenge();
+      const other = await seedActiveEntitlement();
+
+      const foreign = await challengeStatus(other.orderId, other.entitlementId, issued.challengeId);
+      expect(foreign.statusCode).toBe(404);
+      const unknown = await challengeStatus(issued.orderId, issued.entitlementId, randomUUID());
+      expect(unknown.statusCode).toBe(404);
+    });
+
+    it('answers 503 and creates no challenge when no contract is deployed', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      expect((await claim(orderId, entitlementId, signedClaim(entitlementId))).statusCode).toBe(
+        200,
+      );
+      await activateCredential(entitlementId);
+
+      const env = app.env as { MIDNIGHT_CONTRACT_ADDRESS?: string | undefined };
+      const saved = env.MIDNIGHT_CONTRACT_ADDRESS;
+      env.MIDNIGHT_CONTRACT_ADDRESS = undefined;
+      try {
+        const response = await createChallenge(orderId, entitlementId);
+        expect(response.statusCode, response.body).toBe(503);
+      } finally {
+        env.MIDNIGHT_CONTRACT_ADDRESS = saved;
+      }
+      const credential = await credentialRow(entitlementId);
+      const rows = await withServiceScope(handle, (scope) =>
+        scope.tx
+          .select()
+          .from(credentialChallenges)
+          .where(eq(credentialChallenges.credentialId, credential?.id ?? '')),
+      );
+      expect(rows).toEqual([]);
+    });
   });
 
-  it('rejects a malformed commitment with 400 before writing anything', async () => {
-    const { orderId, entitlementId } = await seedActiveEntitlement();
-    const response = await claim(orderId, entitlementId, { commitment: 'not-hex' });
-    expect(response.statusCode).toBe(400);
+  describe('credential challenge row-level security', () => {
+    it("keeps one store's challenges invisible to another store's scope", async () => {
+      const { challengeId } = await issuedChallenge();
+      const otherStoreId = await createStore(`credential-other-${suffix}`, 'USD');
+      const select = (storeId: string) =>
+        withStoreScope(handle, storeId, (scope) =>
+          scope.tx
+            .select()
+            .from(credentialChallenges)
+            .where(eq(credentialChallenges.id, challengeId)),
+        );
 
-    const row = await withServiceScope(handle, (scope) =>
-      privacyCredentialsRepository.getByEntitlementId(scope, shopId, entitlementId),
-    );
-    expect(row).toBeNull();
+      expect(await select(otherStoreId)).toEqual([]);
+      expect(await select(shopId)).toHaveLength(1);
+    });
   });
 });
