@@ -75,7 +75,7 @@ const nextConfig: NextConfig = {
     // The Hushh island talks to the buyer's wallet-reported indexer and (fallback prover) a local proof
     // server; on a localnet those are the compose ports. Preprod endpoints come from the wallet at runtime
     // and are unknown here, so the (report-only) policy lists only what we can name.
-    const hushhConnectSources = [
+    const midnightConnectSources = [
       ...connectSources,
       'http://localhost:8088',
       'ws://localhost:8088',
@@ -95,7 +95,24 @@ const nextConfig: NextConfig = {
         source: '/dev/hushh-pay',
         headers: buildSecurityHeaders({
           isDev,
-          connectSources: hushhConnectSources,
+          connectSources: midnightConnectSources,
+          scriptSources: WASM_SCRIPT_SOURCES,
+        }),
+      },
+      {
+        // The buyer credential island runs on the order status page and on its developer preview.
+        source: '/s/:slug/orders/:orderId',
+        headers: buildSecurityHeaders({
+          isDev,
+          connectSources: midnightConnectSources,
+          scriptSources: WASM_SCRIPT_SOURCES,
+        }),
+      },
+      {
+        source: '/dev/credential-panel',
+        headers: buildSecurityHeaders({
+          isDev,
+          connectSources: midnightConnectSources,
           scriptSources: WASM_SCRIPT_SOURCES,
         }),
       },
