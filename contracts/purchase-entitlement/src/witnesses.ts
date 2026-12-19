@@ -5,10 +5,17 @@
 // the ledger by the runtime; whether a derived value becomes public is decided by the circuit's
 // `disclose()` + ledger writes, not here.
 //
-// This module is also meant for the browser in M5: keep it free of `node:*` imports.
+// Everything a witness needs is carried by the private state object itself. Midnight.js does not
+// preserve object identity between calls, so no witness may rely on a side table keyed by it.
+//
+// This module is also used in the browser: keep it free of `node:*` imports.
 import type { MerkleTreePath, WitnessContext } from '@midnight-ntwrk/compact-runtime';
 
-import type { Ledger, Witnesses } from './managed/purchase-entitlement/contract/index.js';
+import {
+  type Ledger,
+  type Witnesses,
+  pureCircuits,
+} from './managed/purchase-entitlement/contract/index.js';
 
 /** Private state of whoever is calling a circuit (issuer or holder). 32-byte values, high entropy. */
 export interface PurchaseEntitlementPrivateState {
