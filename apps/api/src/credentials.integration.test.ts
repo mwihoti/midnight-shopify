@@ -1,25 +1,29 @@
 /**
- * Integration tests for the M5 credential-claim route (docs/M5_DESIGN.md §5) against a real
- * PostgreSQL, using the same harness as `checkout.integration.test.ts`: register a merchant,
- * create/publish a store and product, check out and settle through the real `fake` webhook
- * pipeline to get a real `fulfilled` order with a real `active` entitlement.
+ * Integration tests for the M5 credential routes (docs/M5_DESIGN.md §5-§6) against a real PostgreSQL,
+ * using the same harness as `checkout.integration.test.ts`: register a merchant, create/publish a store
+ * and product, check out and settle through the real `fake` webhook pipeline to get a real `fulfilled`
+ * order with a real `active` entitlement.
+ *
+ * The chain is stubbed at `@veilcommerce/midnight/chain-read` (`isProofFulfilled`): the indexer read is
+ * exercised by packages/midnight's own integration test against the devnet, not here.
  *
  * Proved here:
- *   - a well-formed claim creates an `unclaimed`-turned-stored `PrivacyCredentialDto` and enqueues
- *     exactly one `issue_credential` outbox row;
- *   - claiming the SAME entitlement twice, even with a DIFFERENT commitment the second time,
- *     returns the identical row (the first commitment wins) and enqueues no second outbox row;
- *   - an entitlement id that belongs to a DIFFERENT order answers the same 404 as an unknown one;
- *   - a revoked entitlement answers 404, not the credential it may already hold;
- *   - a malformed commitment (wrong length / not hex) is rejected with 400, before anything is
- *     written.
+ *   - a claim signed by the holder creates the credential and enqueues exactly one issue_credential job;
+ *   - the same claim repeated is idempotent; a different commitment or holder key is 409 CONFLICT;
+ *   - a signature that does not verify is 400 and writes nothing;
+ *   - an entitlement from another order, a revoked entitlement, an unknown store, and an unknown
+ *     challenge all answer the same 404;
+ *   - a challenge exists only for an active credential, settles to verified from the contract's
+ *     fulfilled record, expires after its deadline, and never moves out of a terminal state;
+ *   - an indexer failure leaves the challenge untouched and answers 503.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 
 import {
   createDb,
   type DbHandle,
+  credentialChallenges,
   entitlements,
   entitlementsRepository,
   ordersRepository,
@@ -30,12 +34,23 @@ import {
   withServiceScope,
   withStoreScope,
 } from '@veilcommerce/db';
+import {
+  entitlementIdBytes,
+  hexToBytes,
+  holderPublicKeyHex,
+  proofRecordFor,
+  signClaim,
+  storeScope,
+} from '@veilcommerce/midnight/credential';
 import { signFakeWebhookPayload } from '@veilcommerce/payments';
 import { config as loadDotenv } from 'dotenv';
 import { and, eq } from 'drizzle-orm';
 import type { InjectOptions, LightMyRequestResponse } from 'fastify';
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const chain = vi.hoisted(() => ({ isProofFulfilled: vi.fn(async () => false) }));
+vi.mock('@veilcommerce/midnight/chain-read', () => chain);
 
 import { SESSION_COOKIE } from './plugins/session.js';
 import { type ApiServer, buildServer } from './server.js';
@@ -96,6 +111,7 @@ const suffix = randomBytes(4).toString('hex');
 const testDbName = `veilcommerce_api_credentials_test_${suffix}`;
 const PASSWORD = 'correct horse battery staple';
 const MERCHANT_IP = '203.0.113.33';
+const CONTRACT_ADDRESS = '11'.repeat(32);
 
 interface CallOptions {
   token?: string | undefined;
@@ -103,10 +119,6 @@ interface CallOptions {
   headers?: Record<string, string> | undefined;
   remoteAddress?: string | undefined;
   withOrigin?: boolean;
-}
-
-function commitmentHex(label: string): string {
-  return Buffer.from(label.padEnd(32, '0').slice(0, 32), 'utf8').toString('hex');
 }
 
 describe.skipIf(!available)('M5 credential-claim route against real Postgres', () => {
