@@ -28,7 +28,9 @@ import { z } from 'zod';
 
 import { redactKeyRef } from './env.js';
 import { INTERNAL_TOKEN_HEADER, registerInternalAuth } from './internal-auth.js';
+import { ChainIssuerSigner } from './chain-issuer-signer.js';
 import { MidnightSimulationSigner } from './midnight-simulation-signer.js';
+import type { ChainSignerSettings } from './signer-mode.js';
 import { resolveIssuerSecretKey, UnsupportedSecretBackendError } from './secret-resolver.js';
 import { IssuerNotConfiguredError, NotConfiguredSigner, type IssuerSigner } from './signer.js';
 
@@ -46,6 +48,7 @@ async function resolveSigner(options: {
   networkId: string;
   contractAddress: string | null;
   redactedKeyRef: string;
+  chain: ChainSignerSettings | undefined;
 }): Promise<IssuerSigner> {
   if (options.issuerSecretRef === undefined) {
     return new NotConfiguredSigner({
