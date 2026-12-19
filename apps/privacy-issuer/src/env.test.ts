@@ -148,6 +148,40 @@ describe('loadIssuerEnv', () => {
   });
 });
 
+describe('chain-mode issuer settings', () => {
+  it('accepts a wallet seed reference and a compliant private-state password', () => {
+    const env = loadIssuerEnv({
+      ...BASE_ENV,
+      MIDNIGHT_WALLET_SEED_REF: 'local-dev://issuer-wallet-placeholder',
+      MIDNIGHT_PRIVATE_STATE_PASSWORD: 'Chain-0123456789ab!Aa',
+    });
+    expect(env.MIDNIGHT_WALLET_SEED_REF).toBe('local-dev://issuer-wallet-placeholder');
+    expect(env.MIDNIGHT_PRIVATE_STATE_PASSWORD).toBe('Chain-0123456789ab!Aa');
+  });
+
+  it('refuses a raw wallet seed in place of a reference', () => {
+    expect(() => loadIssuerEnv({ ...BASE_ENV, MIDNIGHT_WALLET_SEED_REF: 'b'.repeat(64) })).toThrow(
+      EnvValidationError,
+    );
+  });
+
+  it('treats blank chain-mode keys, as written in .env.example, as unset', () => {
+    const env = loadIssuerEnv({
+      ...BASE_ENV,
+      MIDNIGHT_WALLET_SEED_REF: '',
+      MIDNIGHT_PRIVATE_STATE_PASSWORD: '',
+    });
+    expect(env.MIDNIGHT_WALLET_SEED_REF).toBeUndefined();
+    expect(env.MIDNIGHT_PRIVATE_STATE_PASSWORD).toBeUndefined();
+  });
+
+  it('refuses a private-state password shorter than 16 characters', () => {
+    expect(() => loadIssuerEnv({ ...BASE_ENV, MIDNIGHT_PRIVATE_STATE_PASSWORD: 'short' })).toThrow(
+      EnvValidationError,
+    );
+  });
+});
+
 describe('redactKeyRef', () => {
   it('keeps the scheme and a short tail only', () => {
     expect(redactKeyRef('local-dev://issuer-key-placeholder')).toBe('local-dev://***lder');
