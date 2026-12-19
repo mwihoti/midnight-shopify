@@ -7,9 +7,10 @@
   "type": "module",
   "scripts": {
     "hushh:sync": "node scripts/hushh-sync.mjs",
-    "predev": "node scripts/hushh-sync.mjs",
+    "credentials:sync": "node scripts/credential-island-sync.mjs",
+    "predev": "node scripts/hushh-sync.mjs && node scripts/credential-island-sync.mjs",
     "dev": "next dev --port 3000",
-    "prebuild": "node scripts/hushh-sync.mjs",
+    "prebuild": "node scripts/hushh-sync.mjs && node scripts/credential-island-sync.mjs",
     "build": "next build",
     "start": "next start --port 3000",
     "lint": "eslint .",
