@@ -22,8 +22,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 
+import { CredentialPanel } from '@/components/CredentialPanel';
 import { apiCall } from '@/lib/api/server';
 import { cartPath } from '@/lib/cart/routes';
+import { digitalEntitlementIds } from '@/lib/credentials/entitlements';
 import { storePath } from '@/lib/site';
 import { parsePublicSlugParam } from '@/lib/stores/routes';
 
@@ -84,6 +86,7 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
   const isPending = order.status === 'pending_payment';
   const isPaidNotYetFulfilled = order.status === 'paid';
   const isSimulated = paymentAttempt.provider === 'fake';
+  const credentialEntitlementIds = digitalEntitlementIds(result.data);
 
   return (
     <section className="mx-auto max-w-page space-y-6 px-gutter py-12" data-slot="order-status-page">
@@ -222,6 +225,32 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
                 </li>
               ))}
             </ul>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {credentialEntitlementIds.length > 0 ? (
+        <Card data-slot="order-credentials" data-testid="order-credentials">
+          <CardHeader>
+            <CardTitle as="h2" className="text-lg">
+              Privacy credential (test network)
+            </CardTitle>
+            <CardDescription>
+              Optional. A credential lets you prove this purchase later without showing your
+              identity. Test network only, so no real value is involved. Your holder secret stays on
+              this device; the chain publishes a commitment and, if you prove ownership, a proof
+              transaction.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {credentialEntitlementIds.map((entitlementId) => (
+              <CredentialPanel
+                key={entitlementId}
+                storeSlug={slug}
+                orderId={orderId}
+                entitlementId={entitlementId}
+              />
+            ))}
           </CardContent>
         </Card>
       ) : null}
