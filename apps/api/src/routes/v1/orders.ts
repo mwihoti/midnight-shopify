@@ -108,6 +108,7 @@ export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
           // is never stored, so there is no earlier token this could reuse.
           for (const entitlement of entitlements) {
             if (entitlement.state !== 'active') continue;
+            entitlementIds.push(entitlement.id);
             const asset = await entitlementsRepository.resolveSoldAsset(
               scope,
               store.id,
@@ -122,13 +123,14 @@ export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
             });
           }
         }
-        return { order, attempt, downloads };
+        return { order, attempt, downloads, entitlementIds };
       });
       if (!found) throw orderNotFound();
       return {
         order: toOrderDto(found.order),
         paymentAttempt: toPaymentAttemptDto(found.attempt),
         downloads: found.downloads,
+        entitlements: found.entitlementIds.map((id) => ({ id })),
       };
     },
   );
