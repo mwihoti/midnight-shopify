@@ -1,0 +1,15 @@
+{
+  "networkId": "undeployed",
+  "contractAddress": "4d0c6d3e2f0dd1337a978cdbe9d95d49ba4226b1f4858776acd99c5a4643a469",
+  "deployTx": {
+    "txId": "0075648ce2fbeee2cbd0034f82a9c7e7f3cdd407e46da3199f6d40e007aff25952",
+    "blockHeight": 15
+  },
+  "sourceCommit": "97a9e90933194a4422b94904ce41e2e1242691c0",
+  "sourceDirty": true,
+  "artifactSha256": {
+    "compiler/contract-info.json": "a401665067d920d792f7f0191a384664274c4df14857fcf0e389b88cce7e6efb",
+    "compiler/contract-manifest.json": "87624317a56d6946b179fcd5977617b6d23a58b7d71eed05b4068e99b1820413"
+  },
+  "deployedAt": "2026-12-18T22:42:57.059Z"
+}
