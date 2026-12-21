@@ -26,7 +26,7 @@
     "@veilcommerce/payments-hushh": "workspace:*",
     "@veilcommerce/shared": "workspace:*",
     "@veilcommerce/ui": "workspace:*",
-    "lucide-react": "1.89.0",
+    "lucide-react": "1.94.0",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
