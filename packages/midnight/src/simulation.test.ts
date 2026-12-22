@@ -96,4 +96,8 @@ describe('PurchaseEntitlementSimulation', () => {
       const simB = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
       await simA.issue(commitmentA);
       expect(simA.findByCommitment(commitmentA)).toBe('issued');
+      expect(simB.findByCommitment(commitmentA)).toBe('absent');
+    },
+    SIM_TIMEOUT_MS,
+  );
 });

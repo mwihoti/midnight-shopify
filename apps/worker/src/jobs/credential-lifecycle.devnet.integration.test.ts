@@ -1,0 +1,13 @@
+/**
+ * M5 end-to-end lifecycle on the local `undeployed` devnet (node, indexer, proof server). Nothing
+ * here is mocked: the API, the worker's processors, the privacy issuer's chain signer and the holder's
+ * proof all run in this process, and every chain step is a real transaction.
+ *
+ *   claim (API, signed by the holder) -> issue (worker processor -> issuer -> chain)
+ *   -> challenge (API) -> prove (holder, on chain) -> verified (API, read back from the indexer)
+ *   -> replay rejected (chain) -> revoke (worker processor) -> prove after revoke rejected (chain)
+ *
+ * Gated by MIDNIGHT_INTEGRATION=1 and needs the devnet up:
+ *   pnpm --filter @veilcommerce/contracts-purchase-entitlement run env:up
+ *   MIDNIGHT_INTEGRATION=1 pnpm --filter @veilcommerce/worker exec vitest run src/jobs/credential-lifecycle
+ */
