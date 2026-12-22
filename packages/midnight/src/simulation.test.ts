@@ -75,14 +75,16 @@ describe('PurchaseEntitlementSimulation', () => {
       expect(ledger.issuer).not.toEqual(issuerSecretKey);
     },
     SIM_TIMEOUT_MS,
+  );
 
-  it('rotateIssuer() changes who may issue/revoke next', async () => {
-    const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
-    const newSecretKey = new Uint8Array(randomBytes(32));
-    const { pureCircuits } = await import('@veilcommerce/contracts-purchase-entitlement');
-    await sim.rotateIssuer(pureCircuits.deriveIssuerPk(newSecretKey));
-    await expect(sim.issue(commitmentA)).rejects.toThrow('not issuer');
-  });
+  it(
+    'rotateIssuer() changes who may issue/revoke next',
+    async () => {
+      const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
+      const newSecretKey = new Uint8Array(randomBytes(32));
+      const { pureCircuits } = await import('@veilcommerce/contracts-purchase-entitlement');
+      await sim.rotateIssuer(pureCircuits.deriveIssuerPk(newSecretKey));
+      await expect(sim.issue(commitmentA)).rejects.toThrow('not issuer');
 
   it('two independent deployments do not share state', async () => {
     const simA = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
