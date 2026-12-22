@@ -745,6 +745,7 @@ devnet uses the public genesis seed, which must never be used for real funds.
 | Full ZK compile (proving keys)                     | Compact CLI                                            | `node contracts/purchase-entitlement/scripts/compile.mjs`                                                                            |
 | Local devnet (node, indexer, proof server)         | Docker, about 2 GB RAM free                            | `pnpm --filter @veilcommerce/contracts-purchase-entitlement run env:up` (stop: `env:down`)                                            |
 | Chain integration (real devnet)                    | devnet from above                                      | `MIDNIGHT_INTEGRATION=1 pnpm --filter @veilcommerce/midnight exec vitest run src/chain/chain.integration.test.ts`                    |
+| Full lifecycle on devnet (API, worker, issuer, holder proof) | devnet from above | `MIDNIGHT_INTEGRATION=1 pnpm --filter @veilcommerce/worker exec vitest run src/jobs/credential-lifecycle` |
 | Contract regression on devnet                      | devnet from above                                      | `pnpm --filter @veilcommerce/contracts-purchase-entitlement run e2e:onchain`                                                          |
 | Deploy to the devnet and write the manifest        | devnet, env vars below                                 | `MIDNIGHT_NETWORK_ID=undeployed MIDNIGHT_ISSUER_SECRET_HEX=<64 hex> MIDNIGHT_PRIVATE_STATE_PASSWORD=<16+ chars> pnpm --filter @veilcommerce/midnight run deploy:purchase-entitlement` |
 | Browser e2e (credential panel is route-stubbed)    | Playwright Chromium                                    | `pnpm --filter @veilcommerce/web exec playwright install chromium` then `pnpm --filter @veilcommerce/web run e2e`                    |
@@ -756,6 +757,9 @@ devnet uses the public genesis seed, which must never be used for real funds.
 2. Deploy with the command in §13.1. It rewrites `docs/deployments/purchase-entitlement.undeployed.json`.
    Commit the manifest only after the contract source is committed, or it will say `sourceDirty`.
 3. Run the chain integration test (§13.1).
+3a. The lifecycle test (`credential-lifecycle.devnet.integration.test.ts`) deploys its own contract, so it
+    needs only the devnet. Its issuer wallet is the public genesis seed through `devnet-genesis://undeployed`,
+    which is refused on every other network. It takes several minutes, mostly proof generation.
 4. `pnpm --filter @veilcommerce/contracts-purchase-entitlement run env:down`.
 
 **Reset the devnet when a run fails for money reasons.** The genesis wallet's DUST is spent by every
@@ -764,7 +768,8 @@ coin(s)`. Fix it with a clean volume:
 `docker compose -f contracts/purchase-entitlement/compose.midnight.yml --profile network down -v`,
 then `env:up` again.
 
-**Private-state store and password.** The deploy and the chain tests keep private state in a local
+**Private-state store and password.** The lifecycle test uses one fixed devnet-only password, because the
+issuer's store persists between runs. The deploy and the chain tests keep private state in a local
 LevelDB store under `packages/midnight/midnight-level-db` (gitignored). It is locked to the password
 it was created with. If you see `The password does not match this store`, delete that directory after
 a devnet reset. Never reuse it with another network.
