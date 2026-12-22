@@ -479,3 +479,19 @@ describe.skipIf(!available)(
           endpoints,
           wallet,
           privateStateStoreName: `lifecycle-replay-${suffix}`,
+          privateStatePassword: PRIVATE_STATE_PASSWORD,
+        });
+        await expect(
+          proveEntitlementOnChain({
+            providers: proofProviders,
+            contractAddress,
+            opening: openingFor(),
+            challenge: hexToBytes(challengeHex),
+            epoch: 1n,
+            expiresAtSeconds: BigInt(Math.floor(Date.now() / 1000) + 3600),
+          }),
+        ).rejects.toThrow();
+      },
+      TX_TIMEOUT_MS,
+    );
+
