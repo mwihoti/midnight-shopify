@@ -261,3 +261,20 @@ describe.skipIf(!available)(
         issuerSecretRef: ISSUER_SECRET_REF,
         internalToken: INTERNAL_TOKEN,
         chain: {
+          endpoints,
+          walletSeedRef: WALLET_SEED_REF,
+          privateStatePassword: PRIVATE_STATE_PASSWORD,
+        },
+      });
+      const address = await issuerApp.listen({ port: 0, host: '127.0.0.1' });
+      deps = {
+        db: handle,
+        issuer: new IssuerClient({ baseUrl: address, internalToken: INTERNAL_TOKEN }),
+      };
+    }, TX_TIMEOUT_MS);
+
+    afterAll(async () => {
+      await apiApp?.close();
+      await issuerApp?.close();
+      await handle?.close();
+      await wallet?.stop();
