@@ -17,13 +17,18 @@ describe('PurchaseEntitlementSimulation', () => {
     async () => {
       const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
       expect(sim.findByCommitment(commitmentA)).toBe('absent');
+    },
+    SIM_TIMEOUT_MS,
+  );
 
-  it('issue() makes a commitment findable as issued, not absent or revoked', async () => {
-    const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
-    await sim.issue(commitmentA);
-    expect(sim.findByCommitment(commitmentA)).toBe('issued');
-    expect(sim.findByCommitment(commitmentB)).toBe('absent');
-  });
+  it(
+    'issue() makes a commitment findable as issued, not absent or revoked',
+    async () => {
+      const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
+      await sim.issue(commitmentA);
+      expect(sim.findByCommitment(commitmentA)).toBe('issued');
+      expect(sim.findByCommitment(commitmentB)).toBe('absent');
+    },
 
   it('revoke() moves an issued commitment to revoked', async () => {
     const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
