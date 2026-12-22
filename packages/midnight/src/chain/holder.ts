@@ -12,3 +12,19 @@ export const HOLDER_PRIVATE_STATE_ID = 'purchaseEntitlementHolder';
 /** The holder's secret opening of one entitlement (never sent to any server). */
 export interface HolderOpening {
   readonly holderSecret: Uint8Array;
+  readonly entitlementSalt: Uint8Array;
+  /** `storeScope(storeId)`. */
+  readonly scope: Uint8Array;
+  /** `entitlementIdBytes(entitlementId)`. */
+  readonly entitlementId: Uint8Array;
+}
+
+export interface ProveEntitlementOptions {
+  readonly providers: ChainProviders;
+  readonly contractAddress: string;
+  readonly opening: HolderOpening;
+  /** The server challenge the proof is bound to (32 bytes). */
+  readonly challenge: Uint8Array;
+  readonly epoch: bigint;
+  /** Unix seconds after which the chain refuses the proof (`blockTimeLt`). */
+  readonly expiresAtSeconds: bigint;
