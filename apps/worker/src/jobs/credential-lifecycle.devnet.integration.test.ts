@@ -195,3 +195,19 @@ describe.skipIf(!available)(
       admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
       await admin.unsafe(`CREATE DATABASE "${testDbName}"`);
       const url = new URL(adminUrl);
+      url.pathname = `/${testDbName}`;
+      handle = createDb(url.toString(), { max: 3 });
+      await runMigrations(handle);
+
+      apiApp = await buildServer({
+        env: testEnv({
+          DATABASE_URL: url.toString(),
+          APP_BASE_URL: ORIGIN,
+          REDIS_URL: '',
+          MIDNIGHT_NETWORK_ID: 'undeployed',
+          MIDNIGHT_CONTRACT_ADDRESS: contractAddress,
+          MIDNIGHT_NODE_URL: endpoints.nodeUrl,
+          MIDNIGHT_INDEXER_URL: endpoints.indexerUrl,
+          MIDNIGHT_INDEXER_WS_URL: endpoints.indexerWsUrl,
+          MIDNIGHT_PROOF_SERVER_URL: endpoints.proofServerUrl,
+          SECRET_ENCRYPTION_KEY,
