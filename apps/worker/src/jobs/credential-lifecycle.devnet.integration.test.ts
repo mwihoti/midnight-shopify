@@ -111,3 +111,20 @@ const SESSION_COOKIE = 'vc_session';
 const ORIGIN = 'http://localhost:3000';
 /** Issuer key reference. The deploy below and the issuer's chain signer both derive from it. */
 const ISSUER_SECRET_REF = `local-dev://lifecycle-${suffix}`;
+/** The devnet genesis wallet pays for every transaction, the issuer's included. Devnet only. */
+const WALLET_SEED_REF = 'devnet-genesis://undeployed';
+/**
+ * Devnet-only password for the level private-state stores. Fixed on purpose: the issuer's store
+ * (`privacy-issuer-undeployed`) persists across runs under the worker's working directory, and a random
+ * password per run would make the next run unable to open it. Never use this value on any other network.
+ */
+const PRIVATE_STATE_PASSWORD = 'Lifecycle-devnet-only-2026!Aa';
+
+/** A devnet transaction (proof generation included) can take minutes on a laptop. */
+const TX_TIMEOUT_MS = 15 * 60_000;
+
+describe.skipIf(!available)(
+  'M5 credential lifecycle on the local devnet (MIDNIGHT_INTEGRATION=1)',
+  () => {
+    let admin: ReturnType<typeof postgres>;
+    let handle: DbHandle;
