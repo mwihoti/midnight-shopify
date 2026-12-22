@@ -412,3 +412,19 @@ describe.skipIf(!available)(
             endpoints,
             wallet,
             privateStateStoreName: `lifecycle-read-${suffix}`,
+            privateStatePassword: PRIVATE_STATE_PASSWORD,
+          }),
+          issuerSecretKey: resolveIssuerSecretKey(ISSUER_SECRET_REF),
+          contractAddress,
+        });
+        expect(await issuer.findByCommitment(commitmentHex)).toBe('issued');
+      },
+      TX_TIMEOUT_MS,
+    );
+
+    it(
+      'the holder proves on chain and the verifier API reports the challenge verified',
+      async () => {
+        const challenge = await apiCall('POST', '/credential-challenges');
+        expect(challenge.statusCode, challenge.body).toBe(201);
+        challengeId = challenge.json().challengeId as string;
