@@ -41,14 +41,18 @@ describe('PurchaseEntitlementSimulation', () => {
       expect(sim.findByCommitment(commitmentA)).toBe('revoked');
     },
     SIM_TIMEOUT_MS,
+  );
 
-  it('revoking a commitment that was never issued still succeeds (the contract trusts the authorised issuer, not tree membership, for revoke)', async () => {
-    const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
-    await sim.revoke(commitmentA);
-    expect(sim.findByCommitment(commitmentA)).toBe('absent');
-  });
+  it(
+    'revoking a commitment that was never issued still succeeds (the contract trusts the authorised issuer, not tree membership, for revoke)',
+    async () => {
+      const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
+      await sim.revoke(commitmentA);
+      expect(sim.findByCommitment(commitmentA)).toBe('absent');
+    },
+    SIM_TIMEOUT_MS,
+  );
 
-  it('rejects double revocation', async () => {
     const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
     await sim.issue(commitmentA);
     await sim.revoke(commitmentA);
