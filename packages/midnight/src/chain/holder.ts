@@ -45,3 +45,18 @@ export async function proveEntitlementOnChain(options: ProveEntitlementOptions) 
       scope: opening.scope,
       entitlementId: opening.entitlementId,
     }),
+  );
+  return submitCallTx(options.providers, {
+    compiledContract: CompiledPurchaseEntitlement,
+    contractAddress: options.contractAddress,
+    circuitId: 'proveEntitlement',
+    privateStateId: HOLDER_PRIVATE_STATE_ID,
+    args: [
+      opening.scope,
+      opening.entitlementId,
+      options.challenge,
+      options.epoch,
+      options.expiresAtSeconds,
+    ],
+  });
+}

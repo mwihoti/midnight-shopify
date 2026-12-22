@@ -17,3 +17,5 @@ export {
   type CommitmentStatus,
   type IssuerChainOptions,
 } from './issuer.js';
+export {
+  HOLDER_PRIVATE_STATE_ID,
