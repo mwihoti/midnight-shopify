@@ -512,3 +512,20 @@ describe.skipIf(!available)(
 
         const descriptor = await apiCall('GET', '/credential');
         expect(descriptor.json()).toMatchObject({ credentialStatus: 'revoked' });
+
+        // The API refuses new challenges for a revoked entitlement (anti-enumeration 404).
+        const afterRevoke = await apiCall('POST', '/credential-challenges');
+        expect(afterRevoke.statusCode, afterRevoke.body).toBe(404);
+
+        const proofProviders = buildChainProviders({
+          endpoints,
+          wallet,
+          privateStateStoreName: `lifecycle-revoked-${suffix}`,
+          privateStatePassword: PRIVATE_STATE_PASSWORD,
+        });
+        await expect(
+          proveEntitlementOnChain({
+            providers: proofProviders,
+            contractAddress,
+            opening: openingFor(),
+            challenge: staleChallenge,
