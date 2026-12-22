@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import { GENESIS_DEV_SEED } from '@veilcommerce/midnight/chain';
 
 import {
   resolveIssuerSecretKey,
   resolveLocalDevSecret,
+  resolveWalletSeed,
   UnsupportedSecretBackendError,
 } from './secret-resolver.js';
 
@@ -36,3 +38,17 @@ describe('resolveIssuerSecretKey', () => {
     }
   });
 });
+
+describe('resolveWalletSeed', () => {
+  it('resolves devnet-genesis:// to the public genesis seed on undeployed', () => {
+    const seed = resolveWalletSeed('devnet-genesis://undeployed', 'undeployed');
+    expect(seed.length).toBe(32);
+    expect(Buffer.from(seed).toString('hex')).toBe(GENESIS_DEV_SEED);
+  });
+
+  it('refuses devnet-genesis:// on every other network, including preview', () => {
+    for (const network of ['preview', 'mainnet', '']) {
+      expect(() => resolveWalletSeed('devnet-genesis://undeployed', network)).toThrow(
+        /only valid on the undeployed network/,
+      );
+    }
