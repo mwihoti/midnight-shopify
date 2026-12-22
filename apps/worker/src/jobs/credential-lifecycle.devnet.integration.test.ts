@@ -94,3 +94,20 @@ async function postgresReachable(url: string): Promise<boolean> {
 }
 
 const available = enabled ? await postgresReachable(adminUrl) : false;
+
+/** The `.env.example` defaults with per-test overrides, as the other worker integration tests do. */
+function testEnv(overrides: Record<string, string>): ApiEnv {
+  const examplePath = resolve(import.meta.dirname, '../../../../.env.example');
+  const parsed = parseDotenv(readFileSync(examplePath, 'utf8'));
+  return loadApiEnv({ ...parsed, NODE_ENV: 'test', LOG_LEVEL: 'silent', ...overrides });
+}
+
+const suffix = randomBytes(4).toString('hex');
+const testDbName = `veilcommerce_lifecycle_devnet_${suffix}`;
+const PASSWORD = 'correct horse battery staple';
+const INTERNAL_TOKEN = `lifecycle-internal-token-${suffix}-0123456789abcdef`;
+const SECRET_ENCRYPTION_KEY = '0'.repeat(64);
+const SESSION_COOKIE = 'vc_session';
+const ORIGIN = 'http://localhost:3000';
+/** Issuer key reference. The deploy below and the issuer's chain signer both derive from it. */
+const ISSUER_SECRET_REF = `local-dev://lifecycle-${suffix}`;
