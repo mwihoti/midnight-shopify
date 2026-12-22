@@ -529,3 +529,12 @@ describe.skipIf(!available)(
             contractAddress,
             opening: openingFor(),
             challenge: staleChallenge,
+            epoch: 1n,
+            expiresAtSeconds: BigInt(Math.floor(Date.now() / 1000) + 3600),
+          }),
+        ).rejects.toThrow(/revoked/i);
+      },
+      TX_TIMEOUT_MS,
+    );
+  },
+);
