@@ -278,3 +278,20 @@ describe.skipIf(!available)(
       await issuerApp?.close();
       await handle?.close();
       await wallet?.stop();
+      if (admin) {
+        await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
+        await admin.end({ timeout: 2 });
+      }
+    });
+
+    /** A paid order with one active entitlement, fulfilled through the same path webhooks use. */
+    async function seedEntitlement(): Promise<void> {
+      productCounter += 1;
+      const label = `lifecycle-${suffix}-${productCounter}`;
+      const buyerEmail = `buyer-${label}@example.com`;
+
+      const productId = await withStoreScope(handle, storeId, async (scope) => {
+        const product = await productsRepository.create(
+          scope,
+          { slug: label, title: `Lifecycle product ${productCounter}`, priceMinor: 1_000n },
+          { userId },
