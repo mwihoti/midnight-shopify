@@ -211,3 +211,20 @@ describe.skipIf(!available)(
           MIDNIGHT_INDEXER_WS_URL: endpoints.indexerWsUrl,
           MIDNIGHT_PROOF_SERVER_URL: endpoints.proofServerUrl,
           SECRET_ENCRYPTION_KEY,
+        }),
+        db: handle,
+        rateLimit: { max: 10_000, timeWindow: '1 minute' },
+      });
+      await apiApp.ready();
+
+      const registered = await apiApp.inject({
+        method: 'POST',
+        url: '/v1/auth/register',
+        headers: { origin: ORIGIN },
+        payload: {
+          email: `lifecycle-${suffix}@example.com`,
+          password: PASSWORD,
+          orgName: 'Lifecycle Org',
+        },
+      });
+      expect(registered.statusCode, registered.body).toBe(201);
