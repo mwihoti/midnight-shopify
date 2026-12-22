@@ -128,3 +128,20 @@ describe.skipIf(!available)(
   () => {
     let admin: ReturnType<typeof postgres>;
     let handle: DbHandle;
+    let endpoints: MidnightEndpoints;
+    let wallet: SeedWallet;
+    let contractAddress: string;
+    let apiApp: ApiServer;
+    let issuerApp: Awaited<ReturnType<typeof buildIssuerApp>>;
+    let deps: CredentialIssuanceJobDeps;
+    let userId: string;
+    let storeId: string;
+    let storeSlug: string;
+    let productCounter = 0;
+
+    // The holder's secrets for the one entitlement the lifecycle exercises.
+    const holderSecret = new Uint8Array(randomBytes(32));
+    const entitlementSalt = new Uint8Array(randomBytes(32));
+    let entitlementId: string;
+    let orderId: string;
+    let commitmentHex: string;
