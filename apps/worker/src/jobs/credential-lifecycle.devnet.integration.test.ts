@@ -44,3 +44,20 @@ import {
   buildChainProviders,
   buildSeedWallet,
   GENESIS_DEV_SEED,
+  isProofFulfilled,
+  PurchaseEntitlementIssuerChain,
+  proveEntitlementOnChain,
+  type SeedWallet,
+} from '@veilcommerce/midnight/chain';
+import { endpointsFromEnv, type MidnightEndpoints } from '@veilcommerce/midnight';
+import { buildIssuerApp } from '@veilcommerce/privacy-issuer/app';
+import { resolveIssuerSecretKey } from '@veilcommerce/privacy-issuer/secret-resolver';
+import { hmacHex, sealSecret } from '@veilcommerce/shared';
+import { config as loadDotenv, parse as parseDotenv } from 'dotenv';
+import postgres from 'postgres';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { IssuerClient } from '../issuer-client.js';
+import {
+  processIssueCredential,
+  processRevokeCredential,
