@@ -54,3 +54,20 @@ export function resolveIssuerSecretKey(ref: string): Uint8Array {
   throw new UnsupportedSecretBackendError(scheme ?? ref);
 }
 
+const DEVNET_GENESIS_SCHEME = 'devnet-genesis';
+
+/**
+ * Resolves the chain wallet's seed. `local-dev://` gives a deterministic key that holds no funds, so
+ * on a devnet the issuer's wallet needs the public genesis dev seed, which the undeployed network pre-funds.
+ * `devnet-genesis://` is refused on every other network, and the seed is the same public constant
+ * `assertSeedAllowed` refuses outside `undeployed`.
+ */
+export function resolveWalletSeed(ref: string, networkId: string): Uint8Array {
+  const match = SCHEME_REF.exec(ref);
+  if (match?.[1]?.toLowerCase() === DEVNET_GENESIS_SCHEME) {
+    if (networkId !== 'undeployed') {
+      throw new Error(
+        `MIDNIGHT_WALLET_SEED_REF "${DEVNET_GENESIS_SCHEME}://" is only valid on the undeployed network`,
+      );
+    }
+    return new Uint8Array(Buffer.from(GENESIS_DEV_SEED, 'hex'));
