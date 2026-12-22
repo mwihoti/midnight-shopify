@@ -445,3 +445,20 @@ describe.skipIf(!available)(
           epoch: 1n,
           expiresAtSeconds: BigInt(Math.floor(Date.now() / 1000) + 3600),
         });
+
+        expect(
+          await isProofFulfilled({
+            endpoints,
+            contractAddress,
+            proofRecord: proofRecordFor(
+              hexToBytes(challengeHex),
+              storeScope(storeId),
+              entitlementIdBytes(entitlementId),
+            ),
+          }),
+        ).toBe(true);
+
+        // The verifier route reads the indexer; the indexer can lag the node by a few blocks.
+        let status = '';
+        for (let attempt = 0; attempt < 60 && status !== 'verified'; attempt += 1) {
+          const response = await apiCall('GET', `/credential-challenges/${challengeId}`);
