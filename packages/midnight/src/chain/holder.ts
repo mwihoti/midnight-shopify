@@ -28,3 +28,20 @@ export interface ProveEntitlementOptions {
   readonly epoch: bigint;
   /** Unix seconds after which the chain refuses the proof (`blockTimeLt`). */
   readonly expiresAtSeconds: bigint;
+}
+
+/**
+ * Submits `proveEntitlement` as the holder. The circuit asserts the holder's commitment is a member
+ * of the entitlements tree and records `proofRecord(challenge, scope, entitlementId)` in `fulfilled`,
+ * which a verifier reads with `isProofFulfilled`. A replayed challenge is rejected on chain.
+ */
+export async function proveEntitlementOnChain(options: ProveEntitlementOptions) {
+  const { opening } = options;
+  await options.providers.privateStateProvider.forContract(options.contractAddress).set(
+    HOLDER_PRIVATE_STATE_ID,
+    emptyPrivateState({
+      holderSecret: opening.holderSecret,
+      entitlementSalt: opening.entitlementSalt,
+      scope: opening.scope,
+      entitlementId: opening.entitlementId,
+    }),
