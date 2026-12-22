@@ -71,3 +71,6 @@ export function resolveWalletSeed(ref: string, networkId: string): Uint8Array {
       );
     }
     return new Uint8Array(Buffer.from(GENESIS_DEV_SEED, 'hex'));
+  }
+  return resolveIssuerSecretKey(ref);
+}
