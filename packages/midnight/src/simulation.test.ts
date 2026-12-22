@@ -64,12 +64,17 @@ describe('PurchaseEntitlementSimulation', () => {
     SIM_TIMEOUT_MS,
   );
 
-    await sim.issue(commitmentA);
-    await sim.revoke(commitmentA);
-    const ledger = sim.ledger();
-    expect([...ledger.revokedHandles]).not.toContainEqual(commitmentA);
-    expect(ledger.issuer).not.toEqual(issuerSecretKey);
-  });
+  it(
+    'never leaks the issuer secret key or a revoked commitment via the raw ledger',
+    async () => {
+      const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
+      await sim.issue(commitmentA);
+      await sim.revoke(commitmentA);
+      const ledger = sim.ledger();
+      expect([...ledger.revokedHandles]).not.toContainEqual(commitmentA);
+      expect(ledger.issuer).not.toEqual(issuerSecretKey);
+    },
+    SIM_TIMEOUT_MS,
 
   it('rotateIssuer() changes who may issue/revoke next', async () => {
     const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
