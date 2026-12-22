@@ -31,7 +31,11 @@ import { INTERNAL_TOKEN_HEADER, registerInternalAuth } from './internal-auth.js'
 import { ChainIssuerSigner } from './chain-issuer-signer.js';
 import { MidnightSimulationSigner } from './midnight-simulation-signer.js';
 import type { ChainSignerSettings } from './signer-mode.js';
-import { resolveIssuerSecretKey, UnsupportedSecretBackendError } from './secret-resolver.js';
+import {
+  resolveIssuerSecretKey,
+  resolveWalletSeed,
+  UnsupportedSecretBackendError,
+} from './secret-resolver.js';
 import { IssuerNotConfiguredError, NotConfiguredSigner, type IssuerSigner } from './signer.js';
 
 export const ISSUER_MILESTONE = 'M5' as const;
@@ -66,7 +70,7 @@ async function resolveSigner(options: {
         endpoints: options.chain.endpoints,
         contractAddress: options.contractAddress,
         issuerSecretKey,
-        walletSeed: resolveIssuerSecretKey(options.chain.walletSeedRef),
+        walletSeed: resolveWalletSeed(options.chain.walletSeedRef, options.networkId ?? ''),
         privateStatePassword: options.chain.privateStatePassword,
       });
     }

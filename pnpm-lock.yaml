@@ -503,6 +503,9 @@ importers:
       '@veilcommerce/email':
         specifier: workspace:*
         version: link:../../packages/email
+      '@veilcommerce/midnight':
+        specifier: workspace:*
+        version: link:../../packages/midnight
       '@veilcommerce/payments':
         specifier: workspace:*
         version: link:../../packages/payments

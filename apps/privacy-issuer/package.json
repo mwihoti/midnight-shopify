@@ -9,6 +9,10 @@
     "./app": {
       "types": "./src/app.ts",
       "default": "./src/app.ts"
+    },
+    "./secret-resolver": {
+      "types": "./src/secret-resolver.ts",
+      "default": "./src/secret-resolver.ts"
     }
   },
   "scripts": {
