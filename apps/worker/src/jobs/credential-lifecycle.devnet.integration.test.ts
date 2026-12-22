@@ -295,3 +295,19 @@ describe.skipIf(!available)(
           scope,
           { slug: label, title: `Lifecycle product ${productCounter}`, priceMinor: 1_000n },
           { userId },
+        );
+        const version = await productAssetsRepository.nextVersion(scope, product.id);
+        const pending = await productAssetsRepository.createPending(scope, {
+          productId: product.id,
+          objectKey: `stores/${storeId}/products/${product.id}/assets/${randomBytes(8).toString('hex')}/v${version ?? 1}/file.pdf`,
+          version: version ?? 1,
+          fileName: `${label}.pdf`,
+          contentType: 'application/pdf',
+          intentExpiresAt: new Date(Date.now() + 600_000),
+        });
+        await productAssetsRepository.markVerified(scope, pending?.id ?? '', {
+          contentHash: 'e'.repeat(64),
+          sizeBytes: 256n,
+        });
+        return product.id;
+      });
