@@ -428,3 +428,20 @@ describe.skipIf(!available)(
         const challenge = await apiCall('POST', '/credential-challenges');
         expect(challenge.statusCode, challenge.body).toBe(201);
         challengeId = challenge.json().challengeId as string;
+        challengeHex = challenge.json().challenge as string;
+        expect(challengeHex).toMatch(/^[0-9a-f]{64}$/i);
+
+        const proofProviders = buildChainProviders({
+          endpoints,
+          wallet,
+          privateStateStoreName: `lifecycle-holder-${suffix}`,
+          privateStatePassword: PRIVATE_STATE_PASSWORD,
+        });
+        await proveEntitlementOnChain({
+          providers: proofProviders,
+          contractAddress,
+          opening: openingFor(),
+          challenge: hexToBytes(challengeHex),
+          epoch: 1n,
+          expiresAtSeconds: BigInt(Math.floor(Date.now() / 1000) + 3600),
+        });
