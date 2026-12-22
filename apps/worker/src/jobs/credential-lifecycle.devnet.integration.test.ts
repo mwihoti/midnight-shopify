@@ -11,3 +11,20 @@
  *   pnpm --filter @veilcommerce/contracts-purchase-entitlement run env:up
  *   MIDNIGHT_INTEGRATION=1 pnpm --filter @veilcommerce/worker exec vitest run src/jobs/credential-lifecycle
  */
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import { buildServer, type ApiServer } from '@veilcommerce/api/server';
+import { loadApiEnv, type ApiEnv } from '@veilcommerce/config';
+import {
+  createDb,
+  type DbHandle,
+  entitlementsRepository,
+  fulfillmentRepository,
+  ordersRepository,
+  privacyCredentialsRepository,
+  productAssetsRepository,
+  productsRepository,
+  runMigrations,
+  withServiceScope,
