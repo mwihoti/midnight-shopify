@@ -243,8 +243,8 @@ importers:
         specifier: 6.0.0
         version: 6.0.0
       '@noble/hashes':
-        specifier: 2.5.0
-        version: 2.5.0
+        specifier: 2.5.1
+        version: 2.5.1
       '@veilcommerce/commerce':
         specifier: workspace:*
         version: link:../../packages/commerce
@@ -314,7 +314,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@22.20.8)(jsdom@31.1.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 5.1.2(@types/node@22.20.8)(jsdom@31.1.0(@noble/hashes@2.5.1))(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   apps/privacy-issuer:
     dependencies:
@@ -361,8 +361,8 @@ importers:
         specifier: 2.0.1
         version: 2.0.1(@effect/platform@0.97.2(effect@3.22.6))(tar-stream@3.3.0(bare-buffer@3.7.4))(testcontainers@12.2.3(bare-buffer@3.7.4))(ws@8.23.2)
       '@noble/hashes':
-        specifier: 2.5.0
-        version: 2.5.0
+        specifier: 2.5.1
+        version: 2.5.1
       '@veilcommerce/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -417,7 +417,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@22.20.8)(jsdom@31.1.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 5.1.2(@types/node@22.20.8)(jsdom@31.1.0(@noble/hashes@2.5.1))(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   apps/web:
     dependencies:
@@ -720,8 +720,8 @@ importers:
         specifier: 2.0.1
         version: 2.0.1(@effect/platform@0.97.2(effect@3.22.6))(tar-stream@3.3.0(bare-buffer@3.7.4))(testcontainers@12.2.3(bare-buffer@3.7.4))(ws@8.23.2)
       '@noble/hashes':
-        specifier: 2.5.0
-        version: 2.5.0
+        specifier: 2.5.1
+        version: 2.5.1
       '@veilcommerce/config':
         specifier: workspace:*
         version: link:../config
@@ -755,7 +755,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@22.20.8)(jsdom@31.1.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 5.1.2(@types/node@22.20.8)(jsdom@31.1.0(@noble/hashes@2.5.1))(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/midnight-credentials:
     dependencies:
@@ -870,8 +870,8 @@ importers:
         specifier: 5.0.2
         version: 5.0.2
       '@noble/hashes':
-        specifier: 2.5.0
-        version: 2.5.0
+        specifier: 2.5.1
+        version: 2.5.1
       '@veilcommerce/config':
         specifier: workspace:*
         version: link:../config
@@ -926,7 +926,7 @@ importers:
         version: 8.18.2
       jsdom:
         specifier: 31.1.0
-        version: 31.1.0(@noble/hashes@2.5.0)
+        version: 31.1.0(@noble/hashes@2.5.1)
       rxjs:
         specifier: 7.8.2
         version: 7.8.2
@@ -944,7 +944,7 @@ importers:
         version: 3.6.0(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@22.20.8)(jsdom@31.1.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 5.1.2(@types/node@22.20.8)(jsdom@31.1.0(@noble/hashes@2.5.1))(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       ws:
         specifier: 8.23.2
         version: 8.23.2
@@ -2328,6 +2328,10 @@ packages:
 
   '@noble/hashes@2.5.0':
     resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.5.1':
+    resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
     engines: {node: '>= 20.19.0'}
 
   '@oxc-project/types@0.161.0':
@@ -5377,6 +5381,10 @@ snapshots:
     optionalDependencies:
       '@noble/hashes': 2.5.0
 
+  '@exodus/bytes@1.16.0(@noble/hashes@2.5.1)':
+    optionalDependencies:
+      '@noble/hashes': 2.5.1
+
   '@fastify/ajv-compiler@4.0.9':
     dependencies:
       ajv: 8.20.0
@@ -5696,7 +5704,7 @@ snapshots:
     dependencies:
       '@midnightntwrk/onchain-runtime-v4': 4.0.2
       '@noble/curves': 2.5.0
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       '@types/object-inspect': 1.13.0
       object-inspect: 1.14.0
 
@@ -5827,7 +5835,7 @@ snapshots:
       '@midnightntwrk/midnight-js-types': 5.0.2
       '@midnightntwrk/midnight-js-utils': 5.0.2
       '@noble/ciphers': 2.5.0
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       abstract-level: 3.1.1
       buffer: 6.0.3
       level: 10.0.0
@@ -5839,7 +5847,7 @@ snapshots:
       '@midnightntwrk/midnight-js-types': 6.0.0
       '@midnightntwrk/midnight-js-utils': 6.0.0
       '@noble/ciphers': 2.5.0
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       abstract-level: 3.1.1
       buffer: 6.0.3
       level: 10.0.0
@@ -6288,6 +6296,8 @@ snapshots:
   '@noble/hashes@1.8.2': {}
 
   '@noble/hashes@2.5.0': {}
+
+  '@noble/hashes@2.5.1': {}
 
   '@oxc-project/types@0.161.0': {}
 
@@ -7360,6 +7370,13 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
+  data-urls@8.0.0(@noble/hashes@2.5.1):
+    dependencies:
+      whatwg-mimetype: 5.0.0
+      whatwg-url: 17.3.1(@noble/hashes@2.5.1)
+    transitivePeerDependencies:
+      - '@noble/hashes'
+
   dateformat@4.6.3: {}
 
   debug@4.4.3:
@@ -7865,6 +7882,12 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
+  html-encoding-sniffer@7.0.0(@noble/hashes@2.5.1):
+    dependencies:
+      '@exodus/bytes': 1.16.0(@noble/hashes@2.5.1)
+    transitivePeerDependencies:
+      - '@noble/hashes'
+
   http-errors@2.0.1:
     dependencies:
       depd: 2.0.0
@@ -7958,6 +7981,29 @@ snapshots:
       webidl-conversions: 8.0.1
       whatwg-mimetype: 5.0.0
       whatwg-url: 17.3.1(@noble/hashes@2.5.0)
+      xml-name-validator: 5.0.0
+    transitivePeerDependencies:
+      - '@noble/hashes'
+
+  jsdom@31.1.0(@noble/hashes@2.5.1):
+    dependencies:
+      '@exodus/bytes': 1.16.0(@noble/hashes@2.5.1)
+      bcp-47: 3.0.1
+      bcp-47-match: 3.0.0
+      data-urls: 8.0.0(@noble/hashes@2.5.1)
+      decimal.js: 10.6.0
+      html-encoding-sniffer: 7.0.0(@noble/hashes@2.5.1)
+      is-potential-custom-element-name: 1.0.1
+      lru-cache: 11.6.0
+      parse5: 8.1.1
+      parse5-parser-stream: 8.1.1
+      saxes: 6.0.0
+      tough-cookie: 6.1.0
+      undici: 8.14.1
+      w3c-xmlserializer: 6.0.0
+      webidl-conversions: 8.0.1
+      whatwg-mimetype: 5.0.0
+      whatwg-url: 17.3.1(@noble/hashes@2.5.1)
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - '@noble/hashes'
@@ -8832,6 +8878,28 @@ snapshots:
     transitivePeerDependencies:
       - msw
 
+  vitest@5.1.2(@types/node@22.20.8)(jsdom@31.1.0(@noble/hashes@2.5.1))(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)):
+    dependencies:
+      '@types/chai': 5.2.3
+      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      chai: 6.3.0
+      es-module-lexer: 2.3.2
+      expect-type: 1.4.0
+      magic-string: 1.4.5
+      obug: 3.0.0
+      picomatch: 4.0.7
+      std-env: 4.3.0
+      tinybench: 6.2.5
+      tinyexec: 1.5.1
+      tinyglobby: 0.2.17
+      vite: 8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+      why-is-node-running: 3.2.1
+    optionalDependencies:
+      '@types/node': 22.20.8
+      jsdom: 31.1.0(@noble/hashes@2.5.1)
+    transitivePeerDependencies:
+      - msw
+
   w3c-xmlserializer@6.0.0:
     dependencies:
       xml-name-validator: 5.0.0
@@ -8849,6 +8917,14 @@ snapshots:
   whatwg-url@17.3.1(@noble/hashes@2.5.0):
     dependencies:
       '@exodus/bytes': 1.16.0(@noble/hashes@2.5.0)
+      tr46: 7.0.0
+      webidl-conversions: 8.0.1
+    transitivePeerDependencies:
+      - '@noble/hashes'
+
+  whatwg-url@17.3.1(@noble/hashes@2.5.1):
+    dependencies:
+      '@exodus/bytes': 1.16.0(@noble/hashes@2.5.1)
       tr46: 7.0.0
       webidl-conversions: 8.0.1
     transitivePeerDependencies:

@@ -31,7 +31,7 @@
     "@midnightntwrk/midnight-js-contracts": "6.0.0",
     "@midnightntwrk/midnight-js-indexer-public-data-provider": "6.0.0",
     "@midnightntwrk/midnight-js-protocol": "6.0.0",
-    "@noble/hashes": "2.5.0",
+    "@noble/hashes": "2.5.1",
     "@veilcommerce/commerce": "workspace:*",
     "@veilcommerce/config": "workspace:*",
     "@veilcommerce/db": "workspace:*",

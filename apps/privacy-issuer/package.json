@@ -38,7 +38,7 @@
     "@midnightntwrk/midnight-js-types": "6.0.0",
     "@midnightntwrk/midnight-js-utils": "6.0.0",
     "@midnightntwrk/wallet-sdk": "2.0.1",
-    "@noble/hashes": "2.5.0",
+    "@noble/hashes": "2.5.1",
     "@veilcommerce/config": "workspace:*",
     "@veilcommerce/midnight": "workspace:*",
     "@veilcommerce/shared": "workspace:*",
