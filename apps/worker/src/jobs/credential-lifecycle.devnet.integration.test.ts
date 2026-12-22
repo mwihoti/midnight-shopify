@@ -495,3 +495,20 @@ describe.skipIf(!available)(
       TX_TIMEOUT_MS,
     );
 
+    it(
+      'the worker revokes: the API stops issuing challenges, and a proof made after revoke is rejected on chain',
+      async () => {
+        // A challenge issued while the credential is still active, to prove against after revocation.
+        const beforeRevoke = await apiCall('POST', '/credential-challenges');
+        expect(beforeRevoke.statusCode, beforeRevoke.body).toBe(201);
+        const staleChallenge = hexToBytes(beforeRevoke.json().challenge as string);
+
+        await processRevokeCredential(deps, {
+          type: 'revoke_credential',
+          storeId,
+          credentialId,
+          reason: 'refund_confirmed',
+        });
+
+        const descriptor = await apiCall('GET', '/credential');
+        expect(descriptor.json()).toMatchObject({ credentialStatus: 'revoked' });
