@@ -43,7 +43,7 @@
     "@veilcommerce/midnight": "workspace:*",
     "@veilcommerce/shared": "workspace:*",
     "dotenv": "18.0.10",
-    "effect": "3.22.6",
+    "effect": "4.2.1",
     "fastify": "5.12.8",
     "fastify-type-provider-zod": "7.0.0",
     "pino": "10.4.0",

@@ -50,7 +50,7 @@
     "@noble/hashes": "2.5.0",
     "@veilcommerce/config": "workspace:*",
     "@veilcommerce/contracts-purchase-entitlement": "workspace:*",
-    "effect": "3.22.6",
+    "effect": "4.2.1",
     "rxjs": "7.8.2",
     "tweetnacl": "1.0.3",
     "ws": "8.23.2"
