@@ -178,3 +178,20 @@ describe.skipIf(!available)(
       wallet = await buildSeedWallet({ endpoints, seedHex: GENESIS_DEV_SEED });
       await wallet.start();
       await wallet.waitUntilSynced();
+      const deployProviders = buildChainProviders({
+        endpoints,
+        wallet,
+        privateStateStoreName: `lifecycle-deploy-${suffix}`,
+        privateStatePassword: PRIVATE_STATE_PASSWORD,
+      });
+      const deployed = await PurchaseEntitlementIssuerChain.deploy({
+        endpoints,
+        providers: deployProviders,
+        issuerSecretKey: resolveIssuerSecretKey(ISSUER_SECRET_REF),
+      });
+      contractAddress = deployed.contractAddress;
+
+      // 2. Database, API (with the contract address the credential routes need), a merchant and a store.
+      admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
+      await admin.unsafe(`CREATE DATABASE "${testDbName}"`);
+      const url = new URL(adminUrl);
