@@ -28,3 +28,19 @@ import {
   productsRepository,
   runMigrations,
   withServiceScope,
+  withStoreScope,
+} from '@veilcommerce/db';
+import {
+  bytesToHex,
+  commitmentFor,
+  entitlementIdBytes,
+  hexToBytes,
+  holderPublicKeyHex,
+  proofRecordFor,
+  signClaim,
+  storeScope,
+} from '@veilcommerce/midnight/credential';
+import {
+  buildChainProviders,
+  buildSeedWallet,
+  GENESIS_DEV_SEED,
