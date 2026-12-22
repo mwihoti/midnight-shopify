@@ -8,11 +8,15 @@ const issuerSecretKey = new Uint8Array(32).fill(7);
 const commitmentA = new Uint8Array(32).fill(1);
 const commitmentB = new Uint8Array(32).fill(2);
 
+/** Each test generates real proofs; the default 5 s is too tight under a parallel turbo run. */
+const SIM_TIMEOUT_MS = 120_000;
+
 describe('PurchaseEntitlementSimulation', () => {
-  it('starts with every commitment absent', async () => {
-    const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
-    expect(sim.findByCommitment(commitmentA)).toBe('absent');
-  });
+  it(
+    'starts with every commitment absent',
+    async () => {
+      const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);
+      expect(sim.findByCommitment(commitmentA)).toBe('absent');
 
   it('issue() makes a commitment findable as issued, not absent or revoked', async () => {
     const sim = await PurchaseEntitlementSimulation.deploy(issuerSecretKey);

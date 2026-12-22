@@ -19,3 +19,7 @@ export {
 } from './issuer.js';
 export {
   HOLDER_PRIVATE_STATE_ID,
+  proveEntitlementOnChain,
+  type HolderOpening,
+  type ProveEntitlementOptions,
+} from './holder.js';
