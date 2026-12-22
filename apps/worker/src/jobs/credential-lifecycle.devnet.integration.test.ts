@@ -378,3 +378,20 @@ describe.skipIf(!available)(
           networkId: 'undeployed',
           scopeHex: bytesToHex(storeScope(storeId)),
         });
+
+        const row = await withServiceScope(handle, (scope) =>
+          privacyCredentialsRepository.getByEntitlementId(scope, storeId, entitlementId),
+        );
+        expect(row?.commitment).toBe(commitmentHex);
+        credentialId = row?.id ?? '';
+        expect(credentialId).not.toBe('');
+      },
+      TX_TIMEOUT_MS,
+    );
+
+    it(
+      'the worker issues the commitment on chain: unclaimed -> active, visible to the issuer contract',
+      async () => {
+        await processIssueCredential(deps, {
+          type: 'issue_credential',
+          storeId,
