@@ -395,3 +395,20 @@ describe.skipIf(!available)(
         await processIssueCredential(deps, {
           type: 'issue_credential',
           storeId,
+          credentialId,
+          entitlementId,
+        });
+
+        const row = await withServiceScope(handle, (scope) =>
+          privacyCredentialsRepository.getById(scope, storeId, credentialId),
+        );
+        expect(row?.status).toBe('active');
+        expect(row?.contractAddress).toBe(contractAddress);
+        expect(row?.issueTxRef).toEqual(expect.any(String));
+
+        const issuer = await PurchaseEntitlementIssuerChain.connect({
+          endpoints,
+          providers: buildChainProviders({
+            endpoints,
+            wallet,
+            privateStateStoreName: `lifecycle-read-${suffix}`,
