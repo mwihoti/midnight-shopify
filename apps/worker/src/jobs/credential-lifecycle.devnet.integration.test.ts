@@ -78,3 +78,19 @@ const adminUrl =
 if (/neon\.tech|vercel|supabase\.co/i.test(adminUrl)) {
   throw new Error(
     'credential lifecycle test refuses a hosted Postgres; use the local Docker service',
+  );
+}
+
+async function postgresReachable(url: string): Promise<boolean> {
+  const client = postgres(url, { max: 1, connect_timeout: 3, onnotice: () => {} });
+  try {
+    await client`select 1`;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await client.end({ timeout: 1 });
+  }
+}
+
+const available = enabled ? await postgresReachable(adminUrl) : false;
