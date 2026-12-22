@@ -161,3 +161,20 @@ describe.skipIf(!available)(
       holderSecret: Uint8Array;
       entitlementSalt: Uint8Array;
       scope: Uint8Array;
+      entitlementId: Uint8Array;
+    } {
+      return {
+        holderSecret,
+        entitlementSalt,
+        scope: storeScope(storeId),
+        entitlementId: entitlementIdBytes(entitlementId),
+      };
+    }
+
+    beforeAll(async () => {
+      endpoints = endpointsFromEnv({ MIDNIGHT_NETWORK_ID: 'undeployed' });
+
+      // 1. Deploy the contract with the same issuer key the issuer will later resolve from its reference.
+      wallet = await buildSeedWallet({ endpoints, seedHex: GENESIS_DEV_SEED });
+      await wallet.start();
+      await wallet.waitUntilSynced();
