@@ -17,6 +17,8 @@
  */
 import { createHash } from 'node:crypto';
 
+import { GENESIS_DEV_SEED } from '@veilcommerce/midnight/chain';
+
 export class UnsupportedSecretBackendError extends Error {
   override readonly name = 'UnsupportedSecretBackendError';
   constructor(readonly scheme: string) {
@@ -51,3 +53,4 @@ export function resolveIssuerSecretKey(ref: string): Uint8Array {
   }
   throw new UnsupportedSecretBackendError(scheme ?? ref);
 }
+

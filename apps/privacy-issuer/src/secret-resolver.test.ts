@@ -52,3 +52,17 @@ describe('resolveWalletSeed', () => {
         /only valid on the undeployed network/,
       );
     }
+  });
+
+  it('keeps local-dev:// keys the same on every network', () => {
+    const ref = 'local-dev://issuer-a';
+    expect(resolveWalletSeed(ref, 'preview')).toEqual(resolveIssuerSecretKey(ref));
+    expect(resolveWalletSeed(ref, 'undeployed')).toEqual(resolveIssuerSecretKey(ref));
+  });
+
+  it('still refuses unknown schemes', () => {
+    expect(() => resolveWalletSeed('vault://wallet', 'undeployed')).toThrow(
+      UnsupportedSecretBackendError,
+    );
+  });
+});
