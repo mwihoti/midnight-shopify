@@ -245,3 +245,19 @@ describe.skipIf(!available)(
 
       // The public credential routes only serve published stores.
       const published = await apiApp.inject({
+        method: 'PATCH',
+        url: `/v1/stores/${storeId}`,
+        headers: { origin: ORIGIN },
+        cookies: { [SESSION_COOKIE]: token },
+        payload: { status: 'published' },
+      });
+      expect(published.statusCode, published.body).toBe(200);
+
+      // 3. The issuer, backed by the chain: its signer submits the real issue and revoke transactions.
+      issuerApp = await buildIssuerApp({
+        logLevel: 'silent',
+        networkId: 'undeployed',
+        contractAddress,
+        issuerSecretRef: ISSUER_SECRET_REF,
+        internalToken: INTERNAL_TOKEN,
+        chain: {
