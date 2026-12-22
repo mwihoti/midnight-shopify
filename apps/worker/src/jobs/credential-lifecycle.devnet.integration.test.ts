@@ -61,3 +61,20 @@ import { IssuerClient } from '../issuer-client.js';
 import {
   processIssueCredential,
   processRevokeCredential,
+  type CredentialIssuanceJobDeps,
+} from './credential-issuance.js';
+
+loadDotenv({ path: resolve(import.meta.dirname, '../../../../.env'), quiet: true });
+
+const enabled = process.env['MIDNIGHT_INTEGRATION'] === '1';
+
+const DEFAULT_LOCAL_DATABASE_URL =
+  'postgres://veilcommerce:veilcommerce@localhost:5432/veilcommerce';
+const adminUrl =
+  process.env.DATABASE_URL && process.env.DATABASE_URL.length > 0
+    ? process.env.DATABASE_URL
+    : DEFAULT_LOCAL_DATABASE_URL;
+
+if (/neon\.tech|vercel|supabase\.co/i.test(adminUrl)) {
+  throw new Error(
+    'credential lifecycle test refuses a hosted Postgres; use the local Docker service',
