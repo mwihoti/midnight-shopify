@@ -362,3 +362,19 @@ describe.skipIf(!available)(
             entitlementId: opening.entitlementId,
           }),
         );
+
+        const claim = await apiCall('POST', '/credential-claim', {
+          commitment: commitmentHex,
+          holderPublicKey: holderPublicKeyHex(holderSecret),
+          signature: signClaim(holderSecret, entitlementId, commitmentHex),
+        });
+        expect(claim.statusCode, claim.body).toBeLessThan(300);
+
+        const descriptor = await apiCall('GET', '/credential');
+        expect(descriptor.statusCode, descriptor.body).toBe(200);
+        expect(descriptor.json()).toMatchObject({
+          claimed: true,
+          contractAddress,
+          networkId: 'undeployed',
+          scopeHex: bytesToHex(storeScope(storeId)),
+        });
