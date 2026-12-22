@@ -311,3 +311,20 @@ describe.skipIf(!available)(
         });
         return product.id;
       });
+
+      orderId = await withServiceScope(handle, async (scope) => {
+        const created = await ordersRepository.create(scope, storeId, {
+          customerEmailEncrypted: sealSecret(buyerEmail, SECRET_ENCRYPTION_KEY),
+          customerEmailHash: hmacHex(buyerEmail.toLowerCase(), SECRET_ENCRYPTION_KEY),
+          totalMinor: 1_000n,
+          currency: 'USD',
+          idempotencyKey: label,
+          expiresAt: new Date(Date.now() + 60 * 60_000),
+          items: [
+            {
+              productId,
+              assetVersion: 1,
+              quantity: 1,
+              titleSnapshot: `Lifecycle product ${productCounter}`,
+              unitPriceMinorSnapshot: 1_000n,
+              currencySnapshot: 'USD',
