@@ -228,3 +228,20 @@ describe.skipIf(!available)(
         },
       });
       expect(registered.statusCode, registered.body).toBe(201);
+      const token =
+        registered.cookies.find((cookie) => cookie.name === SESSION_COOKIE)?.value ?? '';
+      userId = (registered.json() as { user: { id: string } }).user.id;
+
+      storeSlug = `lifecycle-shop-${suffix}`;
+      const createdStore = await apiApp.inject({
+        method: 'POST',
+        url: '/v1/stores',
+        headers: { origin: ORIGIN },
+        cookies: { [SESSION_COOKIE]: token },
+        payload: { name: storeSlug, slug: storeSlug, currency: 'USD' },
+      });
+      expect(createdStore.statusCode, createdStore.body).toBe(201);
+      storeId = createdStore.json().id as string;
+
+      // The public credential routes only serve published stores.
+      const published = await apiApp.inject({
