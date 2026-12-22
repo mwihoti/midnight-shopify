@@ -345,3 +345,20 @@ describe.skipIf(!available)(
         );
         return rows.map((row) => row.id);
       });
+      expect(ids).toHaveLength(1);
+      entitlementId = ids[0] ?? '';
+    }
+
+    it(
+      'claims the entitlement through the API with a holder-signed, real commitment',
+      async () => {
+        await seedEntitlement();
+        const opening = openingFor();
+        commitmentHex = bytesToHex(
+          commitmentFor({
+            holderSecret: opening.holderSecret,
+            salt: opening.entitlementSalt,
+            scope: opening.scope,
+            entitlementId: opening.entitlementId,
+          }),
+        );
