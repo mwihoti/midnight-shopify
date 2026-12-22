@@ -462,3 +462,20 @@ describe.skipIf(!available)(
         let status = '';
         for (let attempt = 0; attempt < 60 && status !== 'verified'; attempt += 1) {
           const response = await apiCall('GET', `/credential-challenges/${challengeId}`);
+          expect(response.statusCode, response.body).toBe(200);
+          status = String(response.json().status);
+          if (status !== 'verified')
+            await new Promise((resolveTimer) => setTimeout(resolveTimer, 5_000));
+        }
+        expect(status).toBe('verified');
+      },
+      TX_TIMEOUT_MS,
+    );
+
+    it(
+      'rejects a replayed challenge on chain',
+      async () => {
+        const proofProviders = buildChainProviders({
+          endpoints,
+          wallet,
+          privateStateStoreName: `lifecycle-replay-${suffix}`,
