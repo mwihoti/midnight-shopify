@@ -328,3 +328,20 @@ describe.skipIf(!available)(
               titleSnapshot: `Lifecycle product ${productCounter}`,
               unitPriceMinorSnapshot: 1_000n,
               currencySnapshot: 'USD',
+            },
+          ],
+        });
+        await ordersRepository.transition(scope, created.id, 'paid', {}, storeId);
+        await fulfillmentRepository.fulfillOrder(scope, storeId, created.id);
+        return created.id;
+      });
+
+      const ids = await withServiceScope(handle, async (scope) => {
+        const items = await ordersRepository.getItemsForOrder(scope, orderId, storeId);
+        const rows = await entitlementsRepository.listByOrderItemIds(
+          scope,
+          storeId,
+          items.map((item) => item.id),
+        );
+        return rows.map((row) => row.id);
+      });
