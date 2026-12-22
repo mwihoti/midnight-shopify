@@ -145,3 +145,19 @@ describe.skipIf(!available)(
     let entitlementId: string;
     let orderId: string;
     let commitmentHex: string;
+    let credentialId: string;
+    let challengeId: string;
+    let challengeHex: string;
+
+    const apiCall = (method: 'GET' | 'POST', path: string, payload?: unknown) =>
+      apiApp.inject({
+        method,
+        url: `/v1/public/stores/${storeSlug}/orders/${orderId}/entitlements/${entitlementId}${path}`,
+        headers: { origin: ORIGIN },
+        ...(payload !== undefined ? { payload: payload as string } : {}),
+      });
+
+    function openingFor(): {
+      holderSecret: Uint8Array;
+      entitlementSalt: Uint8Array;
+      scope: Uint8Array;
