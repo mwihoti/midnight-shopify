@@ -1,4 +1,4 @@
-# VeilCommerce (provisional name) — pre-alpha, M4 complete, M5 partial (issuance/revocation, local-only)
+# VeilCommerce (provisional name) — pre-alpha, M5 near-complete (devnet-verified privacy credentials), M6 hardening started
 
 VeilCommerce is a Shopify-inspired, independent multi-tenant commerce SaaS for **digital
 products**: merchants create branded storefronts, receive crypto payments **directly into their own
@@ -6,8 +6,12 @@ merchant payment accounts** (no custody, no pooling), and can optionally issue
 **privacy-preserving purchase entitlements** on the Midnight test network. Buyers never need a
 wallet to buy.
 
-**Status: M0 through M4 code complete; M5 (Midnight privacy) partial — issuance/revocation done,
-local simulation only, no test-network deployment, no buyer-facing UI.** Merchants can register
+**Status: M0 through M4 code complete; M5 (Midnight privacy) near-complete — the full credential
+lifecycle (claim, on-chain issue, prove, verify, revoke) runs against a real local Midnight devnet
+(node + indexer + proof server) with a buyer-facing credential panel; still open: a public
+test-network (Preview) deployment and a wallet-bound commitment. M6 pilot hardening has started
+(per-route rate limits, issuer-failure alerting, server-issued claim challenges, payment-accounts
+UI, env-drift CI check).** Merchants can register
 with email + password, sign in, create stores, edit their settings and publish them; a published
 store is served at `/s/<slug>` and a draft or archived one answers 404. Two accounts cannot see
 each other's stores, products or orders (RLS plus per-request scoping; the M1 gate, extended
@@ -25,19 +29,24 @@ download tokens that are always freshly minted and never reused, a streamed (not
 download route gated on an entitlement + token check, transactional email, and merchant
 exception-resolution/refund routes. M5 adds a real Midnight `purchase-entitlement` contract
 (`HistoricMerkleTree` membership, `issue`/`revoke`/`proveEntitlement`/`rotateIssuer` circuits,
-verified against the pinned Compact compiler 0.37.0) and wires it end to end through
-`apps/privacy-issuer`'s `MidnightSimulationSigner` (the real compiled contract running in-process
-via `@midnight-ntwrk/compact-runtime`, no proof server/node/indexer), `apps/worker`'s
-issue/revoke job processors with reconcile-by-commitment-before-resubmit, and an
-`apps/api` credential-claim route nested under the order path (the order id is the capability).
+verified against the pinned Compact compiler 0.37.0) and wires it end to end:
+`apps/privacy-issuer` signs with `MidnightSimulationSigner` (the real compiled contract
+in-process) or, when a contract address and wallet seed are configured, with the real
+`MidnightProviders`-backed chain signer against a local devnet (node + indexer + proof server);
+`apps/worker` runs issue/revoke processors with reconcile-by-commitment-before-resubmit; the
+`apps/api` claim/challenge routes nest under the order path (the order id is the capability), the
+claim signature covering a server-issued one-time challenge (T11); and the buyer claims and proves
+from a credential panel on the order page (`packages/midnight-credentials`, an isolated Vite
+island, same pattern as `packages/payments-hushh`). The full lifecycle — claim, on-chain issue,
+prove, indexer-verified challenge, replay rejection, revoke, post-revoke rejection — passes against
+the devnet (`apps/worker/src/jobs/credential-lifecycle.devnet.integration.test.ts`).
 The HTTP API runs as a Vercel function inside `apps/web`
 ([ADR-0010](docs/ADRs/0010-api-as-vercel-functions-in-web.md)) against a Neon Postgres with a
 restricted login role; accounts and sessions are our own
-([ADR-0011](docs/ADRs/0011-built-in-accounts-and-sessions.md)). **What is NOT there:** any
-Midnight test-network or devnet deployment (host memory pressure; M5 never submitted a
-transaction to a real Midnight network), the buyer-facing browser wallet/commitment UI and
-`/credentials/challenge`+`/credentials/verify` routes (blocked on the same WASM-bundling risk
-`packages/payments-hushh` needed a dedicated Vite island for), any secret-backend integration
+([ADR-0011](docs/ADRs/0011-built-in-accounts-and-sessions.md)). **What is NOT there:** a deployment
+to a PUBLIC Midnight test network (Preview needs a funded seed and a human for the faucet captcha —
+the devnet above is local), a wallet-bound commitment (the holder secret lives in the browser's
+localStorage; a Lace-driven proof has never been exercised), any secret-backend integration
 beyond the `local-dev://` scheme (`vault://`/KMS/Secret Manager refs stay `not_configured`),
 malware scanning, email verification, password reset and an admin role (M6). Unimplemented API
 routes answer with the standard `404 NOT_FOUND` envelope (`apps/api/routes.md` is the contract)
@@ -56,8 +65,8 @@ localnet proof done** (real proofs through node, indexer and proof server:
 [docs/spikes/hushh-spike.md](docs/spikes/hushh-spike.md)); **checkout wiring and the worker-side
 reconciliation sweep shipped in M3**, but — like the other two non-`fake` adapters — are
 OWNER-BLOCKED from live exercise (no funded wallet, no reachable preprod node/indexer); the merchant
-payment-accounts settings UI is still open (`docs/M3_REPORT.md` §7 item 5 — the API route already
-exists and is usable directly); browser wallet flow and preprod not yet verified.
+payment-accounts settings UI shipped in M6 (`/dashboard/<store>/payments`); browser wallet flow and
+preprod not yet verified.
 TESTNET · NIGHT has no monetary value; tips are public (sender, amount, receiving wallet), only the
 recipient's identity is not in the tip. Integration report: [docs/HUSHH_REPORT.md](docs/HUSHH_REPORT.md).
 
@@ -70,8 +79,8 @@ recipient's identity is not in the tip. Integration report: [docs/HUSHH_REPORT.m
 | M2 Product and storefront  | Product CRUD, private uploads, storefront, cart                                                                           | **Code complete (2026-12-15)**: contract in [docs/M2_DESIGN.md](docs/M2_DESIGN.md), storage port and asset quarantine in [ADR-0012](docs/ADRs/0012-object-storage-port-and-asset-quarantine.md); gate asserted in `apps/api`'s integration suites and in `apps/web/e2e/m2-catalogue.spec.ts`; report: [docs/M2_REPORT.md](docs/M2_REPORT.md)                                                                                                              |
 | M3 Checkout                | Adapter interface, fake adapter, USDC sandbox, webhooks, reconciliation                                                   | **Code complete (2026-12-16)**: `PaymentAdapter` interface + `fake`/`request-network`/`onchain-watcher`/`hushh` implementations (only `fake` is live-exercised; the other three are OWNER-BLOCKED, see above), server-side pricing, signed webhook ingress, worker reconciliation sweep; contract in [docs/M3_DESIGN.md](docs/M3_DESIGN.md), report: [docs/M3_REPORT.md](docs/M3_REPORT.md)                                                               |
 | M4 Delivery and operations | Entitlements, outbox worker, magic links, signed downloads, email                                                         | **Code complete (2026-12-17)**: entitlement minting, Postgres-backed outbox + delivery worker, never-reused download tokens, a streamed signed-download route, `@veilcommerce/email`, merchant exception/refund routes; contract in [docs/M4_DESIGN.md](docs/M4_DESIGN.md), report: [docs/M4_REPORT.md](docs/M4_REPORT.md)                                                                                                                                |
-| M5 Midnight privacy        | Issuer, commitments, wallet connect, claim/prove/revoke, test-network deployment                                          | **Partial (2026-12-17)**: contract (`HistoricMerkleTree` membership) + issuer/worker/API issuance and revocation done against a real in-process simulation (`MidnightSimulationSigner`); no test-network deployment, no buyer-facing wallet/commitment UI; contract in [docs/M5_DESIGN.md](docs/M5_DESIGN.md), report: [docs/M5_REPORT.md](docs/M5_REPORT.md)                                                                                             |
-| M6 Pilot hardening         | Security review, backups, observability, e2e, runbook                                                                     | Not started                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| M5 Midnight privacy        | Issuer, commitments, wallet connect, claim/prove/revoke, test-network deployment                                          | **Near-complete (2026-12-23)**: contract + issuer/worker/API issuance, revocation, claim (holder-signed over a server challenge) and the buyer credential panel done; the full lifecycle verified against a real local devnet (node/indexer/proof server). Open: a public Preview-network deployment (funded seed + faucet captcha) and a wallet-bound commitment; contract in [docs/M5_DESIGN.md](docs/M5_DESIGN.md), report: [docs/M5_REPORT.md](docs/M5_REPORT.md)                                                                                             |
+| M6 Pilot hardening         | Security review, backups, observability, e2e, runbook                                                                     | **Started (2026-12-23)**: per-route rate limits on downloads and credential writes (T12/T19), issuer-failure alerting (T7), server-issued claim challenges (T11), the merchant payment-accounts UI, an `.env.example` drift check in CI. Open: backups/restore drill, observability, security review, demo store                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## Prerequisites
 
@@ -163,12 +172,13 @@ Notes:
 - pnpm 12 requires build scripts to be approved; the approved set is in `pnpm-workspace.yaml`.
   `verifyDepsBeforeRun` is set to `warn` so `pnpm run` never rewrites the lockfile behind your
   back; run `pnpm install` explicitly after changing a `package.json`.
-- `pnpm db:migrate` applies the seven committed migrations (schema; RLS roles + store policies;
-  identity policies + public published-store read; role-based store writes; `hushh` provider enum value,
-  `settlement_config` / `provider_data` jsonb columns and the no-mainnet CHECK; M1 accounts + sessions
-  tables, store description/support email and the two SECURITY DEFINER identity lookups; M2 asset
-  state machine, the restrictive public-catalogue policies and two further SECURITY DEFINER
-  functions) and is the
+- `pnpm db:migrate` applies the thirteen committed migrations (0000-0012: schema; RLS roles + store
+  policies; identity policies + public published-store read; role-based store writes; `hushh`
+  provider enum value, `settlement_config` / `provider_data` jsonb columns and the no-mainnet CHECK;
+  M1 accounts + sessions tables and the two SECURITY DEFINER identity lookups; M2 asset state
+  machine and the restrictive public-catalogue policies; M3 `request-network` provider and the
+  one-active-account-per-provider index; M5 credential challenges + holder key and their RLS; M6
+  claim challenges and their RLS) and is the
   only supported way to create the `veilcommerce_app` / `veilcommerce_service` roles; do not use
   `drizzle-kit push`. `pnpm db:seed` is idempotent, labelled DEMO/SEED DATA and refuses
   `APP_ENV=production`.
@@ -197,11 +207,12 @@ Notes:
 apps/
   web/                 Next.js 16 App Router + Tailwind v4 (Turbopack). Landing, /pricing hypothesis, /register, /login,
                        /dashboard (store list, new store, store settings with publish/unpublish/archive, products with the
-                       file panel), public storefront /s/[slug] with product pages and a cookie cart; hosts the API on Vercel
-                       through app/api/[[...path]]/route.ts and calls it in-process from server components/actions (lib/api/);
-                       security headers (CSP report-only), dark mode; Playwright smoke, two-tenant M1 e2e and the M2-M4 gate
-                       and tenancy specs in e2e/. /admin stays a placeholder (M6; no milestone build it into the plan's own
-                       table, and M4 shipped without it).
+                       file panel, payment accounts), public storefront /s/[slug] with product pages, a cookie cart and the
+                       buyer credential panel on the order page (island assets synced into public/credentials/); hosts the
+                       API on Vercel through app/api/[[...path]]/route.ts and calls it in-process from server
+                       components/actions (lib/api/); security headers (CSP report-only), dark mode; Playwright smoke,
+                       two-tenant M1 e2e and the M2-M6 gate/tenancy/credentials/payment-accounts specs in e2e/. /admin stays
+                       a placeholder (M6; no milestone built it into the plan's own table, and M4 shipped without it).
   api/                 Fastify 5. /health, /ready (PostgreSQL probe; Redis optional), /v1/meta, /v1/auth/* (register, login,
                        logout, me; scrypt + opaque HttpOnly session cookie, CSRF guard, 10/min auth rate limit), /v1/stores*
                        (list/create/get/patch under RLS), /v1/public/stores/:slug, checkout/orders (M3), signed downloads and
@@ -209,11 +220,13 @@ apps/
                        standard 404 envelope until its milestone (contract: routes.md). Runs standalone on :4000 locally and
                        as a Vercel function inside apps/web (ADR-0010).
   worker/              BullMQ 6: outbox poller over ports, three named queues, deterministic dedupe job ids, capped backoff;
-                       a real Postgres-backed outbox store (M4) and delivery processors (order email + magic link, M4) are
-                       wired. Reconciliation sweep processors for the OWNER-BLOCKED payment providers and the
-                       credential-issuance queue's processors are still open (M5).
-  privacy-issuer/      Fastify 5 skeleton for the isolated Midnight issuer: /health, token-guarded /v1/issuer/info,
-                       NotConfiguredSigner, loopback bind, unconditional mainnet refusal (M5 fills in signing).
+                       a real Postgres-backed outbox store (M4), delivery processors (order email + magic link, M4), the M3
+                       payment-reconciliation sweep and the M5 credential-issuance processors (issue/revoke with
+                       reconcile-by-commitment, repeated-signing-failure alerting (T7), devnet lifecycle integration test).
+  privacy-issuer/      Fastify 5 isolated Midnight issuer: /health, token-guarded /v1/issue, /v1/revoke,
+                       /v1/commitments/:commitment and /v1/issuer/info; MidnightSimulationSigner (real compiled contract
+                       in-process) or the chain signer (real MidnightProviders against a devnet) selected by configuration;
+                       loopback bind, unconditional mainnet refusal, local-dev:// secret scheme only.
 packages/
   config/              tsconfig base + zod env schemas (loadServerEnv for worker/issuer, loadApiEnv for the HTTP API,
                        loadPublicEnv for the browser; production-money guard). Implemented, tested.
@@ -232,10 +245,11 @@ packages/
   email/               `@veilcommerce/email` (M4): a labelled `fake` provider (captures sent messages for tests) and a real
                        HTTP provider adapter, used by the worker's delivery processors for order receipts and download
                        magic links.
-  db/                  Drizzle schema (18 tables, composite tenant FKs, including entitlements/download_tokens/outbox_jobs
-                       from day one), 9 migrations (schema + RLS on every table, several SECURITY DEFINER lookups, the M2
+  db/                  Drizzle schema (20 tables, composite tenant FKs, including entitlements/download_tokens/outbox_jobs
+                       from day one), 13 migrations (schema + RLS on every table, several SECURITY DEFINER lookups, the M2
                        asset state machine and restrictive public-catalogue policies, the M3 `hushh`/`request-network`
-                       provider and payment-account columns), idempotent seed, withStoreScope/withUserScope/
+                       provider and payment-account columns, the M5/M6 credential challenge + claim-challenge tables with
+                       their RLS), idempotent seed, withStoreScope/withUserScope/
                        withPublicScope/withPublicStoreScope/withServiceScope, repositories (accounts, sessions,
                        organizations, stores, products, product assets, public catalogue, audit events, orders, payment
                        attempts, entitlements, download tokens, outbox jobs), assertRestrictedLogin
@@ -243,7 +257,12 @@ packages/
                        integration tests against a throw-away database.
   ui/                  Design system: oklch tokens (styles/theme.css), Button/Input/Label/Textarea/Card/Badge/Alert/Table/
                        Skeleton/Separator/StatusPill incl. mandatory "simulation"/"testnet" badges; RTL tests.
-  midnight/            Pinned Midnight.js 6 / compact-runtime tuple, network-id + endpoint helpers (refuse mainnet). No wallet code until M5.
+  midnight/            Pinned Midnight.js 6 / compact-runtime tuple, network-id + endpoint helpers (refuse mainnet);
+                       credential primitives (commitments, claim messages, ed25519 holder binding), the devnet chain layer
+                       (seed wallet, providers, issuer + holder contract clients, chain-read) and the deploy script.
+  midnight-credentials/ Buyer credential panel (M5): claim/prove/verify island on Midnight.js 6, built with Vite (WASM as
+                       assets) and synced into apps/web/public/credentials/; DOM tests. Same isolation pattern as
+                       payments-hushh.
 contracts/
   purchase-entitlement/  Compact sources (hello-world counter + purchase-entitlement), compile script pinned to toolchain 0.37.0,
                          runtime-simulation tests, opt-in real proof-server test. Compiler output is gitignored.
@@ -251,7 +270,8 @@ infra/
   docker-compose.yml   PostgreSQL 17 + Redis 7 for local development (127.0.0.1 only, dev credentials).
 docs/
   BUILD_MVP_PLAN.md, M0_REPORT.md, M1_DESIGN.md, M1_REPORT.md, M2_DESIGN.md, M2_REPORT.md, M3_DESIGN.md, M3_REPORT.md,
-  M4_DESIGN.md, M4_REPORT.md, THREAT_MODEL.md, RUNBOOK.md, ADRs/, spikes/   (see docs/README.md)
+  M4_DESIGN.md, M4_REPORT.md, M5_DESIGN.md, M5_REPORT.md, HUSHH_REPORT.md, THREAT_MODEL.md, RUNBOOK.md, ADRs/, spikes/,
+  deployments/   (see docs/README.md)
 .github/
   workflows/ci.yml, dependabot.yml
 ```
@@ -304,6 +324,10 @@ plain `node`.
 - [docs/M4_DESIGN.md](docs/M4_DESIGN.md) — M4 implementation contract (entitlements, outbox worker, download tokens,
   signed downloads, email, exception/refund) with its recorded deviations
 - [docs/M4_REPORT.md](docs/M4_REPORT.md) — what M4 delivered and verified, and the gate evidence
+- [docs/M5_DESIGN.md](docs/M5_DESIGN.md) — M5 implementation contract (purchase-entitlement contract, issuer service,
+  claim/prove/revoke, migrations 0009–0010) with its recorded deviations
+- [docs/M5_REPORT.md](docs/M5_REPORT.md) — what M5 delivered and verified (incl. the devnet lifecycle run), and what
+  stayed open
 - [docs/ADRs/0012-object-storage-port-and-asset-quarantine.md](docs/ADRs/0012-object-storage-port-and-asset-quarantine.md) —
   object storage through a port with `memory`/`fs`/`s3` drivers, and byte verification with quarantine instead of
   malware scanning (implements ADR-0006 rather than superseding it)

@@ -788,9 +788,14 @@ exists, so `pnpm contracts:test` keeps working. If you see the error anyway, run
   `credentials:sync`, which runs in `predev` and `prebuild`) creates a holder secret and salt, stored
   in the browser's localStorage under `veilcommerce:credential:v1:<entitlementId>`. Clearing site data
   loses the credential.
+- `POST …/credential-claim-challenges` first: the island fetches a server-issued one-time nonce
+  (10-minute TTL, single-use) and the claim signature covers it (`claimMessage` v2, THREAT_MODEL T11),
+  so a captured claim request cannot be replayed.
 - `POST …/credential-claim` binds the commitment and an ed25519 holder key. The first valid claim wins;
-  a different claim later gets 409. Read `docs/THREAT_MODEL.md` T11 before testing the claim flow with
-  real data.
+  a different claim later gets 409; a spent or expired nonce is a 400. Read `docs/THREAT_MODEL.md` T11
+  before testing the claim flow with real data.
+- Rate limits (M6, T19): the claim and both challenge-creation POSTs allow 10/min per client IP
+  (downloads 30/min). `NODE_ENV=test` relaxes them for the integration suites.
 - `POST …/credential-challenges` issues a challenge with a 15-minute deadline. The buyer proves with a
   Lace DApp connector, which is **not verified** (no wallet in CI or on this machine). Until that is done,
   `prove` is exercised only by the Node path (`chain.integration.test.ts`, `e2e:onchain`).

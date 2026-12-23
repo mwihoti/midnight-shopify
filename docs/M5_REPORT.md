@@ -251,11 +251,15 @@ Carried forward, still open (unchanged by M5, not in M5's scope):
    outstanding.
 3. Provide real sandbox credentials/wallets/RPC access for `request-network`, `onchain-watcher`,
    `hushh` (payments) and `EMAIL_API_KEY` (email) — all still OWNER-BLOCKED.
-4. Keep `.env`/`.env.example` in sync going forward — still no CI check for key drift (open since
-   M3).
-5. The merchant payment-accounts settings page (API route exists, no UI) — open since M3.
-6. No per-route rate limit on the download route, or now the credential-claim route, yet (M6,
-   alongside the other residual rate-limiting items, T19).
+4. ~~Keep `.env`/`.env.example` in sync going forward~~ — **CLOSED 2026-12-23**:
+   `packages/config/src/env-example.test.ts` + `apps/privacy-issuer/src/env-example.test.ts` fail
+   `pnpm test` (and so CI) on any drift in either direction.
+5. ~~The merchant payment-accounts settings page (API route exists, no UI)~~ — **CLOSED
+   2026-12-23**: `apps/web/app/dashboard/[storeId]/payments/` (list, create, activate/disable,
+   one-active-per-provider conflict surfaced; `e2e/m6-payment-accounts.spec.ts`).
+6. ~~No per-route rate limit on the download or credential-claim routes~~ — **CLOSED 2026-12-23**:
+   downloads 30/min, credential-claim / claim-challenge / verifier-challenge creation 10/min per IP
+   (THREAT_MODEL T12/T19; `apps/api/src/per-route-rate-limits.test.ts`).
 
 New from M5, this milestone's own deferred scope (`docs/M5_DESIGN.md` §7), restated as concrete
 next steps rather than a list of gaps:
@@ -263,14 +267,22 @@ next steps rather than a list of gaps:
 7. A Preview-network deployment (needs a funded seed; the faucet needs a human captcha). The devnet
    path is done: `PurchaseEntitlementIssuerChain` is the real `MidnightProviders`-backed signer, and
    the chain integration test passes against the local devnet.
-8. A dedicated Vite island (mirroring `packages/payments-hushh`) so `apps/web` can compute a real
-   commitment client-side without bundling `@midnightntwrk/onchain-runtime-v4` into Next.js.
-9. `/account/credentials`, `/credentials/challenge`, `/credentials/verify` — the actual buyer
-   claim/prove/revoke flow, including a verifier endpoint that issues a fresh challenge, binds it
-   into `challengeNullifier`, and checks `proveEntitlement`'s result.
+8. ~~A dedicated Vite island~~ — **DONE** (was closed by the later M5 work itself):
+   `packages/midnight-credentials` is exactly that island (Midnight.js 6 in an isolated Vite build,
+   synced into `apps/web/public/credentials/` by `credential-island-sync.mjs`; CI asserts it
+   published).
+9. The buyer claim/prove/verify flow — **DONE in substance, at different paths than sketched**: the
+   verifier endpoints are `POST`/`GET .../credential-challenges` (fresh challenge, settled from the
+   chain's `fulfilled` set) and the panel lives on the buyer's order page
+   (`apps/web/app/s/[slug]/orders/[orderId]`), not at `/credentials/*`. Only an account-level
+   `/account/credentials` list does not exist (buyers have no accounts — the order id is the
+   capability — so it may never).
 10. A real secret-backend integration (KMS, Vault, or similar).
-11. Holder binding on `credential-claim`: the ed25519 signature check is done (proof of possession),
-    but the claim is still trust-on-first-claim. Still open: a server-issued challenge the holder
-    signs over, and a wallet-derived commitment (see THREAT_MODEL T11).
-12. Alerting on repeated issuer signing failures (T7) — not built; currently only surfaces as a
-    `markIssueFailed` row and a thrown error the outbox's own retry/dead-letter handling catches.
+11. Holder binding on `credential-claim`: the ed25519 signature check is done (proof of
+    possession), and since 2026-12-23 the signature also covers a **server-issued one-time claim
+    challenge** (`claimMessage` v2, `credential_claim_challenges`, THREAT_MODEL T11). Still open:
+    a wallet-derived commitment (the holder secret lives in localStorage, not a wallet), so the
+    claim remains trust-on-first-claim for whoever holds the order id.
+12. ~~Alerting on repeated issuer signing failures (T7)~~ — **CLOSED 2026-12-23**: the 3rd failed
+    issue signing (and every failed revoke signing) logs `alert: 'issuer_signing_failures'` and
+    appends a platform-level audit event (`apps/worker/src/jobs/credential-issuance.ts`).
