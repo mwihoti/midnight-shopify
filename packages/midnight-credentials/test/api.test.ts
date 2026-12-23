@@ -72,25 +72,39 @@ describe('credential API client', () => {
       { status: 200, body: { id: 'x' } },
       { status: 409, body: { error: { code: 'CONFLICT' } } },
       { status: 404, body: { error: { code: 'NOT_FOUND' } } },
-      { status: 400, body: { error: { code: 'BAD_REQUEST' } } },
+      { status: 400, body: { error: { code: 'BAD_REQUEST', message: 'invalid holder signature' } } },
+      {
+        status: 400,
+        body: { error: { code: 'BAD_REQUEST', message: 'invalid or expired claim challenge' } },
+      },
     ]);
     const client = api(fetchImpl);
-    expect(await client.claim(body)).toEqual({ ok: true, value: true });
+    expect(await client.claim(body)).toEqual({ ok: true });
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual(body);
     expect(await client.claim(body)).toEqual({
       ok: false,
       status: 409,
       message: CREDENTIAL_TEXT.claimConflict,
+      staleChallenge: false,
     });
     expect(await client.claim(body)).toEqual({
       ok: false,
       status: 404,
       message: CREDENTIAL_TEXT.notFound,
+      staleChallenge: false,
     });
     expect(await client.claim(body)).toEqual({
       ok: false,
       status: 400,
       message: CREDENTIAL_TEXT.badRequest,
+      staleChallenge: false,
+    });
+    // The one 400 that is NOT the caller's signature: the spent/expired one-time nonce (T11).
+    expect(await client.claim(body)).toEqual({
+      ok: false,
+      status: 400,
+      message: CREDENTIAL_TEXT.badRequest,
+      staleChallenge: true,
     });
   });
 

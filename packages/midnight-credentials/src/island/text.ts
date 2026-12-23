@@ -37,6 +37,8 @@ export const CREDENTIAL_TEXT = {
   badRequest: 'The claim was rejected as malformed. Reload the page and try again.',
   invalidSignature:
     'The device signature for this claim was rejected. Reload the page and try again.',
+  staleChallenge:
+    'The one-time claim code was already used or has expired. Click “Claim credential” again to fetch a fresh one.',
   unavailable: 'The credential service is temporarily unavailable. Try again shortly.',
   mainnetRefused: 'This island refuses mainnet networks.',
   networkMismatch: 'The connected wallet is on a different network than this credential.',

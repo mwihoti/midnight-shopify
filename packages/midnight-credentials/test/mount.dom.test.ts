@@ -164,6 +164,44 @@ describe('credential panel (DOM)', () => {
     await vi.waitFor(() => expect(host.textContent).toContain(CREDENTIAL_TEXT.claimConflict));
   });
 
+  it('a spent or expired nonce 400 says "try again", not that the device key was rejected (T11)', async () => {
+    const { fetchImpl } = route((method, path) => {
+      if (method === 'GET' && path === '/credential') return { status: 200, body: unclaimed };
+      if (method === 'POST' && path === '/credential-claim-challenges')
+        return { status: 201, body: claimChallenge };
+      if (method === 'POST' && path === '/credential-claim')
+        return {
+          status: 400,
+          body: { error: { code: 'BAD_REQUEST', message: 'invalid or expired claim challenge' } },
+        };
+      return { status: 500 };
+    });
+    const { host } = mountInto({ fetchImpl });
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="credential-claim"]')).not.toBeNull(),
+    );
+    (host.querySelector('[data-testid="credential-claim"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.textContent).toContain(CREDENTIAL_TEXT.staleChallenge));
+    expect(host.textContent).not.toContain(CREDENTIAL_TEXT.invalidSignature);
+  });
+
+  it('any other claim 400 still reads as a rejected device signature', async () => {
+    const { fetchImpl } = route((method, path) => {
+      if (method === 'GET' && path === '/credential') return { status: 200, body: unclaimed };
+      if (method === 'POST' && path === '/credential-claim-challenges')
+        return { status: 201, body: claimChallenge };
+      if (method === 'POST' && path === '/credential-claim')
+        return { status: 400, body: { error: { code: 'BAD_REQUEST', message: 'invalid holder signature' } } };
+      return { status: 500 };
+    });
+    const { host } = mountInto({ fetchImpl });
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="credential-claim"]')).not.toBeNull(),
+    );
+    (host.querySelector('[data-testid="credential-claim"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.textContent).toContain(CREDENTIAL_TEXT.invalidSignature));
+  });
+
   it('reports a claimed credential whose secret this device does not hold', async () => {
     const { fetchImpl } = route((method, path) =>
       method === 'GET' && path === '/credential' ? { status: 200, body: active } : { status: 500 },

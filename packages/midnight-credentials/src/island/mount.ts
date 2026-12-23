@@ -217,7 +217,14 @@ export function mountCredentialPanel(
     });
     if (disposed) return;
     if (!outcome.ok) {
-      return fail(outcome.status === 400 ? CREDENTIAL_TEXT.invalidSignature : outcome.message);
+      // Two distinct 400s: a spent/expired one-time nonce just wants another click (a replayed
+      // request or a >10min-old tab); only a genuine signature rejection blames the device key.
+      if (outcome.status === 400) {
+        return fail(
+          outcome.staleChallenge ? CREDENTIAL_TEXT.staleChallenge : CREDENTIAL_TEXT.invalidSignature,
+        );
+      }
+      return fail(outcome.message);
     }
     await refresh();
   }

@@ -37,6 +37,34 @@ export type ApiOutcome<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly status: number; readonly message: string };
 
+export type ClaimOutcome =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly message: string;
+      /**
+       * The server refused the one-time claim nonce (already spent or expired), NOT the holder
+       * signature. Both are 400s on the claim route; the panel must tell the buyer to simply try
+       * again rather than blame their device key.
+       */
+      readonly staleChallenge: boolean;
+    };
+
+/**
+ * The claim route's fixed nonce-refusal text (apps/api routes/v1/credentials.ts). Compared, never
+ * echoed: the island still renders only its own copy.
+ */
+const STALE_CHALLENGE_MESSAGE = 'invalid or expired claim challenge';
+
+function errorMessageOf(body: unknown): string | undefined {
+  if (typeof body !== 'object' || body === null) return undefined;
+  const error = (body as Record<string, unknown>)['error'];
+  if (typeof error !== 'object' || error === null) return undefined;
+  const message = (error as Record<string, unknown>)['message'];
+  return typeof message === 'string' ? message : undefined;
+}
+
 export interface CredentialApiOptions {
   readonly apiBaseUrl: string;
   readonly storeSlug: string;
@@ -193,14 +221,19 @@ export function createCredentialApi(options: CredentialApiOptions) {
       const value = status === 201 || status === 200 ? parseClaimChallenge(body) : undefined;
       return value ? { ok: true, value } : { ok: false, status, message: messageForStatus(status) };
     },
-    async claim(input: ClaimRequest): Promise<ApiOutcome<true>> {
-      const { status } = await request('/credential-claim', {
+    async claim(input: ClaimRequest): Promise<ClaimOutcome> {
+      const { status, body } = await request('/credential-claim', {
         method: 'POST',
         body: JSON.stringify(input),
       });
       return status === 200 || status === 201
-        ? { ok: true, value: true }
-        : { ok: false, status, message: messageForStatus(status) };
+        ? { ok: true }
+        : {
+            ok: false,
+            status,
+            message: messageForStatus(status),
+            staleChallenge: status === 400 && errorMessageOf(body) === STALE_CHALLENGE_MESSAGE,
+          };
     },
     async createChallenge(): Promise<ApiOutcome<ChallengeDescriptor>> {
       const { status, body } = await request('/credential-challenges', {
