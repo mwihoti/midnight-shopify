@@ -195,12 +195,18 @@ jobs:
         run: pnpm --filter @veilcommerce/web hushh:sync
       - name: Build web
         run: pnpm turbo run build --filter=@veilcommerce/web
-      - name: Island published with the build
+      - name: Islands published with the build
+        # Both Vite islands must land in apps/web/public, or the deployed pages ship dead buttons:
+        # the Hushh checkout island (hushh-sync.mjs) and the M5 credential panel island
+        # (credential-island-sync.mjs, also a prebuild step).
         run: |
           set -euo pipefail
           test -f apps/web/public/hushh/hushh-pay.js
           test -d apps/web/public/hushh/zk/hushh_vault/keys
           du -sh apps/web/public/hushh
+          test -f apps/web/public/credentials/credential-panel.js
+          test -d apps/web/public/credentials/zk/purchase-entitlement/keys
+          du -sh apps/web/public/credentials
 
   contracts:
     name: compact compile + simulation tests (purchase-entitlement 0.37.0, payments-hushh 0.36.1)
