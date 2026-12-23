@@ -1,0 +1,327 @@
+{
+  "skills": {
+    "1am-wallet": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "a32362b459cb9ffd93ca82718be7f7d6b3c8e7214c72964e03af165d79985b78",
+      "skillPath": ".agents/skills/1am-wallet/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "android-example-voting": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "2adb7cdd84a00139c3c7b7ac2899bb00cdd41d322509df47ee0378be96c7590c",
+      "skillPath": ".agents/skills/android-example-voting/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "ankr-midnight": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "95a7fc071e1d3f245146b276234d321b3aa75b9b98f9f215c009a860d8087d38",
+      "skillPath": ".agents/skills/ankr-midnight/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "compact": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "8556debea149e27fc7b87fd2c728ee750b005222dbc8b5535394a596a578de1c",
+      "skillPath": ".agents/skills/compact/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "compact-language-engineering": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "450ce70b1676d8b2e3cd8ffdbf039bd711590ec339cc0dc1aac85197f184899f",
+      "skillPath": ".agents/skills/compact-language-engineering/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "dust-gas-sponsorship": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "01a8b518b9363639f9db78d52d056bf387a44856784be6c4dcb36129fadb4617",
+      "skillPath": ".agents/skills/dust-gas-sponsorship/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "dynamic-midnight-wallet": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "e349cdc6ac122903d6d246f06334e6e723db84aa032fbcfd984c5af58aef30e2",
+      "skillPath": ".agents/skills/dynamic-midnight-wallet/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "example-counter": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "1e469865cd8a5dba6393f195972582228cfd1cd83bfde7f9e44dcd4cab52b661",
+      "skillPath": ".agents/skills/example-counter/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "example-hello-world": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "fc318851f52e8c6dc1045e74eab09642d89b047ef6a66aac9c8846ea7d0df288",
+      "skillPath": ".agents/skills/example-hello-world/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "example-leaderboard-dapp": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "8a90396e0f00a2e6806742201670ae2ab7459a4868544f89bfd2849de1ee6525",
+      "skillPath": ".agents/skills/example-leaderboard-dapp/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "example-locker-dapp": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "18c0b25ab3964d30f3731dfce7f34ce21b40e84cdba2d8ef8e00ed42455b0464",
+      "skillPath": ".agents/skills/example-locker-dapp/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "example-passport-dapp": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "54614700f4fa0eeef0638c1bd06528cffe91329a7f825a019d1b341821e10b8c",
+      "skillPath": ".agents/skills/example-passport-dapp/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "example-payment-dapp": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "05ece048f98948d8de944e2b2ffac2d6a6d0df81c974479eaf960509dd6c32f7",
+      "skillPath": ".agents/skills/example-payment-dapp/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "example-private-party-dapp": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "5876b7584cbba01ce3f16a33ccea1711c4f2f58379e78fa291d69c02c5659fbf",
+      "skillPath": ".agents/skills/example-private-party-dapp/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "example-private-reserve-auction-dapp": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "5e4a11e2c66b36d9b2b6c30fbc26c1cf68c9f5bf842c1de453fd07c6793c0e1b",
+      "skillPath": ".agents/skills/example-private-reserve-auction/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "example-zk-loan-application": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "9c3a8b14b4f30e90dbb445b3eba646eb48482ec1a6b8564e93ff6328c1ce469d",
+      "skillPath": ".agents/skills/example-zk-loan-application/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "gero-wallet": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "a289ce75b869d3958a805adcbbc461b88bde9267d91ae31eb6db5692db737b88",
+      "skillPath": ".agents/skills/gero-wallet/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "indexer": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "6a40f176a877138280d3effe1fce232a8714e4090302b4f81e77c159af29fb70",
+      "skillPath": ".agents/skills/indexer/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-common-errors": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "6ab6b0a0dd5d95d6de4a2f63edb0d6bccdf477c828c741e5886e86092f5d7fb9",
+      "skillPath": ".agents/skills/midnight-common-errors/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-consensus": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "f14bd655e16a6c851fe015713dd9e5ad9e347279d634ad55e9e9023adf12629e",
+      "skillPath": ".agents/skills/midnight-consensus/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-cryptography": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "88d2baeffc00a62e45162319d92778d689d9ea810dabf675eee0b223d0355a25",
+      "skillPath": ".agents/skills/midnight-cryptography/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-doctor": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "f13d7600535abc723ddd27dac002e4f7f5b645a7c554bf013423e04bf20ad8c7",
+      "skillPath": ".agents/skills/midnight-doctor/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-environment-setup": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "c0b42eafc9c2ad76c8445ed9cae1e981f85e2bc8ff56d7e7c5c6cbdb85dca083",
+      "skillPath": ".agents/skills/midnight-environment-setup/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-js": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "8c961e461cc5e397789af34101c200ce7ce12ac447cfbc4b3114579258e1d542",
+      "skillPath": ".agents/skills/midnight-js/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-mip-planning": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "80abb86bfefc95b187bdfcffc42f2e11b2956a12a947631756dafecdbcc3b4ad",
+      "skillPath": ".agents/skills/midnight-mip-planning/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-onchain-logic": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "e2cdc9afa8a4e4c3af8b9b05ad2ba8800c6565df530e577558aa05a9c418c309",
+      "skillPath": ".agents/skills/midnight-onchain-logic/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-p2p-networking": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "221adfb278e57c403d7763af1430a90a479ba7b203883fb12e17ffb3bbac476b",
+      "skillPath": ".agents/skills/midnight-p2p-networking/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-passport": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "0173f68e9428508c5831cda9e2bafbb2187b8896082cc3b3e67b65572fd38953",
+      "skillPath": ".agents/skills/midnight-passport/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-rpc": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "1b9378276718b57523876838385bf1c0ec6f3d61099fc2e273a2b5477e2a6d2f",
+      "skillPath": ".agents/skills/midnight-rpc/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-security": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "60990f56c59459377868b1da18be713741f5142ab66c590b573bdba11e82bb4c",
+      "skillPath": ".agents/skills/security/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-security-checklist": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "04e6507d6053b504032e3319d43576dbf000d39cf99b1b93a05b88fb9ae76edf",
+      "skillPath": ".agents/skills/midnight-security-checklist/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-storage": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "1d70ba88e79acafcaa2245a564092592ec069dd864023bc85d32d36c758173be",
+      "skillPath": ".agents/skills/midnight-storage/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-testing-checklist": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "e89f3ca8d61f3b849e721c3b74406866a4b59b754b47c72c137ffd823fca2598",
+      "skillPath": ".agents/skills/midnight-testing-checklist/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-transactions": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "9dc053a1bb36e40d0796284e7dede3a97cbcad363a012abbd52629da30d187b2",
+      "skillPath": ".agents/skills/midnight-transactions/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnight-version-matrix": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "a2da8cd854bb6e68838597a6ac071e290d55a22883cfb84c10cd1249eaa9776f",
+      "skillPath": ".agents/skills/midnight-version-matrix/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "midnightskill": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "a72413cb4dc7f394c6af60d2dcd118ab91db5b6cf27e24d877ce6ff5635f1d7e",
+      "skillPath": ".agents/skills/midnightskill/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "multinetwork": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "a944fccf107f54bff2ee7d7d3ca917137b480a61694d37cc755e8c1d4a6ec780",
+      "skillPath": ".agents/skills/multinetwork/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "nft": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "bf70119927609616b8185302db053dfe0f6cb9b94b18c268675a35ca1fe02f66",
+      "skillPath": ".agents/skills/nft/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "passport-acc-setup": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "eb01a1abe59e19ba03d2378d2d8d9790c5ea71ca95dc789e6ea33c078c8a25a9",
+      "skillPath": ".agents/skills/passport-acc-setup/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "passport-connect": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "14d6ef007434c8ae7c26e61d601c46e0585a1b11892eb5e59f9e85a608e8f3ab",
+      "skillPath": ".agents/skills/passport-connect/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "passport-signed-sign-in": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "ddeaa63ad7f58192cbeec2ec14a5cca86aceb939bf8cb2d4322ac2f1b858973c",
+      "skillPath": ".agents/skills/passport-signed-sign-in/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "react-wallet-connector": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "bfc41ad8161ca7717d3f4fd063df27887468b296ff398da17a923dfc619c686a",
+      "skillPath": ".agents/skills/react-wallet-connector/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "testing": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "5326151991179ff7fdaa33af44e62f3fbf870bed5b81f4e04b35907cb595ab18",
+      "skillPath": ".agents/skills/testing/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "token-transfers": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "dc9530d729bac17b6ddf3dca818b60b94a3db1ba0e3c108176776ed97b88eac6",
+      "skillPath": ".agents/skills/token-transfers/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "why-midnight": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "f8773b0b67688b9ac33ef6dbdcdd4781f9bc2b2d07e4f8bf8c83c7380774e68a",
+      "skillPath": ".agents/skills/why-midnight/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    },
+    "zk-vs-fhe-vs-mpc": {
+      "commit": "9e2576632f3764aabb1c295338ccf0d96d75be1b",
+      "computedHash": "01931e482aa214de349b0285e9ac8c92df57a12ed4abc8904619bbb843060090",
+      "skillPath": ".agents/skills/zk-vs-fhe-vs-mpc/SKILL.md",
+      "source": "Kali-Decoder/Midnight-Skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
