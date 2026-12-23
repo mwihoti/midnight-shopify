@@ -125,7 +125,11 @@ test.describe('M2 gate (upload a PDF, publish, a buyer cannot reach the bytes)',
         await merchantPage.getByLabel('Slug').fill(store.slug);
         await merchantPage.getByLabel('Currency').selectOption('USD');
         await merchantPage.getByRole('button', { name: 'Create store' }).click();
-        await expect(merchantPage).toHaveURL(/\/dashboard\/[0-9a-f-]{36}\/settings\?created=1$/);
+        // 60s: the dev server compiles the settings route on the first visit (same budget as m3's
+        // first-visit navigations); the 5s default loses that race on a cold compile cache.
+        await expect(merchantPage).toHaveURL(/\/dashboard\/[0-9a-f-]{36}\/settings\?created=1$/, {
+          timeout: 60_000,
+        });
 
         // `exact`: a published store offers "Unpublish", which a substring match would count.
         await merchantPage.getByRole('button', { name: 'Publish', exact: true }).click();
@@ -150,8 +154,10 @@ test.describe('M2 gate (upload a PDF, publish, a buyer cannot reach the bytes)',
         await merchantPage.getByLabel('Description').fill(product.description);
         await merchantPage.getByRole('button', { name: 'Create product' }).click();
 
+        // 60s: first visit to the product page compiles it (cold dev-server compile cache).
         await expect(merchantPage).toHaveURL(
           /\/dashboard\/[0-9a-f-]{36}\/products\/[0-9a-f-]{36}\?created=1$/,
+          { timeout: 60_000 },
         );
         await expect(merchantPage.getByTestId('banner-created')).toBeVisible();
         await expect(merchantPage.locator('[data-slot="product-status-pill"]')).toHaveText('Draft');

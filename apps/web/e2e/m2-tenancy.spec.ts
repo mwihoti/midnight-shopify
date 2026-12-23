@@ -57,7 +57,10 @@ async function createStore(page: Page, store: { name: string; slug: string }): P
   await page.getByLabel('Slug').fill(store.slug);
   await page.getByLabel('Currency').selectOption('USD');
   await page.getByRole('button', { name: 'Create store' }).click();
-  await expect(page).toHaveURL(/\/dashboard\/[0-9a-f-]{36}\/settings\?created=1$/);
+  // 60s: the dev server compiles the settings route on the first visit (cold compile cache).
+  await expect(page).toHaveURL(/\/dashboard\/[0-9a-f-]{36}\/settings\?created=1$/, {
+    timeout: 60_000,
+  });
   const storeId = /\/dashboard\/([0-9a-f-]{36})\/settings/.exec(page.url())?.[1];
   expect(storeId).toBeDefined();
   return storeId as string;

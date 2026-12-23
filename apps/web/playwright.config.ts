@@ -6,6 +6,9 @@ const isCI = Boolean(process.env['CI']);
 
 export default defineConfig({
   testDir: './e2e',
+  // Compiles every route once before the first test (see e2e/global-setup.ts): `next dev` builds
+  // routes on demand and a first visit inside a 5s assert budget is a flake, not a regression.
+  globalSetup: './e2e/global-setup.ts',
   fullyParallel: true,
   forbidOnly: isCI,
   retries: isCI ? 2 : 0,
