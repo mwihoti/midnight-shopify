@@ -1,7 +1,8 @@
 // Buyer "Midnight credential" panel: plain-DOM rendering of the claim, prove and verify flow. No framework,
 // so the bundle apps/web loads at runtime stays small. Built with textContent only (never innerHTML from
-// data). The holder secret and salt stay in this module's closure and in localStorage: they are never
-// written to the DOM, to an error message or to the onStateChange payload.
+// data). The holder secret and salt — whether device-generated or derived from a wallet signature — stay
+// in this module's closure and in localStorage, and the wallet signature stays inside wallet-claim.ts:
+// none of them are ever written to the DOM, to an error message or to the onStateChange payload.
 import type { ConnectedAPI } from '@midnightntwrk/dapp-connector-api';
 import {
   bytesToHex,
@@ -16,6 +17,7 @@ import { createCredentialApi, type CredentialApi, type ChallengeDescriptor } fro
 import {
   ensureHolderOpening,
   loadHolderOpening,
+  saveHolderOpening,
   type HolderOpening,
   type KeyValueStore,
 } from './holder-store.js';
@@ -27,6 +29,7 @@ import {
   type PanelState,
 } from './state.js';
 import { CREDENTIAL_PRIVACY_STATEMENT, CREDENTIAL_TESTNET_LABEL, CREDENTIAL_TEXT } from './text.js';
+import { deriveWalletOpening } from './wallet-claim.js';
 import { discoverWallets, type DiscoveredWallet } from './wallets.js';
 import type { ProveRequest, ProveResult } from './prove.js';
 
@@ -132,6 +135,10 @@ export function mountCredentialPanel(
   let txId: string | undefined;
   let proveAvailable = false;
   let wallets: DiscoveredWallet[] | undefined;
+  /** Wallets offered for claiming/restoring; discovered when the panel enters those states. */
+  let claimWallets: DiscoveredWallet[] | undefined;
+  /** True while the credential is claimed but this browser holds no opening for it. */
+  let restoreNeeded = false;
   let proofServerUrl = options.proofServerUrl ?? DEFAULT_PROOF_SERVER_URL;
   let useProofServer = false;
 
@@ -174,22 +181,59 @@ export function mountCredentialPanel(
       } catch {
         return fail(CREDENTIAL_TEXT.unavailable);
       }
+      claimWallets = discover();
       return setState({ kind: 'unclaimed' });
     }
-    if (!loadHolderOpening(storage, options.entitlementId))
+    const stored = loadHolderOpening(storage, options.entitlementId);
+    if (!stored) {
+      // A wallet-claimed opening can be re-derived; offer that before declaring the secret gone.
+      restoreNeeded = true;
+      claimWallets = discover();
       return fail(CREDENTIAL_TEXT.missingLocalSecret);
+    }
+    if (value.commitment !== null) {
+      // A stored opening is not necessarily THE opening: this browser may hold the pre-generated
+      // one while the claim happened elsewhere. Holding a wrong opening used to mask the restore
+      // path forever and fail cryptically at proof time; check it against the bound commitment.
+      const localCommitment = bytesToHex(
+        commitmentFor({
+          holderSecret: stored.holderSecret,
+          salt: stored.salt,
+          scope: hexToBytes(value.scopeHex),
+          entitlementId: entitlementIdBytes(options.entitlementId),
+        }),
+      );
+      if (localCommitment !== value.commitment) {
+        restoreNeeded = true;
+        claimWallets = discover();
+        return fail(CREDENTIAL_TEXT.localSecretMismatch);
+      }
+    }
+    restoreNeeded = false;
     proveAvailable = value.credentialStatus === 'active';
     setState(panelForDescriptor(value, CREDENTIAL_TEXT));
   }
 
   // ── Claim ──────────────────────────────────────────────────────────────────────────────────────────
 
-  async function claim(): Promise<void> {
+  /**
+   * Claims with the stored opening, or with a staged wallet-derived one. A staged opening is
+   * persisted ONLY after the server accepts the claim: writing it earlier would overwrite a
+   * device-generated opening that cannot be re-derived, and if the entitlement turned out to be
+   * already bound to that device opening (another tab, a timed-out earlier claim), the one copy of
+   * the secret able to prove the credential would be destroyed by a claim that then 409s.
+   */
+  async function claim(staged?: { opening: HolderOpening; origin: 'wallet' }): Promise<void> {
     if (!descriptor || disposed) return;
-    const stored = loadHolderOpening(storage, options.entitlementId);
-    if (!stored) return fail(CREDENTIAL_TEXT.unavailable);
+    let opening: HolderOpening;
+    if (staged) {
+      opening = staged.opening;
+    } else {
+      const stored = loadHolderOpening(storage, options.entitlementId);
+      if (!stored) return fail(CREDENTIAL_TEXT.unavailable);
+      opening = stored;
+    }
     setState({ kind: 'claiming', message: CREDENTIAL_TEXT.claiming });
-    const opening: HolderOpening = stored;
     const scope = hexToBytes(descriptor.scopeHex);
     const commitment = bytesToHex(
       commitmentFor({
@@ -226,9 +270,114 @@ export function mountCredentialPanel(
             : CREDENTIAL_TEXT.invalidSignature,
         );
       }
+      if (outcome.status === 409) {
+        // The entitlement is already bound to a different opening. Refetch the truth first: the
+        // descriptor turns claimed, which gives the error panel its refresh button and — if the
+        // opening this browser holds does not reproduce the bound commitment — the restore offer.
+        await refresh();
+        if (disposed) return;
+        return fail(CREDENTIAL_TEXT.claimConflict);
+      }
       return fail(outcome.message);
     }
+    // The server accepted this exact commitment: now a staged wallet opening may replace whatever
+    // the storage held (the pre-generated device opening it supersedes was never bound to anything).
+    if (staged) saveHolderOpening(storage, options.entitlementId, staged.opening, staged.origin);
     await refresh();
+  }
+
+  /**
+   * Claim with a wallet-derived opening (THREAT_MODEL T11, wallet-bound commitment): the wallet
+   * signs the fixed derivation message and the derived opening is staged for the claim — it is
+   * only persisted once the server accepts it (see claim()). A wallet that cannot derive (no
+   * signData, randomized signatures) says so explicitly and leaves the device claim available —
+   * never a silent downgrade.
+   */
+  function claimWithWallet(wallet: DiscoveredWallet): void {
+    if (!descriptor) return;
+    const networkId = descriptor.networkId;
+    const scopeHex = descriptor.scopeHex;
+    // connect() MUST run synchronously inside the click handler (wallet popup rules).
+    let pending: Promise<ConnectedAPI>;
+    try {
+      pending = wallet.api.connect(networkId);
+    } catch (e) {
+      return fail(errorMessage(e));
+    }
+    setState({ kind: 'claiming', message: CREDENTIAL_TEXT.walletDeriving });
+    guard(async () => {
+      const connected = await pending;
+      const outcome = await deriveWalletOpening(connected, {
+        networkId,
+        scopeHex,
+        entitlementId: options.entitlementId,
+      });
+      if (disposed) return;
+      if (!outcome.ok) {
+        return setState({
+          kind: 'unclaimed',
+          message:
+            outcome.reason === 'unsupported'
+              ? CREDENTIAL_TEXT.walletSignUnsupported
+              : CREDENTIAL_TEXT.walletNondeterministic,
+        });
+      }
+      await claim({ opening: outcome.opening, origin: 'wallet' });
+    });
+  }
+
+  /**
+   * Restore a wallet-derived opening after this browser's storage was lost: re-sign the same
+   * derivation message, then check the re-derived opening actually reproduces the claimed
+   * commitment before storing it — a wrong wallet, or a credential claimed without one, would
+   * otherwise fail cryptically at proof time.
+   */
+  function restoreWithWallet(wallet: DiscoveredWallet): void {
+    if (!descriptor) return;
+    const networkId = descriptor.networkId;
+    const scopeHex = descriptor.scopeHex;
+    const claimedCommitment = descriptor.commitment;
+    // Without the bound commitment (a server predating the descriptor field) a re-derived opening
+    // cannot be verified; storing an unverified one would mask this restore path forever behind a
+    // possibly-wrong secret, so refuse up front instead.
+    if (claimedCommitment === null) return fail(CREDENTIAL_TEXT.restoreUnverifiable);
+    let pending: Promise<ConnectedAPI>;
+    try {
+      pending = wallet.api.connect(networkId);
+    } catch (e) {
+      return fail(errorMessage(e));
+    }
+    setState({ kind: 'loading', message: CREDENTIAL_TEXT.restoring });
+    guard(async () => {
+      const connected = await pending;
+      const outcome = await deriveWalletOpening(connected, {
+        networkId,
+        scopeHex,
+        entitlementId: options.entitlementId,
+      });
+      if (disposed) return;
+      if (!outcome.ok) {
+        return fail(
+          outcome.reason === 'unsupported'
+            ? CREDENTIAL_TEXT.walletSignUnsupported
+            : CREDENTIAL_TEXT.walletNondeterministic,
+        );
+      }
+      const derived = bytesToHex(
+        commitmentFor({
+          holderSecret: outcome.opening.holderSecret,
+          salt: outcome.opening.salt,
+          scope: hexToBytes(scopeHex),
+          entitlementId: entitlementIdBytes(options.entitlementId),
+        }),
+      );
+      if (derived !== claimedCommitment) {
+        return fail(CREDENTIAL_TEXT.walletMismatch);
+      }
+      saveHolderOpening(storage, options.entitlementId, outcome.opening, 'wallet');
+      restoreNeeded = false;
+      await refresh();
+    });
   }
 
   // ── Prove ──────────────────────────────────────────────────────────────────────────────────────────
@@ -346,13 +495,65 @@ export function mountCredentialPanel(
       state.kind === 'unclaimed' ||
       (state.kind === 'error' && descriptor && !descriptor.claimed && descriptor.contractAddress)
     ) {
+      const withWallet = claimWallets !== undefined && claimWallets.length > 0;
+      if (withWallet) {
+        children.push(
+          h(doc, 'p', { class: 'credential-panel-muted' }, [CREDENTIAL_TEXT.walletClaimIntro]),
+          h(
+            doc,
+            'div',
+            { class: 'credential-panel-wallets', 'data-testid': 'credential-claim-wallets' },
+            (claimWallets ?? []).map((wallet) =>
+              h(
+                doc,
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': 'credential-claim-wallet',
+                  onclick: () => claimWithWallet(wallet),
+                },
+                [`Claim with ${wallet.name}`],
+              ),
+            ),
+          ),
+        );
+      }
       children.push(
         h(doc, 'p', { class: 'credential-panel-muted' }, [CREDENTIAL_TEXT.deviceWarning]),
         h(
           doc,
           'button',
-          { type: 'button', 'data-testid': 'credential-claim', onclick: () => guard(claim) },
-          [CREDENTIAL_TEXT.claimButton],
+          {
+            type: 'button',
+            class: withWallet ? 'secondary' : undefined,
+            'data-testid': 'credential-claim',
+            onclick: () => guard(claim),
+          },
+          [withWallet ? CREDENTIAL_TEXT.claimWithoutWallet : CREDENTIAL_TEXT.claimButton],
+        ),
+      );
+    }
+
+    if (restoreNeeded && state.kind === 'error' && claimWallets && claimWallets.length > 0) {
+      children.push(
+        h(doc, 'p', { class: 'credential-panel-muted' }, [CREDENTIAL_TEXT.restoreIntro]),
+        h(
+          doc,
+          'div',
+          { class: 'credential-panel-wallets', 'data-testid': 'credential-restore-wallets' },
+          claimWallets.map((wallet) =>
+            h(
+              doc,
+              'button',
+              {
+                type: 'button',
+                class: 'secondary',
+                'data-testid': 'credential-restore-wallet',
+                onclick: () => restoreWithWallet(wallet),
+              },
+              [`Restore with ${wallet.name}`],
+            ),
+          ),
         ),
       );
     }

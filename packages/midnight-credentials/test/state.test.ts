@@ -15,6 +15,7 @@ const base: CredentialDescriptor = {
   contractAddress: '02'.repeat(32),
   claimed: false,
   credentialStatus: null,
+  commitment: null,
 };
 
 describe('credential panel state', () => {

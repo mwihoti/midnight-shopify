@@ -61,6 +61,17 @@ describe('credential API client', () => {
     expect(parseDescriptor(descriptor)).toBeDefined();
   });
 
+  it('tolerates a missing commitment (older servers) but rejects a malformed one', () => {
+    // Absent and null both mean "unknown": the restore check simply cannot verify up front.
+    expect(parseDescriptor(descriptor)?.commitment).toBeNull();
+    expect(parseDescriptor({ ...descriptor, commitment: null })?.commitment).toBeNull();
+    expect(parseDescriptor({ ...descriptor, commitment: 'ab'.repeat(32) })?.commitment).toBe(
+      'ab'.repeat(32),
+    );
+    expect(parseDescriptor({ ...descriptor, commitment: 'nothex' })).toBeUndefined();
+    expect(parseDescriptor({ ...descriptor, commitment: 42 })).toBeUndefined();
+  });
+
   it('posts the claim body and maps each answer to a clear outcome', async () => {
     const body = {
       commitment: 'c'.repeat(64),

@@ -1,7 +1,7 @@
 export const CREDENTIAL_TESTNET_LABEL = 'TESTNET · no monetary value';
 
 export const CREDENTIAL_PRIVACY_STATEMENT =
-  'Your holder secret and salt stay in this browser and are never sent to the platform. Claiming publishes only a commitment to the credential on the Midnight test network. Each ownership proof is a public transaction that shows an active holder of this entitlement proved it, not which holder or which entry.';
+  'Your holder secret and salt stay in this browser and are never sent to the platform. If you claim with a wallet, they are derived from a wallet signature that also never leaves this browser. Claiming publishes only a commitment to the credential on the Midnight test network. Each ownership proof is a public transaction that shows an active holder of this entitlement proved it, not which holder or which entry.';
 
 export const CREDENTIAL_TEXT = {
   title: 'Midnight credential',
@@ -18,7 +18,25 @@ export const CREDENTIAL_TEXT = {
     'This browser keeps the secret that opens your credential. If you clear this browser’s storage or switch devices, the credential cannot be proven and must be reissued.',
   missingLocalSecret:
     'This browser does not hold the secret for the credential that was claimed, so it cannot prove ownership from here.',
+  localSecretMismatch:
+    'The secret this browser holds does not open the claimed credential — it was probably claimed from another browser or device.',
+  restoreUnverifiable:
+    'The service did not report the claimed credential’s commitment, so a restored secret could not be checked against it. Update the service and try again.',
   claimButton: 'Claim credential',
+  walletClaimIntro:
+    'A Midnight wallet was detected. Claiming with it derives the credential secret from a wallet signature, so the credential can be restored with the same wallet if this browser’s storage is lost.',
+  claimWithoutWallet: 'Claim without a wallet',
+  walletDeriving:
+    'Waiting for the wallet to sign the derivation message. It is asked to sign twice: the second signature checks that the wallet signs deterministically.',
+  walletNondeterministic:
+    'This wallet randomizes its signatures, so a credential secret derived from it could never be restored. Claim without a wallet instead.',
+  walletSignUnsupported:
+    'This wallet’s connector does not support data signing, so it cannot derive a credential secret. Claim without a wallet instead.',
+  restoreIntro:
+    'If this credential was claimed with a wallet, the same wallet can restore the secret by signing the derivation message again.',
+  restoring: 'Waiting for the wallet to re-sign the derivation message…',
+  walletMismatch:
+    'This wallet’s signature does not reproduce the claimed credential. If the credential was claimed with a wallet, use that wallet on the same network; if it was claimed without one, it cannot be restored.',
   claiming: 'Claiming…',
   proveButton: 'Prove ownership',
   chooseWallet: 'Choose a Midnight wallet to sign the ownership proof.',

@@ -7,6 +7,12 @@ export interface CredentialDescriptor {
   readonly contractAddress: string | null;
   readonly claimed: boolean;
   readonly credentialStatus: CredentialStatus | null;
+  /**
+   * The claimed commitment (already public on-chain calldata), or null before a claim. Lets the
+   * restore-from-wallet path check a re-derived opening against the credential that actually
+   * exists instead of discovering a mismatch at proof time.
+   */
+  readonly commitment: string | null;
 }
 
 export type PanelKind =

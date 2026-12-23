@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ensureHolderOpening,
   loadHolderOpening,
+  saveHolderOpening,
   type KeyValueStore,
 } from '../src/island/holder-store.js';
 import { storageKey } from '../src/island/state.js';
@@ -56,5 +57,38 @@ describe('holder opening store', () => {
       JSON.stringify({ holderSecret: 'aa'.repeat(31), salt: 'aa'.repeat(32) }),
     );
     expect(loadHolderOpening(store, ENTITLEMENT)).toBeUndefined();
+  });
+
+  it('tracks whether an opening came from a wallet, defaulting legacy entries to device', () => {
+    const store = memoryStore();
+    // Entries written before wallet claims existed carry no origin: they were device-generated.
+    store.data.set(
+      storageKey(ENTITLEMENT),
+      JSON.stringify({ holderSecret: 'ab'.repeat(32), salt: 'cd'.repeat(32) }),
+    );
+    expect(loadHolderOpening(store, ENTITLEMENT)?.origin).toBe('device');
+
+    saveHolderOpening(
+      store,
+      ENTITLEMENT,
+      { holderSecret: new Uint8Array(32).fill(1), salt: new Uint8Array(32).fill(2) },
+      'wallet',
+    );
+    const loaded = loadHolderOpening(store, ENTITLEMENT);
+    expect(loaded?.origin).toBe('wallet');
+    expect(loaded?.holderSecret).toEqual(new Uint8Array(32).fill(1));
+
+    // An unknown origin value degrades to device rather than failing the whole entry.
+    store.data.set(
+      storageKey(ENTITLEMENT),
+      JSON.stringify({ holderSecret: 'ab'.repeat(32), salt: 'cd'.repeat(32), origin: 'cloud' }),
+    );
+    expect(loadHolderOpening(store, ENTITLEMENT)?.origin).toBe('device');
+  });
+
+  it('generated openings report the device origin', () => {
+    const store = memoryStore();
+    expect(ensureHolderOpening(store, ENTITLEMENT, fill(7)).opening.origin).toBe('device');
+    expect(loadHolderOpening(store, ENTITLEMENT)?.origin).toBe('device');
   });
 });

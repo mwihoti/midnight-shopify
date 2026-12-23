@@ -94,13 +94,16 @@ export function parseDescriptor(value: unknown): CredentialDescriptor | undefine
     status === 'issue_failed' ||
     status === 'revoked';
   const contract = value['contractAddress'];
+  // Absent on servers that predate the restore-from-wallet path; treated as unknown, not invalid.
+  const commitment = value['commitment'];
   if (
     typeof value['entitlementId'] !== 'string' ||
     !isHex(value['scopeHex'], 64) ||
     typeof value['networkId'] !== 'string' ||
     !(contract === null || typeof contract === 'string') ||
     typeof value['claimed'] !== 'boolean' ||
-    !validStatus
+    !validStatus ||
+    !(commitment === undefined || commitment === null || isHex(commitment, 64))
   ) {
     return undefined;
   }
@@ -111,6 +114,7 @@ export function parseDescriptor(value: unknown): CredentialDescriptor | undefine
     contractAddress: contract,
     claimed: value['claimed'],
     credentialStatus: status,
+    commitment: typeof commitment === 'string' ? commitment : null,
   };
 }
 
