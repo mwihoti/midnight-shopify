@@ -280,9 +280,16 @@ next steps rather than a list of gaps:
 10. A real secret-backend integration (KMS, Vault, or similar).
 11. Holder binding on `credential-claim`: the ed25519 signature check is done (proof of
     possession), and since 2026-12-23 the signature also covers a **server-issued one-time claim
-    challenge** (`claimMessage` v2, `credential_claim_challenges`, THREAT_MODEL T11). Still open:
-    a wallet-derived commitment (the holder secret lives in localStorage, not a wallet), so the
-    claim remains trust-on-first-claim for whoever holds the order id.
+    challenge** (`claimMessage` v2, `credential_claim_challenges`, THREAT_MODEL T11). **Partially
+    closed 2026-12-23 (wallet-derived opening):** with a DApp Connector 4.x wallet present, the
+    island derives the holder secret and salt from a deterministic wallet `signData` signature
+    over `veilcommerce:wallet-holder:v1|<networkId>|<scopeHex>|<entitlementId>` (HKDF-SHA256,
+    `packages/midnight-credentials/src/island/wallet-claim.ts`), so the opening is recoverable
+    from the wallet after storage loss (restore path checks the re-derived commitment against the
+    descriptor, which now exposes the claimed commitment). Still open: the server does not verify
+    wallet control at claim time (the connector signature format — schnorr_bip340 /
+    ecdsa_secp256k1_sha256 — needs validating against a real 1AM/Lace wallet on Preview first),
+    so the claim remains trust-on-first-claim for whoever holds the order id.
 12. ~~Alerting on repeated issuer signing failures (T7)~~ — **CLOSED 2026-12-23**: the 3rd failed
     issue signing (and every failed revoke signing) logs `alert: 'issuer_signing_failures'` and
     appends a platform-level audit event (`apps/worker/src/jobs/credential-issuance.ts`). Same-day

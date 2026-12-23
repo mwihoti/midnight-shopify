@@ -786,8 +786,15 @@ exists, so `pnpm contracts:test` keeps working. If you see the error anyway, run
 
 - The island (`packages/midnight-credentials`, published to `apps/web/public/credentials/` by
   `credentials:sync`, which runs in `predev` and `prebuild`) creates a holder secret and salt, stored
-  in the browser's localStorage under `veilcommerce:credential:v1:<entitlementId>`. Clearing site data
-  loses the credential.
+  in the browser's localStorage under `veilcommerce:credential:v1:<entitlementId>`.
+- **Wallet-derived openings (M6):** if a DApp Connector 4.x wallet is installed, the panel offers
+  "Claim with <wallet>": the wallet signs `veilcommerce:wallet-holder:v1|<network>|<scope>|<entitlement>`
+  twice (the second signature checks determinism) and the secret/salt are HKDF-derived from the
+  signature, which never leaves the browser. Such a credential survives cleared site data: the error
+  panel offers "Restore with <wallet>", re-derives the opening and checks it reproduces the claimed
+  commitment (exposed in the descriptor) before storing it. A wallet that randomizes signatures or
+  lacks `signData` is refused with explicit copy and the device claim stays available. Device-generated
+  (no-wallet) credentials are still lost with site data.
 - `POST …/credential-claim-challenges` first: the island fetches a server-issued one-time nonce
   (10-minute TTL, single-use) and the claim signature covers it (`claimMessage` v2, THREAT_MODEL T11),
   so a captured claim request cannot be replayed. Minting also purges the entitlement's spent and
