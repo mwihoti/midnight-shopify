@@ -17,6 +17,7 @@ import Link from 'next/link';
 
 import { StoreStatusPill } from '@/components/store-status-pill';
 import { merchantOrdersPath } from '@/lib/orders/routes';
+import { paymentAccountsPath } from '@/lib/payments/routes';
 import { storePath } from '@/lib/site';
 import { currencyLabel } from '@/lib/stores/currencies';
 import { NEW_STORE_PATH, storeSettingsPath } from '@/lib/stores/routes';
@@ -73,6 +74,9 @@ export function StoreList({ stores }: StoreListProps) {
                 </Button>
                 <Button asChild variant="outline" size="sm">
                   <Link href={merchantOrdersPath(store.id)}>Orders</Link>
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link href={paymentAccountsPath(store.id)}>Payments</Link>
                 </Button>
                 {isPublished(store) ? (
                   <Button asChild variant="ghost" size="sm">

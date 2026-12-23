@@ -15,7 +15,8 @@ import { type Browser, type BrowserContext, type Page, expect, test } from '@pla
  * password, one right) per attempt; with the CI retry budget of 2 that is at most 6 registrations
  * and 6 logins in a minute. Do not add more account steps here without checking that budget.
  * Since M2 the budget is shared with `e2e/m2-catalogue.spec.ts` (1 registration) and
- * `e2e/m2-tenancy.spec.ts` (2), so a full run spends 5 registrations and 2 logins.
+ * `e2e/m2-tenancy.spec.ts` (2), and since M6 with `e2e/m6-payment-accounts.spec.ts` (1), so a
+ * full run spends 6 registrations and 2 logins.
  */
 
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toLowerCase();
