@@ -235,6 +235,7 @@ export const TABLE_NAMES = [
   'download_tokens',
   'privacy_credentials',
   'credential_challenges',
+  'credential_claim_challenges',
   'outbox_jobs',
   'audit_events',
 ] as const;
@@ -267,9 +268,10 @@ export const TENANT_TABLES = [
   'download_tokens',
   'privacy_credentials',
   'credential_challenges',
+  'credential_claim_challenges',
   'outbox_jobs',
   'audit_events',
 ] as const satisfies ReadonlyArray<TableName>;
 
-/** Every table with row-level security enabled (all nineteen: sixteen since drizzle/0002, two in 0005, credential_challenges in 0010). */
+/** Every table with row-level security enabled (all twenty: sixteen since drizzle/0002, two in 0005, credential_challenges in 0010, credential_claim_challenges in 0012). */
 export const RLS_TABLES = [...IDENTITY_TABLES, ...TENANT_TABLES] as const;

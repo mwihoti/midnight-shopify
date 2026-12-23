@@ -191,7 +191,7 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
 
   it('applies every migration from scratch and creates the plan s4 tables', async () => {
     const result = await runMigrations(handle);
-    expect(result.applied).toBe(11);
+    expect(result.applied).toBe(13);
 
     const rows = await handle.db.execute<{ table_name: string }>(
       sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`,
@@ -201,7 +201,7 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
 
   it('is idempotent: re-running migrations is a no-op', async () => {
     const result = await runMigrations(handle);
-    expect(result.applied).toBe(11);
+    expect(result.applied).toBe(13);
   });
 
   // -------------------------------------------------------------------------
@@ -1597,7 +1597,7 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
   /**
    * Every tenant table a storefront transaction must not touch: `TENANT_TABLES` minus `stores`
    * (a published store row is public data) and `products` (the catalogue itself). The first seven
-   * are the set M2_DESIGN section 5.2 names; the last four were added because the rule is "the
+   * are the set M2_DESIGN section 5.2 names; the rest were added because the rule is "the
    * storefront scope reads the catalogue and nothing else" - see the 0006 header.
    */
   const RESTRICTED_TABLES = [...TENANT_TABLES]
