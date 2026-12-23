@@ -36,6 +36,17 @@ contracts/**/keys/
 contracts/**/zkir/
 contracts/**/*.compact.out
 **/managed/
+# EXCEPT the purchase-entitlement contract JS (124K of generated code): the in-process API imports
+# it statically, and Vercel has no Compact compiler, so without it every deploy fails at
+# `next build` (module-not-found through apps/api -> packages/midnight -> contracts). The heavy
+# proving artifacts (keys/ 76M, zkir/, compiler/) stay regenerable-only — proving is simply
+# unavailable on hosts without them. Refresh the committed copy with `pnpm contracts:compile`
+# whenever the .compact source changes.
+!contracts/purchase-entitlement/src/managed/
+contracts/purchase-entitlement/src/managed/*
+!contracts/purchase-entitlement/src/managed/purchase-entitlement/
+contracts/purchase-entitlement/src/managed/purchase-entitlement/*
+!contracts/purchase-entitlement/src/managed/purchase-entitlement/contract/
 # Midnight local wallet / indexer state (never commit; may contain seeds)
 midnight-level-db/
 .wallet-state/

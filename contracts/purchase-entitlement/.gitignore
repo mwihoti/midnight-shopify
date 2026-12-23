@@ -1,5 +1,12 @@
 # Compact compiler output (regenerate with `pnpm contracts:compile`; keys via `pnpm run compile:zk`)
+# The purchase-entitlement contract JS is COMMITTED (see the root .gitignore): the in-process API
+# imports it statically and deploy hosts have no Compact compiler. Everything else stays ignored.
 src/managed/
+!src/managed/
+src/managed/*
+!src/managed/purchase-entitlement/
+src/managed/purchase-entitlement/*
+!src/managed/purchase-entitlement/contract/
 # Midnight.js private-state / wallet artefacts from local or proof-server runs
 midnight-level-db/
 .wallet-state/
