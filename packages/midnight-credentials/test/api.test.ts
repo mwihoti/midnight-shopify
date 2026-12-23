@@ -4,6 +4,7 @@ import {
   createCredentialApi,
   messageForStatus,
   parseChallenge,
+  parseClaimChallenge,
   parseDescriptor,
 } from '../src/island/api.js';
 import { CREDENTIAL_TEXT } from '../src/island/text.js';
@@ -65,6 +66,7 @@ describe('credential API client', () => {
       commitment: 'c'.repeat(64),
       holderPublicKey: 'd'.repeat(64),
       signature: 'e'.repeat(128),
+      challenge: 'f'.repeat(64),
     };
     const { calls, fetchImpl } = stubFetch([
       { status: 200, body: { id: 'x' } },
@@ -121,6 +123,19 @@ describe('credential API client', () => {
     expect(created.ok && created.value.challengeId).toBe(challenge.challengeId);
     const status = await client.getChallenge(challenge.challengeId);
     expect(status.ok && status.value.status).toBe('verified');
+  });
+
+  it('fetches and parses the claim nonce (T11)', async () => {
+    const nonce = { challenge: 'ab'.repeat(32), expiresAt: '2026-12-23T00:10:00.000Z' };
+    expect(parseClaimChallenge(nonce)).toEqual(nonce);
+    expect(parseClaimChallenge({ ...nonce, challenge: 'nothex' })).toBeUndefined();
+    expect(parseClaimChallenge({ challenge: nonce.challenge })).toBeUndefined();
+
+    const { calls, fetchImpl } = stubFetch([{ status: 201, body: nonce }]);
+    const client = api(fetchImpl);
+    const created = await client.createClaimChallenge();
+    expect(created.ok && created.value.challenge).toBe(nonce.challenge);
+    expect(calls[0]?.url).toContain('/credential-claim-challenges');
   });
 
   it('answers unknown messages with the generic unavailable text', () => {
