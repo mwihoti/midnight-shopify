@@ -41,7 +41,7 @@ import {
 } from '@veilcommerce/midnight/credential';
 import type { ApiEnv } from '@veilcommerce/config';
 import { AppError, uuidSchema } from '@veilcommerce/shared';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
@@ -56,6 +56,21 @@ import { resolvePublishedStore } from './public-catalog.js';
 
 const CHALLENGE_TTL_MS = 15 * 60 * 1000;
 const CHALLENGE_EPOCH = 1;
+
+/**
+ * Anonymous-route abuse guards (THREAT_MODEL T19, deferred to M6): claim and challenge creation
+ * each write rows under the order-id capability alone, so both get their own bucket well below the
+ * global ceiling. A buyer claims an entitlement once and opens one challenge per proof, so 10/min
+ * per client IP never touches a human. The status GET deliberately stays on the global limit: the
+ * panel polls it every 3 s while a devnet proof settles, so a few concurrent panels legitimately
+ * approach 60/min. `max` is a function for the same reason as `CHECKOUT_RATE_LIMIT` (checkout.ts):
+ * a per-route `config` opens an independent bucket the integration suites' instance-level override
+ * cannot raise, so tests relax it via `NODE_ENV === 'test'` instead.
+ */
+export const CREDENTIAL_WRITE_RATE_LIMIT = {
+  max: (request: FastifyRequest) => (request.server.env.NODE_ENV === 'test' ? 10_000 : 10),
+  timeWindow: '1 minute',
+} as const;
 
 const credentialParamsSchema = z.object({
   slug: z.string().min(1).max(128),
@@ -174,6 +189,7 @@ export const credentialRoutes: FastifyPluginAsyncZod = async (app) => {
         body: claimBodySchema,
         response: { 200: privacyCredentialDtoSchema },
       },
+      config: { rateLimit: CREDENTIAL_WRITE_RATE_LIMIT },
     },
     async (request) => {
       const store = await resolvePublishedStore(app.db, request.params.slug);
@@ -227,6 +243,7 @@ export const credentialRoutes: FastifyPluginAsyncZod = async (app) => {
         params: credentialParamsSchema,
         response: { 201: credentialChallengeDtoSchema },
       },
+      config: { rateLimit: CREDENTIAL_WRITE_RATE_LIMIT },
     },
     async (request, reply) => {
       const store = await resolvePublishedStore(app.db, request.params.slug);

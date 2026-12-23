@@ -28,12 +28,26 @@ import {
 } from '@veilcommerce/db';
 import { AppError } from '@veilcommerce/shared';
 import { isStorageError } from '@veilcommerce/storage';
+import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
 import { requireStoragePort } from '../../storage.js';
 
 const downloadParamsSchema = z.object({ token: z.string().min(1).max(256) });
+
+/**
+ * Download hammering guard (THREAT_MODEL T12/T19, deferred from M4 to here): the route streams
+ * real object bytes, so it gets its own bucket well below the global ceiling. A buyer clicks a
+ * handful of links; each click mints a fresh token, so 30/min per client IP never touches a human.
+ * `max` is a function for the same reason as `CHECKOUT_RATE_LIMIT` (checkout.ts): a per-route
+ * `config` opens an independent bucket the integration suites' instance-level override cannot
+ * raise, so tests relax it via `NODE_ENV === 'test'` instead.
+ */
+export const DOWNLOAD_RATE_LIMIT = {
+  max: (request: FastifyRequest) => (request.server.env.NODE_ENV === 'test' ? 10_000 : 30),
+  timeWindow: '1 minute',
+} as const;
 
 /** Same body for an unknown token, an expired/exhausted one, a revoked entitlement, or a missing asset. */
 function downloadNotFound(): AppError {
@@ -43,7 +57,7 @@ function downloadNotFound(): AppError {
 export const downloadRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get(
     '/public/downloads/:token',
-    { schema: { params: downloadParamsSchema } },
+    { schema: { params: downloadParamsSchema }, config: { rateLimit: DOWNLOAD_RATE_LIMIT } },
     async (request, reply) => {
       const asset = await withServiceScope(app.db, async (scope) => {
         const tokenRow = await downloadTokensRepository.getUsableByToken(
