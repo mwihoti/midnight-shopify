@@ -36,6 +36,20 @@ import { DASHBOARD_PATH, parseStoreIdParam } from '@/lib/stores/routes';
 // Not exported: a 'use server' module may only export async functions.
 const MISSING_STORE_MESSAGE = 'This store is no longer visible to you.';
 
+/**
+ * The schema and the API name the union ('settlementConfig'); the form renders per-provider
+ * fields, none keyed by that name - an error left under it would be invisible. The mapper's own
+ * checks make this rare, so one generic line on the ref field keeps it visible without guessing.
+ */
+function remapSettlementConfigError(fieldErrors: Record<string, string>): Record<string, string> {
+  if (!('settlementConfig' in fieldErrors)) return fieldErrors;
+  const remapped = { ...fieldErrors };
+  remapped['externalAccountRef'] ??=
+    remapped['settlementConfig'] ?? 'The provider settings were refused.';
+  delete remapped['settlementConfig'];
+  return remapped;
+}
+
 export async function createPaymentAccountAction(
   _prevState: FormState,
   formData: FormData,
@@ -52,7 +66,10 @@ export async function createPaymentAccountAction(
   }
   const parsed = createPaymentAccountBodySchema.safeParse(mapped.body);
   if (!parsed.success) {
-    return errorState({ fieldErrors: zodFieldErrors(parsed.error), values: read.values });
+    return errorState({
+      fieldErrors: remapSettlementConfigError(zodFieldErrors(parsed.error)),
+      values: read.values,
+    });
   }
 
   const result = await apiCall<PaymentAccountDto>(`/v1/stores/${storeId}/payment-accounts`, {
@@ -61,14 +78,7 @@ export async function createPaymentAccountAction(
   });
 
   if (!result.ok) {
-    const fieldErrors = apiFieldErrors(result.error);
-    if ('settlementConfig' in fieldErrors) {
-      // The API names the union; the form fields are per provider. The mapper's own checks make
-      // this rare, so one generic line on the ref field keeps it visible without guessing.
-      fieldErrors['externalAccountRef'] ??=
-        fieldErrors['settlementConfig'] ?? 'The provider settings were refused.';
-      delete fieldErrors['settlementConfig'];
-    }
+    const fieldErrors = remapSettlementConfigError(apiFieldErrors(result.error));
     return errorState({
       message: hasFieldErrors(fieldErrors)
         ? undefined

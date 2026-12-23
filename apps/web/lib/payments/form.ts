@@ -89,6 +89,11 @@ export function toCreatePaymentAccountBody(read: PaymentAccountFormRead): Mapped
       fieldErrors['nightPerCurrencyUnit'] = 'The NIGHT conversion rate is required.';
     } else if (!/^\d+(\.\d+)?$/.test(values.nightPerCurrencyUnit)) {
       fieldErrors['nightPerCurrencyUnit'] = 'Use a plain decimal number, like 2 or 0.5.';
+    } else if (!/[1-9]/.test(values.nightPerCurrencyUnit)) {
+      // Zero passes every schema but makes the Hushh quote throw at checkout time
+      // (packages/payments-hushh parseDecimalRate): every buyer payment would fail, with nothing
+      // on this page hinting why. Refuse it where the merchant can still fix it.
+      fieldErrors['nightPerCurrencyUnit'] = 'The rate must be greater than zero.';
     }
     settlementConfig = {
       recipient: values.recipient,

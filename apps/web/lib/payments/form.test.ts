@@ -116,6 +116,36 @@ describe('toCreatePaymentAccountBody', () => {
     expect(Object.keys(watcher.fieldErrors)).toEqual(['payeeAddress']);
   });
 
+  it('refuses a zero Hushh rate: it would pass every schema and then fail every buyer checkout', () => {
+    for (const zero of ['0', '0.0', '000', '0.000']) {
+      const mapped = toCreatePaymentAccountBody(
+        readPaymentAccountForm(
+          form({
+            provider: 'hushh',
+            externalAccountRef: 'acct',
+            recipient: 'merchant',
+            nightPerCurrencyUnit: zero,
+          }),
+        ),
+      );
+      expect(mapped.ok, zero).toBe(false);
+      if (mapped.ok) continue;
+      expect(mapped.fieldErrors['nightPerCurrencyUnit']).toContain('greater than zero');
+    }
+    // A fractional-but-positive rate stays accepted.
+    const ok = toCreatePaymentAccountBody(
+      readPaymentAccountForm(
+        form({
+          provider: 'hushh',
+          externalAccountRef: 'acct',
+          recipient: 'merchant',
+          nightPerCurrencyUnit: '0.5',
+        }),
+      ),
+    );
+    expect(ok.ok).toBe(true);
+  });
+
   it('every offered provider maps to a schema-valid body', () => {
     for (const provider of MERCHANT_PROVIDER_IDS) {
       expect(isMerchantProviderId(provider)).toBe(true);
