@@ -198,6 +198,8 @@ export interface CredentialDescriptorDto {
   contractAddress: string | null;
   claimed: boolean;
   credentialStatus: string | null;
+  /** The claimed commitment (public on-chain calldata), null before a claim. */
+  commitment: string | null;
 }
 
 export interface CredentialChallengeDto {

@@ -531,6 +531,7 @@ export const credentialDescriptorDtoSchema = z.object({
   contractAddress: z.string().nullable(),
   claimed: z.boolean(),
   credentialStatus: z.string().nullable(),
+  commitment: hex64.nullable(),
 }) satisfies z.ZodType<CredentialDescriptorDto>;
 
 export const credentialChallengeDtoSchema = z.object({

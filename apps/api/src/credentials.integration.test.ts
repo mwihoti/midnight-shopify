@@ -720,13 +720,23 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
         contractAddress: CONTRACT_ADDRESS,
         claimed: false,
         credentialStatus: null,
+        commitment: null,
       });
 
-      expect(
-        (await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode,
-      ).toBe(200);
+      const claimed = await claim(
+        orderId,
+        entitlementId,
+        await signedClaim(orderId, entitlementId),
+      );
+      expect(claimed.statusCode).toBe(200);
       const after = await descriptor(orderId, entitlementId);
-      expect(after.json()).toMatchObject({ claimed: true, credentialStatus: 'unclaimed' });
+      // The claimed commitment (public on-chain calldata) is exposed so the island's
+      // restore-from-wallet path can check a re-derived opening against it.
+      expect(after.json()).toMatchObject({
+        claimed: true,
+        credentialStatus: 'unclaimed',
+        commitment: (claimed.json() as { commitment: string }).commitment,
+      });
     });
   });
 

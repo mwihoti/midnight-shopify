@@ -189,6 +189,9 @@ export const credentialRoutes: FastifyPluginAsyncZod = async (app) => {
         contractAddress: app.env.MIDNIGHT_CONTRACT_ADDRESS ?? null,
         claimed: found.credential !== null,
         credentialStatus: found.credential?.status ?? null,
+        // Already public on-chain calldata (issue()'s argument); exposing it to the order-capability
+        // holder lets the island's restore-from-wallet path verify a re-derived opening up front.
+        commitment: found.credential?.commitment ?? null,
       };
     },
   );
