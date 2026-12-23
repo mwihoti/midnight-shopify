@@ -130,8 +130,10 @@ describe.skipIf(!available)(
   () => {
     let admin: ReturnType<typeof postgres>;
     let handle: DbHandle;
+    let testDbUrl: string;
     let apiApp: ApiServer;
     let issuerApp: Awaited<ReturnType<typeof buildIssuerApp>>;
+    let issuerAddress: string;
     let deps: CredentialIssuanceJobDeps;
     let userId: string;
     let storeId: string;
@@ -142,7 +144,7 @@ describe.skipIf(!available)(
       await admin.unsafe(`CREATE DATABASE "${testDbName}"`);
       const url = new URL(adminUrl);
       url.pathname = `/${testDbName}`;
-      const testDbUrl = url.toString();
+      testDbUrl = url.toString();
       handle = createDb(testDbUrl, { max: 3 });
       await runMigrations(handle);
 
@@ -188,8 +190,8 @@ describe.skipIf(!available)(
         issuerSecretRef: `local-dev://credential-issuance-test-${suffix}`,
         internalToken: INTERNAL_TOKEN,
       });
-      const address = await issuerApp.listen({ port: 0, host: '127.0.0.1' });
-      const issuer = new IssuerClient({ baseUrl: address, internalToken: INTERNAL_TOKEN });
+      issuerAddress = await issuerApp.listen({ port: 0, host: '127.0.0.1' });
+      const issuer = new IssuerClient({ baseUrl: issuerAddress, internalToken: INTERNAL_TOKEN });
       deps = { db: handle, issuer };
     }, 60_000);
 
@@ -406,6 +408,120 @@ describe.skipIf(!available)(
           reason: 'refund_confirmed',
         }),
       ).rejects.toThrow(/not "active"/);
+    });
+
+    // -----------------------------------------------------------------------
+    // THREAT_MODEL T7: alert on repeated signing failures. The issuer is real; only the one
+    // signing endpoint is broken, so reconciliation (`findByCommitment`) still answers honestly.
+    // -----------------------------------------------------------------------
+
+    /** The real issuer, except `path` answers 500 - a deterministic signing failure. */
+    function issuerWithBroken(path: '/v1/issue' | '/v1/revoke'): IssuerClient {
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith(path)) {
+          return new Response(JSON.stringify({ error: 'injected signing failure' }), {
+            status: 500,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return fetch(input, init);
+      };
+      return new IssuerClient({ baseUrl: issuerAddress, internalToken: INTERNAL_TOKEN, fetchImpl });
+    }
+
+    /** Alert rows for one credential, straight from the table (platform rows have no store_id). */
+    async function alertRows(
+      action: string,
+      credentialId: string,
+    ): Promise<{ store_id: string | null; metadata: Record<string, unknown> }[]> {
+      const client = postgres(testDbUrl, { max: 1, onnotice: () => {} });
+      try {
+        return await client`
+          select store_id, metadata from audit_events
+          where action = ${action} and resource_id = ${credentialId}
+        `;
+      } finally {
+        await client.end({ timeout: 1 });
+      }
+    }
+
+    it('issue: the 3rd failed signing attempt appends a platform-level audit alert; the first two do not', async () => {
+      const { credentialId, entitlementId } = await seedCredential();
+      const logged: unknown[] = [];
+      const logger = {
+        error: (...args: unknown[]) => {
+          logged.push(args);
+        },
+      } as unknown as NonNullable<CredentialIssuanceJobDeps['logger']>;
+      const broken: CredentialIssuanceJobDeps = {
+        db: handle,
+        issuer: issuerWithBroken('/v1/issue'),
+        logger,
+      };
+      const job = { type: 'issue_credential' as const, storeId, credentialId, entitlementId };
+
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        await expect(processIssueCredential(broken, job)).rejects.toThrow();
+        expect(
+          await alertRows('credential.issue_signing_failures', credentialId),
+          `no alert after attempt ${String(attempt)}`,
+        ).toHaveLength(0);
+      }
+      expect(logged).toHaveLength(0);
+
+      await expect(processIssueCredential(broken, job)).rejects.toThrow();
+      const rows = await alertRows('credential.issue_signing_failures', credentialId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.store_id).toBeNull();
+      expect(rows[0]?.metadata).toMatchObject({ storeId, attempts: 3, threshold: 3 });
+      expect(logged).toHaveLength(1);
+
+      const row = await withServiceScope(handle, (scope) =>
+        privacyCredentialsRepository.getById(scope, storeId, credentialId),
+      );
+      expect(row?.status).toBe('issue_failed');
+      expect(row?.attempts).toBe(3);
+    });
+
+    it('revoke: every failed signing attempt is alerted (no DB counter exists for revoke)', async () => {
+      const { credentialId, entitlementId } = await seedCredential();
+      await processIssueCredential(deps, {
+        type: 'issue_credential',
+        storeId,
+        credentialId,
+        entitlementId,
+      });
+
+      const broken: CredentialIssuanceJobDeps = {
+        db: handle,
+        issuer: issuerWithBroken('/v1/revoke'),
+      };
+      await expect(
+        processRevokeCredential(broken, {
+          type: 'revoke_credential',
+          storeId,
+          credentialId,
+          reason: 'refund_confirmed',
+        }),
+      ).rejects.toThrow();
+
+      const rows = await alertRows('credential.revoke_signing_failure', credentialId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.metadata).toMatchObject({ storeId });
+
+      // The credential is still active (the revoke never landed); the real issuer can finish it.
+      await processRevokeCredential(deps, {
+        type: 'revoke_credential',
+        storeId,
+        credentialId,
+        reason: 'refund_confirmed',
+      });
+      const row = await withServiceScope(handle, (scope) =>
+        privacyCredentialsRepository.getById(scope, storeId, credentialId),
+      );
+      expect(row?.status).toBe('revoked');
     });
   },
 );

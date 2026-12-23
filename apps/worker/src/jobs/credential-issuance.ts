@@ -44,7 +44,8 @@ export type CredentialJob = z.infer<typeof credentialJobSchema>;
 // ---------------------------------------------------------------------------
 
 import type { DbHandle } from '@veilcommerce/db';
-import { privacyCredentialsRepository, withServiceScope } from '@veilcommerce/db';
+import { auditEventsRepository, privacyCredentialsRepository, withServiceScope } from '@veilcommerce/db';
+import type { Logger } from 'pino';
 
 import type { IssuerClient } from '../issuer-client.js';
 
@@ -52,6 +53,62 @@ export interface CredentialIssuanceJobDeps {
   readonly db: DbHandle;
   readonly issuer: IssuerClient;
   readonly clock?: (() => Date) | undefined;
+  /** When present, repeated-signing-failure alerts are also logged (worker wiring passes pino). */
+  readonly logger?: Logger | undefined;
+}
+
+/**
+ * THREAT_MODEL T7 ("alert on repeated signing failures"): once this many `issue()` calls for one
+ * credential have failed (`privacy_credentials.attempts`, incremented only by `markIssueFailed`),
+ * every further failure appends a platform-level `audit_events` row and an error log with
+ * `alert: 'issuer_signing_failures'` for the operator to page on. 3 = past the transient-blip
+ * range of the 5s/10s exponential backoff but well before BullMQ's 8 attempts are exhausted.
+ */
+export const SIGNING_FAILURE_ALERT_THRESHOLD = 3;
+
+interface SigningFailureAlert {
+  readonly action: 'credential.issue_signing_failures' | 'credential.revoke_signing_failure';
+  readonly storeId: string;
+  readonly credentialId: string;
+  /** Failed-issue counter when the DB tracks one (issue path only; revoke has no such state). */
+  readonly attempts?: number | undefined;
+}
+
+/**
+ * The alert itself: an error log the operator can page on plus a durable platform-level audit row
+ * (`store_id` NULL under a ServiceScope, so only the service role reads it). Metadata stays
+ * redacted - ids and counters only, never the raw issuer error (that already lives in
+ * `privacy_credentials.last_error`). An audit-write failure is logged and swallowed so it cannot
+ * mask the signing error the caller is about to rethrow.
+ */
+async function recordSigningFailureAlert(
+  deps: CredentialIssuanceJobDeps,
+  alert: SigningFailureAlert,
+): Promise<void> {
+  deps.logger?.error(
+    { alert: 'issuer_signing_failures', ...alert },
+    'repeated issuer signing failures (THREAT_MODEL T7); check the issuer service and its key backend',
+  );
+  try {
+    await withServiceScope(deps.db, (scope) =>
+      auditEventsRepository.record(scope, {
+        action: alert.action,
+        resourceType: 'privacy_credential',
+        resourceId: alert.credentialId,
+        metadata: {
+          storeId: alert.storeId,
+          ...(alert.attempts !== undefined
+            ? { attempts: alert.attempts, threshold: SIGNING_FAILURE_ALERT_THRESHOLD }
+            : {}),
+        },
+      }),
+    );
+  } catch (auditError) {
+    deps.logger?.error(
+      { err: auditError, credentialId: alert.credentialId },
+      'failed to append the signing-failure audit event',
+    );
+  }
 }
 
 export async function processIssueCredential(
@@ -141,11 +198,19 @@ export async function processIssueCredential(
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await withServiceScope(deps.db, (scope) =>
+    const failed = await withServiceScope(deps.db, (scope) =>
       privacyCredentialsRepository.markIssueFailed(scope, job.storeId, job.credentialId, {
         error: message,
       }),
     );
+    if (failed && failed.attempts >= SIGNING_FAILURE_ALERT_THRESHOLD) {
+      await recordSigningFailureAlert(deps, {
+        action: 'credential.issue_signing_failures',
+        storeId: job.storeId,
+        credentialId: job.credentialId,
+        attempts: failed.attempts,
+      });
+    }
     throw error; // BullMQ retries; the next attempt re-enters above and reconciles first.
   }
 }
@@ -196,12 +261,25 @@ export async function processRevokeCredential(
     return;
   }
 
-  const receipt = await deps.issuer.revoke({
-    storeId: job.storeId,
-    credentialId: job.credentialId,
-    commitment,
-    reason: job.reason,
-  });
+  let receipt;
+  try {
+    receipt = await deps.issuer.revoke({
+      storeId: job.storeId,
+      credentialId: job.credentialId,
+      commitment,
+      reason: job.reason,
+    });
+  } catch (error) {
+    // Revoke has no DB failure state (no `revoking` status, so no attempts counter); every failed
+    // signing attempt is alerted individually - BullMQ caps them at 8, and a failed revoke leaves
+    // an entitlement the merchant believes revoked still provable (T7's severity, docs/M5_DESIGN.md §6).
+    await recordSigningFailureAlert(deps, {
+      action: 'credential.revoke_signing_failure',
+      storeId: job.storeId,
+      credentialId: job.credentialId,
+    });
+    throw error;
+  }
   await withServiceScope(deps.db, (scope) =>
     privacyCredentialsRepository.markRevoked(scope, job.storeId, job.credentialId, {
       revokeTxRef: receipt.txId,

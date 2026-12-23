@@ -115,6 +115,7 @@ async function main(): Promise<void> {
       baseUrl: env.PRIVACY_ISSUER_URL,
       internalToken: env.ISSUER_INTERNAL_TOKEN ?? '',
     }),
+    logger,
   };
 
   const queues = Object.fromEntries(
