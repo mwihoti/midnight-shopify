@@ -23,3 +23,7 @@ apps/web/next-env.d.ts
 apps/web/public/hushh
 # Published by apps/web/scripts/credential-island-sync.mjs (gitignored): Vite-built credential island + zk assets.
 apps/web/public/credentials
+# Third-party agent skills installed by `npx skills add` (MIDSKILLS): verbatim upstream content,
+# content-hashed in skills-lock.json — reformatting them breaks `npx skills check`.
+.claude/skills
+skills-lock.json
