@@ -54,7 +54,7 @@ describe.skipIf(!enabled)('purchase-entitlement chain (devnet, MIDNIGHT_INTEGRAT
 
   afterAll(async () => {
     await wallet?.stop();
-  });
+  }, 60_000);
 
   it(
     'deploys the contract with the issuer key',

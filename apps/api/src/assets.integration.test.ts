@@ -367,7 +367,7 @@ describe.skipIf(!available)('M2 asset routes against real Postgres and the fs dr
       await admin.end({ timeout: 2 });
     }
     if (fsRoot) await rm(fsRoot, { recursive: true, force: true });
-  });
+  }, 60_000);
 
   // -------------------------------------------------------------------------
   // The happy path, byte for byte

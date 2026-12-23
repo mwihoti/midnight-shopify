@@ -188,7 +188,7 @@ describe.skipIf(!available)('M1 API against real Postgres (two-tenant adversaria
       await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
       await admin.end({ timeout: 2 });
     }
-  });
+  }, 60_000);
 
   // -------------------------------------------------------------------------
   // Accounts and sessions

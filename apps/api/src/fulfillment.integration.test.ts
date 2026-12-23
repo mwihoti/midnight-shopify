@@ -430,7 +430,7 @@ describe.skipIf(!available)(
         await admin.end({ timeout: 2 });
       }
       if (fsRoot) await rm(fsRoot, { recursive: true, force: true });
-    });
+    }, 60_000);
 
     // -------------------------------------------------------------------------
     // Fulfilment: one entitlement per unit, two outbox rows, and "delivers once logically".

@@ -460,7 +460,7 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
       await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
       await admin.end({ timeout: 2 });
     }
-  });
+  }, 60_000);
 
   beforeEach(() => {
     chain.isProofFulfilled.mockReset();

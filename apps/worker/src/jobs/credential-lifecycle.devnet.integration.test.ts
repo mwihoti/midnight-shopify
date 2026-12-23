@@ -282,7 +282,7 @@ describe.skipIf(!available)(
         await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
         await admin.end({ timeout: 2 });
       }
-    });
+    }, 60_000);
 
     /** A paid order with one active entitlement, fulfilled through the same path webhooks use. */
     async function seedEntitlement(): Promise<void> {

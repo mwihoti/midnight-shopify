@@ -201,7 +201,7 @@ describe.skipIf(!available)(
         await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
         await admin.end({ timeout: 2 });
       }
-    });
+    }, 60_000);
 
     /** One real `active` entitlement, via the same `fulfillOrder` path webhook ingress uses. */
     async function seedEntitlement(): Promise<string> {

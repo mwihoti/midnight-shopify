@@ -187,7 +187,7 @@ describe.skipIf(!available)('@veilcommerce/db against real Postgres', () => {
       await admin.unsafe(`DROP ROLE IF EXISTS "${inheritLoginRole}"`);
       await admin.end({ timeout: 2 });
     }
-  });
+  }, 60_000);
 
   it('applies every migration from scratch and creates the plan s4 tables', async () => {
     const result = await runMigrations(handle);

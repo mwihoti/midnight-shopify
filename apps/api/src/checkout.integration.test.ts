@@ -280,7 +280,7 @@ describe.skipIf(!available)('M3 checkout / webhooks / orders against real Postgr
       await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
       await admin.end({ timeout: 2 });
     }
-  });
+  }, 60_000);
 
   // -------------------------------------------------------------------------
   // Happy path: checkout, then a matching webhook settles it.

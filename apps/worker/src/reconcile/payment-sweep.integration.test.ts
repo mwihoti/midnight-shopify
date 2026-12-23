@@ -200,7 +200,7 @@ describe.skipIf(!available)('M3 payment reconciliation sweep against real Postgr
       await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
       await admin.end({ timeout: 2 });
     }
-  });
+  }, 60_000);
 
   let orderCounter = 0;
 

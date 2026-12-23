@@ -303,7 +303,7 @@ describe.skipIf(!available)('M2 public storefront against real Postgres', () => 
       await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
       await admin.end({ timeout: 2 });
     }
-  });
+  }, 60_000);
 
   // -------------------------------------------------------------------------
   // Catalogue

@@ -188,7 +188,7 @@ describe.skipIf(!available)('M4 delivery queue processors against real Postgres'
       await admin.unsafe(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
       await admin.end({ timeout: 2 });
     }
-  });
+  }, 60_000);
 
   let productCounter = 0;
 
