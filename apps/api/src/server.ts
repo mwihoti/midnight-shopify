@@ -356,6 +356,16 @@ export async function buildServer(options: BuildServerOptions): Promise<ApiServe
         'retry-after': true,
       },
     });
+    if (isProduction && !env.TRUST_PROXY && process.env['VERCEL'] !== '1') {
+      // Without a trusted client-IP source every request keys to the socket peer (through the
+      // in-process Next bridge: always 127.0.0.1), so ALL buyers share each bucket - and the tight
+      // per-route ceilings (downloads 30/min, credential writes 10/min; THREAT_MODEL T19) turn
+      // that into legitimate-traffic 429s the moment two of them act in the same minute. Vercel
+      // is exempt: the bridge trusts the platform's x-forwarded-for unconditionally.
+      app.log.warn(
+        'TRUST_PROXY is not set in production: rate-limit buckets key on the socket peer, so all clients behind a proxy or the Next bridge share one bucket per route. Set TRUST_PROXY to your proxy CIDRs.',
+      );
+    }
     await app.register(underPressure, {
       maxEventLoopDelay: 1_000,
       maxEventLoopUtilization: 0.98,
