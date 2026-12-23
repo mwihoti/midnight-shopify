@@ -156,7 +156,14 @@ async function main(): Promise<void> {
         name,
         async (job: Job) => {
           if (job.name === 'issue_credential') {
-            await processIssueCredential(credentialIssuanceDeps, job.data);
+            // max(attemptsMade, 1): BullMQ versions disagree on whether `attemptsMade` includes
+            // the running attempt; either way the T7 probe alert fires within one retry of the
+            // threshold (credential-issuance.ts).
+            await processIssueCredential(
+              credentialIssuanceDeps,
+              job.data,
+              Math.max(job.attemptsMade, 1),
+            );
           } else if (job.name === 'revoke_credential') {
             await processRevokeCredential(credentialIssuanceDeps, job.data);
           } else {

@@ -411,8 +411,10 @@ describe.skipIf(!available)(
     });
 
     // -----------------------------------------------------------------------
-    // THREAT_MODEL T7: alert on repeated signing failures. The issuer is real; only the one
-    // signing endpoint is broken, so reconciliation (`findByCommitment`) still answers honestly.
+    // THREAT_MODEL T7: alert on repeated signing failures. Two outage shapes: only the signing
+    // endpoint broken (reconciliation still answers honestly, the DB `attempts` counter drives
+    // the alert) and the whole issuer unreachable (every retry dies in the reconciliation probe,
+    // so the alert keys on the job attempt instead - `issuerDown` below).
     // -----------------------------------------------------------------------
 
     /** The real issuer, except `path` answers 500 - a deterministic signing failure. */
@@ -431,6 +433,16 @@ describe.skipIf(!available)(
       return new IssuerClient({ baseUrl: issuerAddress, internalToken: INTERNAL_TOKEN, fetchImpl });
     }
 
+    /** An issuer whose every endpoint is down: the reconciliation probe itself fails. */
+    function issuerDown(): IssuerClient {
+      const fetchImpl: typeof fetch = async () =>
+        new Response(JSON.stringify({ error: 'issuer unreachable' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        });
+      return new IssuerClient({ baseUrl: issuerAddress, internalToken: INTERNAL_TOKEN, fetchImpl });
+    }
+
     /** Alert rows for one credential, straight from the table (platform rows have no store_id). */
     async function alertRows(
       action: string,
@@ -441,6 +453,7 @@ describe.skipIf(!available)(
         return await client`
           select store_id, metadata from audit_events
           where action = ${action} and resource_id = ${credentialId}
+          order by created_at asc
         `;
       } finally {
         await client.end({ timeout: 1 });
@@ -483,6 +496,40 @@ describe.skipIf(!available)(
       );
       expect(row?.status).toBe('issue_failed');
       expect(row?.attempts).toBe(3);
+
+      // `>=`, not `===`: an outage persisting past the threshold keeps alerting on every failure.
+      await expect(processIssueCredential(broken, job)).rejects.toThrow();
+      const again = await alertRows('credential.issue_signing_failures', credentialId);
+      expect(again).toHaveLength(2);
+      expect(again[1]?.metadata).toMatchObject({ storeId, attempts: 4, threshold: 3 });
+      expect(logged).toHaveLength(2);
+    });
+
+    it('issue: a fully unreachable issuer alerts on the job attempt number (the probe dies before the signing counter can move)', async () => {
+      const { credentialId, entitlementId } = await seedCredential();
+      const job = { type: 'issue_credential' as const, storeId, credentialId, entitlementId };
+      // One real signing failure parks the row at issue_failed / attempts = 1.
+      await expect(
+        processIssueCredential({ db: handle, issuer: issuerWithBroken('/v1/issue') }, job),
+      ).rejects.toThrow();
+
+      // Every retry now dies in the reconciliation probe; below the threshold it stays silent.
+      const dead: CredentialIssuanceJobDeps = { db: handle, issuer: issuerDown() };
+      await expect(processIssueCredential(dead, job, 2)).rejects.toThrow();
+      expect(await alertRows('credential.issue_signing_failures', credentialId)).toHaveLength(0);
+
+      await expect(processIssueCredential(dead, job, 3)).rejects.toThrow();
+      const rows = await alertRows('credential.issue_signing_failures', credentialId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.store_id).toBeNull();
+      expect(rows[0]?.metadata).toMatchObject({ storeId, attempts: 3, threshold: 3 });
+
+      // The DB counter never moved past the first failure - why the probe alert path exists.
+      const row = await withServiceScope(handle, (scope) =>
+        privacyCredentialsRepository.getById(scope, storeId, credentialId),
+      );
+      expect(row?.attempts).toBe(1);
+      expect(row?.status).toBe('issue_failed');
     });
 
     it('revoke: every failed signing attempt is alerted (no DB counter exists for revoke)', async () => {
@@ -510,6 +557,25 @@ describe.skipIf(!available)(
       const rows = await alertRows('credential.revoke_signing_failure', credentialId);
       expect(rows).toHaveLength(1);
       expect(rows[0]?.metadata).toMatchObject({ storeId });
+
+      // A second failure alerts again (every one, no threshold)...
+      await expect(
+        processRevokeCredential(broken, {
+          type: 'revoke_credential',
+          storeId,
+          credentialId,
+          reason: 'refund_confirmed',
+        }),
+      ).rejects.toThrow();
+      // ...and so does a fully unreachable issuer, where the reconciliation probe itself dies
+      // before `revoke()` is ever called.
+      await expect(
+        processRevokeCredential(
+          { db: handle, issuer: issuerDown() },
+          { type: 'revoke_credential', storeId, credentialId, reason: 'refund_confirmed' },
+        ),
+      ).rejects.toThrow();
+      expect(await alertRows('credential.revoke_signing_failure', credentialId)).toHaveLength(3);
 
       // The credential is still active (the revoke never landed); the real issuer can finish it.
       await processRevokeCredential(deps, {

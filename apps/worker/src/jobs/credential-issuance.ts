@@ -74,7 +74,10 @@ interface SigningFailureAlert {
   readonly action: 'credential.issue_signing_failures' | 'credential.revoke_signing_failure';
   readonly storeId: string;
   readonly credentialId: string;
-  /** Failed-issue counter when the DB tracks one (issue path only; revoke has no such state). */
+  /**
+   * Issue path only (revoke has no such state): `privacy_credentials.attempts` when the signing
+   * call itself failed, or the BullMQ attempt number when the issuer could not even be probed.
+   */
   readonly attempts?: number | undefined;
 }
 
@@ -118,6 +121,15 @@ async function recordSigningFailureAlert(
 export async function processIssueCredential(
   deps: CredentialIssuanceJobDeps,
   job: z.infer<typeof issueCredentialJobSchema>,
+  /**
+   * This BullMQ attempt's 1-based number (worker wiring passes `max(job.attemptsMade, 1)`; BullMQ
+   * versions disagree on whether `attemptsMade` includes the running attempt, which only shifts
+   * the alert by one retry, never suppresses it). The probe alert below needs it because
+   * `privacy_credentials.attempts` counts failed SIGNING calls only: when the issuer is fully
+   * unreachable every retry dies in the reconciliation probe before `markIssueFailed` runs, the
+   * counter pins at its old value and the threshold alert would otherwise never fire.
+   */
+  attempt = 1,
 ): Promise<void> {
   const clock = deps.clock ?? (() => new Date());
   const credential = await withServiceScope(deps.db, (scope) =>
@@ -142,9 +154,26 @@ export async function processIssueCredential(
   }
 
   if (credential.status === 'issuing' || credential.status === 'issue_failed') {
-    const found = await deps.issuer.findByCommitment(commitment);
-    if (found.state === 'unknown') {
-      throw new Error(`issue_credential: issuer reconciliation is unknown: ${found.reason}`);
+    let found;
+    try {
+      found = await deps.issuer.findByCommitment(commitment);
+      if (found.state === 'unknown') {
+        throw new Error(`issue_credential: issuer reconciliation is unknown: ${found.reason}`);
+      }
+    } catch (error) {
+      // A fully unreachable issuer (process down, DNS, 401 from a bad internal token) dies HERE
+      // on every retry, before the signing call whose catch increments `attempts` - so this
+      // branch alerts on the job's own attempt number instead, or T7 would stay silent in
+      // exactly the whole-service outage it exists for.
+      if (attempt >= SIGNING_FAILURE_ALERT_THRESHOLD) {
+        await recordSigningFailureAlert(deps, {
+          action: 'credential.issue_signing_failures',
+          storeId: job.storeId,
+          credentialId: job.credentialId,
+          attempts: attempt,
+        });
+      }
+      throw error;
     }
     if (found.state === 'issued' || found.state === 'revoked') {
       const info = await deps.issuer.info();
@@ -249,9 +278,22 @@ export async function processRevokeCredential(
     throw new Error(`revoke_credential: credential ${job.credentialId} has no commitment`);
   }
 
-  const found = await deps.issuer.findByCommitment(commitment);
-  if (found.state === 'unknown') {
-    throw new Error(`revoke_credential: issuer reconciliation is unknown: ${found.reason}`);
+  let found;
+  try {
+    found = await deps.issuer.findByCommitment(commitment);
+    if (found.state === 'unknown') {
+      throw new Error(`revoke_credential: issuer reconciliation is unknown: ${found.reason}`);
+    }
+  } catch (error) {
+    // Same alert as a failed revoke signing: a fully unreachable issuer dies here before
+    // `issuer.revoke()` is ever called, and the credential the merchant believes revoked stays
+    // provable (T7). Revoke has no attempts counter, so every failure alerts, same as below.
+    await recordSigningFailureAlert(deps, {
+      action: 'credential.revoke_signing_failure',
+      storeId: job.storeId,
+      credentialId: job.credentialId,
+    });
+    throw error;
   }
   if (found.state === 'revoked') {
     // A previous attempt's revoke DID land on the issuer; only our own DB write was never
