@@ -47,6 +47,17 @@ contracts/purchase-entitlement/src/managed/*
 !contracts/purchase-entitlement/src/managed/purchase-entitlement/
 contracts/purchase-entitlement/src/managed/purchase-entitlement/*
 !contracts/purchase-entitlement/src/managed/purchase-entitlement/contract/
+# Same carve-out for the Hushh contracts (Compact 0.36.1, scripts/compile.mjs): the API's payments
+# path imports both contract JS modules statically through vendor/hushh-sdk.
+!packages/payments-hushh/src/managed/
+packages/payments-hushh/src/managed/*
+!packages/payments-hushh/src/managed/TOOLCHAIN.txt
+!packages/payments-hushh/src/managed/hushh_vault/
+packages/payments-hushh/src/managed/hushh_vault/*
+!packages/payments-hushh/src/managed/hushh_vault/contract/
+!packages/payments-hushh/src/managed/night_registry/
+packages/payments-hushh/src/managed/night_registry/*
+!packages/payments-hushh/src/managed/night_registry/contract/
 # Midnight local wallet / indexer state (never commit; may contain seeds)
 midnight-level-db/
 .wallet-state/
