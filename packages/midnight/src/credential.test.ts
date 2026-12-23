@@ -7,9 +7,11 @@ import {
   commitmentFor,
   entitlementIdBytes,
   holderPublicKeyHex,
+  openingFromWalletSignature,
   signClaim,
   storeScope,
   verifyClaimSignature,
+  walletHolderMessage,
 } from './credential.js';
 
 const ENTITLEMENT = '3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b';
@@ -76,5 +78,54 @@ describe('credential primitives', () => {
     ).toBe(false);
     expect(verifyClaimSignature({ ...valid, signatureHex: '00'.repeat(64) })).toBe(false);
     expect(verifyClaimSignature({ ...valid, signatureHex: 'zz' })).toBe(false);
+  });
+
+  it('scopes the wallet derivation message per network, store scope and entitlement', () => {
+    const scopeHex = bytesToHex(storeScope('store-a'));
+    const message = walletHolderMessage('undeployed', scopeHex, ENTITLEMENT);
+    expect(message).toBe(
+      'VeilCommerce credential key. Only approve this request on your own order page.\n' +
+        `veilcommerce:wallet-holder:v1|undeployed|${scopeHex}|${ENTITLEMENT}`,
+    );
+    expect(walletHolderMessage('preview', scopeHex, ENTITLEMENT)).not.toBe(message);
+    expect(walletHolderMessage('undeployed', scopeHex, OTHER_ENTITLEMENT)).not.toBe(message);
+  });
+
+  it('refuses derivation-message fields that could forge another field or the warning line', () => {
+    const scopeHex = bytesToHex(storeScope('store-a'));
+    expect(() => walletHolderMessage('undeployed|preview', scopeHex, ENTITLEMENT)).toThrow(
+      'networkId',
+    );
+    expect(() => walletHolderMessage('undeployed\nmainnet', scopeHex, ENTITLEMENT)).toThrow(
+      'networkId',
+    );
+    expect(() => walletHolderMessage('undeployed', `${scopeHex}|x`, ENTITLEMENT)).toThrow(
+      'scopeHex',
+    );
+    expect(() => walletHolderMessage('undeployed', scopeHex, `${ENTITLEMENT}\n`)).toThrow(
+      'entitlementId',
+    );
+  });
+
+  it('derives a stable, domain-separated opening from a wallet signature', () => {
+    const signature = bytesToHex(randomBytes(64));
+    const opening = openingFromWalletSignature(signature);
+    expect(opening.holderSecret).toHaveLength(32);
+    expect(opening.salt).toHaveLength(32);
+    // Deterministic: the same wallet signature re-derives the same opening (the restore path).
+    expect(openingFromWalletSignature(signature)).toEqual(opening);
+    // Secret and salt come from distinct HKDF infos, never collide.
+    expect(bytesToHex(opening.holderSecret)).not.toBe(bytesToHex(opening.salt));
+    // A different signature (another wallet, message or scheme) yields an unrelated opening.
+    const other = openingFromWalletSignature(bytesToHex(randomBytes(64)));
+    expect(bytesToHex(other.holderSecret)).not.toBe(bytesToHex(opening.holderSecret));
+    expect(bytesToHex(other.salt)).not.toBe(bytesToHex(opening.salt));
+  });
+
+  it('refuses to derive an opening from a short signature value, accepting the 64-character boundary', () => {
+    expect(() => openingFromWalletSignature('')).toThrow('too short');
+    expect(() => openingFromWalletSignature('ab'.repeat(16))).toThrow('too short');
+    expect(() => openingFromWalletSignature('a'.repeat(63))).toThrow('too short');
+    expect(openingFromWalletSignature('a'.repeat(64)).holderSecret).toHaveLength(32);
   });
 });

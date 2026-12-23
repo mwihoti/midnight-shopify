@@ -6,6 +6,7 @@
  * about a scope, an entitlement encoding or a claim message.
  */
 import { pureCircuits } from '@veilcommerce/contracts-purchase-entitlement/pure';
+import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import nacl from 'tweetnacl';
 
@@ -118,6 +119,63 @@ export function signClaim(
   return bytesToHex(
     nacl.sign.detached(claimMessage(entitlementId, commitmentHex, challengeHex), keyPair.secretKey),
   );
+}
+
+/**
+ * The message a Midnight wallet signs (DApp Connector `signData`, unshielded key) to derive a
+ * holder opening. Scoped to the network, store scope and entitlement, so one wallet yields an
+ * unrelated opening per entitlement. The signature itself is the secret: it never leaves the
+ * buyer's browser and never reaches the platform; only values derived from it through
+ * {@link openingFromWalletSignature} are used.
+ *
+ * The first line is for the human in the signing prompt: any dApp the wallet connects to could ask
+ * for a signature over this exact string (signData signs arbitrary text), and whoever gets it owns
+ * the credential — a plain-language warning is the only defence the prompt can carry. The fields
+ * are '|'-separated, so none of them may contain the separator (or a newline, which would let one
+ * field forge the warning line or another field's position).
+ */
+export function walletHolderMessage(
+  networkId: string,
+  scopeHex: string,
+  entitlementId: string,
+): string {
+  for (const [name, value] of Object.entries({ networkId, scopeHex, entitlementId })) {
+    if (/[|\r\n]/.test(value)) {
+      throw new Error(`${name} must not contain '|' or line breaks`);
+    }
+  }
+  return (
+    'VeilCommerce credential key. Only approve this request on your own order page.\n' +
+    `veilcommerce:wallet-holder:v1|${networkId}|${scopeHex}|${entitlementId}`
+  );
+}
+
+/**
+ * Derives a holder opening from a wallet signature over {@link walletHolderMessage}. Only valid
+ * for a DETERMINISTIC signature (the caller must check: sign twice, compare), because the whole
+ * point is that the same wallet re-derives the same opening after this browser's storage is lost.
+ *
+ * HKDF-SHA256 with distinct `info` values keeps the holder secret and the commitment salt
+ * domain-separated from each other, and the salt string separates both from every other
+ * derivation in this file. The signature string is used verbatim as IKM: a 64-byte
+ * schnorr/ECDSA signature carries at least the wallet key's full entropy.
+ */
+export function openingFromWalletSignature(signature: string): {
+  holderSecret: Uint8Array;
+  salt: Uint8Array;
+} {
+  // A connector signature is 64 bytes encoded as a string; anything shorter than 64 characters
+  // is some other value handed to us by mistake, and deriving from it would silently produce a
+  // weak opening.
+  if (typeof signature !== 'string' || signature.length < 64) {
+    throw new Error('wallet signature is too short to derive a holder opening');
+  }
+  const ikm = enc.encode(signature);
+  const hkdfSalt = enc.encode('veilcommerce:wallet-holder-hkdf:v1');
+  return {
+    holderSecret: hkdf(sha256, ikm, hkdfSalt, enc.encode('holder-secret'), BYTES32),
+    salt: hkdf(sha256, ikm, hkdfSalt, enc.encode('commitment-salt'), BYTES32),
+  };
 }
 
 export function verifyClaimSignature(input: {
