@@ -29,7 +29,9 @@ export function isMerchantProviderId(value: string): value is MerchantProviderId
   return (MERCHANT_PROVIDER_IDS as readonly string[]).includes(value);
 }
 
-export interface PaymentAccountFormValues {
+// A type alias, not an interface: aliases get TypeScript's implicit index signature, so this
+// stays assignable to FormState's `values: Record<string, string>`.
+export type PaymentAccountFormValues = {
   provider: string;
   externalAccountRef: string;
   /** request-network / onchain-watcher */
@@ -38,7 +40,7 @@ export interface PaymentAccountFormValues {
   recipient: string;
   nightPerCurrencyUnit: string;
   displayName: string;
-}
+};
 
 export interface PaymentAccountFormRead {
   values: PaymentAccountFormValues;
