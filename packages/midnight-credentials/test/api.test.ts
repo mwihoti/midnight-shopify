@@ -72,7 +72,10 @@ describe('credential API client', () => {
       { status: 200, body: { id: 'x' } },
       { status: 409, body: { error: { code: 'CONFLICT' } } },
       { status: 404, body: { error: { code: 'NOT_FOUND' } } },
-      { status: 400, body: { error: { code: 'BAD_REQUEST', message: 'invalid holder signature' } } },
+      {
+        status: 400,
+        body: { error: { code: 'BAD_REQUEST', message: 'invalid holder signature' } },
+      },
       {
         status: 400,
         body: { error: { code: 'BAD_REQUEST', message: 'invalid or expired claim challenge' } },

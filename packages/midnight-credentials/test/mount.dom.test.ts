@@ -191,7 +191,10 @@ describe('credential panel (DOM)', () => {
       if (method === 'POST' && path === '/credential-claim-challenges')
         return { status: 201, body: claimChallenge };
       if (method === 'POST' && path === '/credential-claim')
-        return { status: 400, body: { error: { code: 'BAD_REQUEST', message: 'invalid holder signature' } } };
+        return {
+          status: 400,
+          body: { error: { code: 'BAD_REQUEST', message: 'invalid holder signature' } },
+        };
       return { status: 500 };
     });
     const { host } = mountInto({ fetchImpl });

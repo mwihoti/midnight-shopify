@@ -221,7 +221,9 @@ export function mountCredentialPanel(
       // request or a >10min-old tab); only a genuine signature rejection blames the device key.
       if (outcome.status === 400) {
         return fail(
-          outcome.staleChallenge ? CREDENTIAL_TEXT.staleChallenge : CREDENTIAL_TEXT.invalidSignature,
+          outcome.staleChallenge
+            ? CREDENTIAL_TEXT.staleChallenge
+            : CREDENTIAL_TEXT.invalidSignature,
         );
       }
       return fail(outcome.message);
