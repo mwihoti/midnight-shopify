@@ -179,13 +179,19 @@ test.describe('M3 gate (checkout, a signed webhook settles it, wrong amounts and
         await expect(buyer).toHaveURL(new RegExp(`/s/${store.slug}/cart\\?added=1$`));
 
         await buyer.getByTestId('checkout-button').click();
-        await expect(buyer).toHaveURL(new RegExp(`/s/${store.slug}/checkout$`));
+        // 60s like the upload step: the dev server compiles /s/[slug]/checkout on the first
+        // visit, which has been measured at ~28s on an otherwise idle machine.
+        await expect(buyer).toHaveURL(new RegExp(`/s/${store.slug}/checkout$`), {
+          timeout: 60_000,
+        });
         await buyer
           .getByTestId('checkout-email')
           .fill(`buyer-${Math.random().toString(36).slice(2, 8)}@example.com`);
         // "Simulated payment" is the default-selected option (`fake`); left as-is deliberately.
         await buyer.getByTestId('checkout-submit').click();
-        await expect(buyer).toHaveURL(new RegExp(`/s/${store.slug}/orders/[0-9a-f-]{36}$`));
+        await expect(buyer).toHaveURL(new RegExp(`/s/${store.slug}/orders/[0-9a-f-]{36}$`), {
+          timeout: 60_000,
+        });
       }
 
       async function currentOrder(): Promise<{
