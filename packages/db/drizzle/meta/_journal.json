@@ -78,6 +78,20 @@
       "when": 1797608227759,
       "tag": "0010_rls_credential_challenges",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797998163357,
+      "tag": "0011_credential_claim_challenges",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797998174906,
+      "tag": "0012_rls_credential_claim_challenges",
+      "breakpoints": true
     }
   ]
 }

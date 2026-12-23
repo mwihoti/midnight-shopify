@@ -44,6 +44,7 @@ import {
   type OrgSummaryDto,
   type PaymentAccountDto,
   type PaymentAttemptDto,
+  type ClaimChallengeDto,
   type CredentialChallengeDto,
   type CredentialChallengeStatusDto,
   type CredentialDescriptorDto,
@@ -551,6 +552,12 @@ export const credentialChallengeStatusDtoSchema = z.object({
   deadline: z.number().int(),
   verifiedAt: isoDate.nullable(),
 }) satisfies z.ZodType<CredentialChallengeStatusDto>;
+
+/** The claim nonce (T11): random public value and its expiry, nothing else. */
+export const claimChallengeDtoSchema = z.object({
+  challenge: hex64,
+  expiresAt: isoDate,
+}) satisfies z.ZodType<ClaimChallengeDto>;
 
 /**
  * `hasApiKey` is the only signal a client ever gets about `secret_ref`: true once a value has been

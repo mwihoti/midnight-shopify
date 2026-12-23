@@ -24,6 +24,7 @@ import {
   createDb,
   type DbHandle,
   credentialChallenges,
+  credentialClaimChallenges,
   entitlements,
   entitlementsRepository,
   ordersRepository,
@@ -329,12 +330,29 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
     return randomBytes(32).toString('hex');
   }
 
-  function signedClaim(entitlementId: string, holderSecret = randomBytes(32)) {
+  /** A fresh claim nonce from the real route (T11); the claim signature must cover it. */
+  async function claimChallengeFor(orderId: string, entitlementId: string): Promise<string> {
+    const response = await call(
+      'POST',
+      `/v1/public/stores/${shopSlug}/orders/${orderId}/entitlements/${entitlementId}/credential-claim-challenges`,
+    );
+    expect(response.statusCode, response.body).toBe(201);
+    return response.json().challenge as string;
+  }
+
+  async function signedClaim(
+    orderId: string,
+    entitlementId: string,
+    opts: { holderSecret?: Uint8Array; challenge?: string } = {},
+  ) {
+    const holderSecret = opts.holderSecret ?? randomBytes(32);
     const commitment = randomCommitment();
+    const challenge = opts.challenge ?? (await claimChallengeFor(orderId, entitlementId));
     return {
       commitment,
       holderPublicKey: holderPublicKeyHex(holderSecret),
-      signature: signClaim(holderSecret, entitlementId, commitment),
+      signature: signClaim(holderSecret, entitlementId, commitment, challenge),
+      challenge,
     };
   }
 
@@ -404,7 +422,7 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
   /** A real active entitlement with a holder-signed claim and an issued challenge. */
   async function issuedChallenge() {
     const { orderId, entitlementId } = await seedActiveEntitlement();
-    const claimed = await claim(orderId, entitlementId, signedClaim(entitlementId));
+    const claimed = await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId));
     expect(claimed.statusCode, claimed.body).toBe(200);
     await activateCredential(entitlementId);
     const created = await createChallenge(orderId, entitlementId);
@@ -470,7 +488,7 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
   describe('credential claim', () => {
     it('claims a credential with a holder signature and enqueues one issue_credential job', async () => {
       const { orderId, entitlementId } = await seedActiveEntitlement();
-      const body = signedClaim(entitlementId);
+      const body = await signedClaim(orderId, entitlementId);
 
       const response = await claim(orderId, entitlementId, body);
       expect(response.statusCode, response.body).toBe(200);
@@ -482,32 +500,93 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
       expect(await outboxCountFor(response.json().id)).toBe(1);
     });
 
-    it('repeating the same claim returns the same row and queues no second job', async () => {
+    it('repeating the claim with a fresh challenge returns the same row and queues no second job', async () => {
       const { orderId, entitlementId } = await seedActiveEntitlement();
-      const body = signedClaim(entitlementId);
+      const holderSecret = randomBytes(32);
+      const body = await signedClaim(orderId, entitlementId, { holderSecret });
       const first = await claim(orderId, entitlementId, body);
       expect(first.statusCode, first.body).toBe(200);
-      const second = await claim(orderId, entitlementId, body);
+
+      // The retry signs over a NEW nonce (the first was spent); same holder key, same row. The
+      // commitment is randomised by signedClaim, so pin it to the stored one for idempotence.
+      const retryChallenge = await claimChallengeFor(orderId, entitlementId);
+      const second = await claim(orderId, entitlementId, {
+        commitment: body.commitment,
+        holderPublicKey: body.holderPublicKey,
+        signature: signClaim(holderSecret, entitlementId, body.commitment, retryChallenge),
+        challenge: retryChallenge,
+      });
       expect(second.statusCode, second.body).toBe(200);
 
       expect(second.json()).toEqual(first.json());
       expect(await outboxCountFor(first.json().id)).toBe(1);
     });
 
+    it('a claim challenge is single-use: replaying the exact same claim body is a 400 (T11)', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const body = await signedClaim(orderId, entitlementId);
+      expect((await claim(orderId, entitlementId, body)).statusCode).toBe(200);
+
+      const replay = await claim(orderId, entitlementId, body);
+      expect(replay.statusCode, replay.body).toBe(400);
+      expect(replay.json().error.message).toBe('invalid or expired claim challenge');
+    });
+
+    it('rejects an unknown challenge, a missing one and an expired one with the same 400 (T11)', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+
+      // Unknown nonce (never issued): the signature is valid for it, the server never issued it.
+      const unknown = await signedClaim(orderId, entitlementId, {
+        challenge: randomBytes(32).toString('hex'),
+      });
+      const unknownResponse = await claim(orderId, entitlementId, unknown);
+      expect(unknownResponse.statusCode, unknownResponse.body).toBe(400);
+      expect(unknownResponse.json().error.message).toBe('invalid or expired claim challenge');
+
+      // Missing challenge field: refused by the schema before anything runs.
+      const good = await signedClaim(orderId, entitlementId);
+      const { challenge: _dropped, ...withoutChallenge } = good;
+      expect((await claim(orderId, entitlementId, withoutChallenge)).statusCode).toBe(400);
+
+      // Expired nonce: issued for real, then its deadline is moved into the past.
+      const expiring = await signedClaim(orderId, entitlementId);
+      await withServiceScope(handle, (scope) =>
+        scope.tx
+          .update(credentialClaimChallenges)
+          .set({ deadline: new Date(Date.now() - 1000) })
+          .where(eq(credentialClaimChallenges.challenge, expiring.challenge)),
+      );
+      const expired = await claim(orderId, entitlementId, expiring);
+      expect(expired.statusCode, expired.body).toBe(400);
+      expect(expired.json().error.message).toBe('invalid or expired claim challenge');
+      expect(await credentialRow(entitlementId)).toBeNull();
+    });
+
+    it('issues a claim challenge only for a real entitlement (404 otherwise)', async () => {
+      const { orderId } = await seedActiveEntitlement();
+      const foreign = await call(
+        'POST',
+        `/v1/public/stores/${shopSlug}/orders/${orderId}/entitlements/${randomUUID()}/credential-claim-challenges`,
+      );
+      expect(foreign.statusCode).toBe(404);
+    });
+
     it('a different commitment or a different holder key is a 409 and leaves the first claim alone', async () => {
       const { orderId, entitlementId } = await seedActiveEntitlement();
-      const first = signedClaim(entitlementId);
+      const first = await signedClaim(orderId, entitlementId);
       expect((await claim(orderId, entitlementId, first)).statusCode).toBe(200);
 
-      const otherCommitment = signedClaim(entitlementId);
+      const otherCommitment = await signedClaim(orderId, entitlementId);
       const differentCommitment = await claim(orderId, entitlementId, otherCommitment);
       expect(differentCommitment.statusCode, differentCommitment.body).toBe(409);
 
       const otherSecret = randomBytes(32);
+      const otherChallenge = await claimChallengeFor(orderId, entitlementId);
       const otherKey = {
         commitment: first.commitment,
         holderPublicKey: holderPublicKeyHex(otherSecret),
-        signature: signClaim(otherSecret, entitlementId, first.commitment),
+        signature: signClaim(otherSecret, entitlementId, first.commitment, otherChallenge),
+        challenge: otherChallenge,
       };
       const differentKey = await claim(orderId, entitlementId, otherKey);
       expect(differentKey.statusCode, differentKey.body).toBe(409);
@@ -521,8 +600,8 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
 
     it('rejects a signature that does not verify with 400 and writes nothing', async () => {
       const { orderId, entitlementId } = await seedActiveEntitlement();
-      const good = signedClaim(entitlementId);
-      const impostor = signedClaim(entitlementId);
+      const good = await signedClaim(orderId, entitlementId);
+      const impostor = await signedClaim(orderId, entitlementId);
       const response = await claim(orderId, entitlementId, {
         ...good,
         signature: impostor.signature,
@@ -534,7 +613,7 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
 
     it('rejects malformed key or signature fields with 400 before anything is written', async () => {
       const { orderId, entitlementId } = await seedActiveEntitlement();
-      const good = signedClaim(entitlementId);
+      const good = await signedClaim(orderId, entitlementId);
       const badKey = await claim(orderId, entitlementId, { ...good, holderPublicKey: 'not-hex' });
       expect(badKey.statusCode).toBe(400);
       const badSignature = await claim(orderId, entitlementId, { ...good, signature: 'ab' });
@@ -549,13 +628,16 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
       const response = await claim(
         seeded1.orderId,
         seeded2.entitlementId,
-        signedClaim(seeded2.entitlementId),
+        await signedClaim(seeded2.orderId, seeded2.entitlementId),
       );
       expect(response.statusCode).toBe(404);
     });
 
     it('answers 404 for a revoked entitlement', async () => {
       const { orderId, entitlementId } = await seedActiveEntitlement();
+      // The claim body (and its challenge) is prepared while the entitlement is still active;
+      // the revocation lands between the challenge and the claim.
+      const body = await signedClaim(orderId, entitlementId);
       // No route revokes a single entitlement directly; write the state change the same way
       // `entitlementsRepository.revokeForOrderItems` does, just scoped to this one row.
       await withServiceScope(handle, (scope) =>
@@ -565,7 +647,7 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
           .where(eq(entitlements.id, entitlementId)),
       );
 
-      const response = await claim(orderId, entitlementId, signedClaim(entitlementId));
+      const response = await claim(orderId, entitlementId, body);
       expect(response.statusCode).toBe(404);
     });
 
@@ -594,7 +676,7 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
         credentialStatus: null,
       });
 
-      expect((await claim(orderId, entitlementId, signedClaim(entitlementId))).statusCode).toBe(
+      expect((await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode).toBe(
         200,
       );
       const after = await descriptor(orderId, entitlementId);
@@ -607,7 +689,7 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
       const { orderId, entitlementId } = await seedActiveEntitlement();
       expect((await createChallenge(orderId, entitlementId)).statusCode).toBe(404);
 
-      expect((await claim(orderId, entitlementId, signedClaim(entitlementId))).statusCode).toBe(
+      expect((await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode).toBe(
         200,
       );
       expect((await createChallenge(orderId, entitlementId)).statusCode).toBe(404);
@@ -694,7 +776,7 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
 
     it('answers 503 and creates no challenge when no contract is deployed', async () => {
       const { orderId, entitlementId } = await seedActiveEntitlement();
-      expect((await claim(orderId, entitlementId, signedClaim(entitlementId))).statusCode).toBe(
+      expect((await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode).toBe(
         200,
       );
       await activateCredential(entitlementId);
@@ -729,6 +811,22 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
             .select()
             .from(credentialChallenges)
             .where(eq(credentialChallenges.id, challengeId)),
+        );
+
+      expect(await select(otherStoreId)).toEqual([]);
+      expect(await select(shopId)).toHaveLength(1);
+    });
+
+    it("keeps one store's claim challenges invisible to another store's scope (T11)", async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const challenge = await claimChallengeFor(orderId, entitlementId);
+      const otherStoreId = await createStore(`claim-other-${suffix}`, 'USD');
+      const select = (storeId: string) =>
+        withStoreScope(handle, storeId, (scope) =>
+          scope.tx
+            .select()
+            .from(credentialClaimChallenges)
+            .where(eq(credentialClaimChallenges.challenge, challenge)),
         );
 
       expect(await select(otherStoreId)).toEqual([]);

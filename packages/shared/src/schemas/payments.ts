@@ -213,6 +213,16 @@ export interface CredentialChallengeDto {
   networkId: string;
 }
 
+/**
+ * A server-issued one-time nonce the holder signs over to claim a credential (THREAT_MODEL T11).
+ * Distinct from `CredentialChallengeDto`, which is the verifier flow for an already-active
+ * credential; this one exists BEFORE any credential does.
+ */
+export interface ClaimChallengeDto {
+  challenge: string;
+  expiresAt: string;
+}
+
 export interface CredentialChallengeStatusDto {
   challengeId: string;
   status: 'issued' | 'verified' | 'expired';

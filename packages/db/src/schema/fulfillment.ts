@@ -189,3 +189,42 @@ export const credentialChallenges = pgTable(
     check('credential_challenges_epoch_positive_check', sql`${t.epoch} > 0`),
   ],
 );
+
+/**
+ * Server-issued one-time nonces the holder must sign over when claiming a credential
+ * (THREAT_MODEL T11): without one, every signed input (`entitlementId`, `commitment`) is chosen by
+ * the caller, so a captured claim request could be replayed elsewhere. A challenge binds the
+ * signature to this server, this entitlement and this moment; `consumed_at` makes it single-use
+ * (guarded `WHERE consumed_at IS NULL`, so two racing claims cannot both spend it).
+ *
+ * Deliberately NOT `credential_challenges`: that table is the verifier flow and requires an
+ * existing credential row (`credential_id` NOT NULL), while a claim challenge exists BEFORE any
+ * credential does. No FK to privacy_credentials, no proof_record, no status enum.
+ */
+export const credentialClaimChallenges = pgTable(
+  'credential_claim_challenges',
+  {
+    id: uuidPrimaryKey(),
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'restrict' }),
+    entitlementId: uuid('entitlement_id').notNull(),
+    challenge: text('challenge').notNull(),
+    deadline: timestamptz('deadline').notNull(),
+    consumedAt: timestamptz('consumed_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'credential_claim_challenges_entitlement_store_fk',
+      columns: [t.entitlementId, t.storeId],
+      foreignColumns: [entitlements.id, entitlements.storeId],
+    }).onDelete('restrict'),
+    unique('credential_claim_challenges_challenge_unique').on(t.challenge),
+    index('credential_claim_challenges_entitlement_id_idx').on(t.entitlementId),
+    check(
+      'credential_claim_challenges_challenge_hex_check',
+      sql`${t.challenge} ~ '^[0-9a-f]{64}$'`,
+    ),
+  ],
+);

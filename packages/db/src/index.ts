@@ -152,6 +152,10 @@ export {
   type CredentialChallengeRow,
   credentialChallengesRepository,
 } from './repositories/credential-challenges.js';
+export {
+  type CredentialClaimChallengeRow,
+  credentialClaimChallengesRepository,
+} from './repositories/credential-claim-challenges.js';
 export type {
   MarkActiveInput,
   MarkRevokedInput,

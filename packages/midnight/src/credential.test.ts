@@ -42,7 +42,7 @@ describe('credential primitives', () => {
     expect(bytesToHex(commitmentFor({ ...opening, salt: randomBytes(32) }))).not.toBe(first);
   });
 
-  it('accepts a holder-signed claim and rejects any other key, entitlement, commitment or signature', () => {
+  it('accepts a holder-signed claim and rejects any other key, entitlement, commitment, challenge or signature', () => {
     const holderSecret = randomBytes(32);
     const commitment = bytesToHex(
       commitmentFor({
@@ -52,18 +52,25 @@ describe('credential primitives', () => {
         entitlementId: entitlementIdBytes(ENTITLEMENT),
       }),
     );
+    const challenge = bytesToHex(randomBytes(32));
     const publicKey = holderPublicKeyHex(holderSecret);
-    const signatureHex = signClaim(holderSecret, ENTITLEMENT, commitment);
+    const signatureHex = signClaim(holderSecret, ENTITLEMENT, commitment, challenge);
     const valid = {
       holderPublicKeyHex: publicKey,
       entitlementId: ENTITLEMENT,
       commitmentHex: commitment,
+      challengeHex: challenge,
       signatureHex,
     };
 
     expect(verifyClaimSignature(valid)).toBe(true);
     expect(verifyClaimSignature({ ...valid, entitlementId: OTHER_ENTITLEMENT })).toBe(false);
     expect(verifyClaimSignature({ ...valid, commitmentHex: '00'.repeat(32) })).toBe(false);
+    // The server-issued nonce is part of the message (claimMessage v2, T11): a signature over one
+    // challenge must not verify for another.
+    expect(verifyClaimSignature({ ...valid, challengeHex: bytesToHex(randomBytes(32)) })).toBe(
+      false,
+    );
     expect(
       verifyClaimSignature({ ...valid, holderPublicKeyHex: holderPublicKeyHex(randomBytes(32)) }),
     ).toBe(false);

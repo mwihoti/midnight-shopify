@@ -199,10 +199,21 @@ export function mountCredentialPanel(
         entitlementId: entitlementIdBytes(options.entitlementId),
       }),
     );
+    // The claim signature covers a server-issued one-time nonce (claimMessage v2, THREAT_MODEL
+    // T11), so fetch it first; it is spent by the claim below, and a retry fetches a fresh one.
+    const nonce = await api.createClaimChallenge();
+    if (disposed) return;
+    if (!nonce.ok) return fail(nonce.message);
     const outcome = await api.claim({
       commitment,
       holderPublicKey: holderPublicKeyHex(opening.holderSecret),
-      signature: signClaim(opening.holderSecret, options.entitlementId, commitment),
+      signature: signClaim(
+        opening.holderSecret,
+        options.entitlementId,
+        commitment,
+        nonce.value.challenge,
+      ),
+      challenge: nonce.value.challenge,
     });
     if (disposed) return;
     if (!outcome.ok) {

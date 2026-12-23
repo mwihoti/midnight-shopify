@@ -2,6 +2,7 @@
  * Buyer-facing Midnight privacy credential routes (M5 design, docs/M5_DESIGN.md §5-§6).
  *
  *   GET  /public/stores/:slug/orders/:orderId/entitlements/:entitlementId/credential
+ *   POST /public/stores/:slug/orders/:orderId/entitlements/:entitlementId/credential-claim-challenges
  *   POST /public/stores/:slug/orders/:orderId/entitlements/:entitlementId/credential-claim
  *   POST /public/stores/:slug/orders/:orderId/entitlements/:entitlementId/credential-challenges
  *   GET  /public/stores/:slug/orders/:orderId/entitlements/:entitlementId/credential-challenges/:challengeId
@@ -11,9 +12,11 @@
  * store, order, foreign or non-active entitlement, no credential, unknown challenge) answers the
  * SAME 404, exactly like `routes/v1/downloads.ts`.
  *
- * Holder binding: the claim carries an ed25519 public key and a signature over the entitlement id
- * and the commitment (`@veilcommerce/midnight/credential`). The platform stores only the public key.
- * The first claim wins; any later claim with a different commitment or holder key is a conflict.
+ * Holder binding: the claim carries an ed25519 public key and a signature over the entitlement id,
+ * the commitment AND a server-issued one-time claim challenge (`claimMessage` v2, THREAT_MODEL
+ * T11); the client fetches the challenge from `credential-claim-challenges` first. The platform
+ * stores only the public key. The first claim wins; any later claim with a different commitment or
+ * holder key is a conflict. A missing, expired or already-spent challenge is one uniform 400.
  *
  * Verification: a challenge is settled from the chain, never from the buyer's client. `verified`
  * means the contract's public `fulfilled` set holds `proofRecord(challenge, scope, entitlementId)`.
@@ -23,6 +26,7 @@ import { randomBytes } from 'node:crypto';
 import {
   type CredentialChallengeRow,
   credentialChallengesRepository,
+  credentialClaimChallengesRepository,
   entitlementsRepository,
   type ServiceScope,
   ordersRepository,
@@ -46,6 +50,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
 import {
+  claimChallengeDtoSchema,
   credentialChallengeDtoSchema,
   credentialChallengeStatusDtoSchema,
   credentialDescriptorDtoSchema,
@@ -56,6 +61,8 @@ import { resolvePublishedStore } from './public-catalog.js';
 
 const CHALLENGE_TTL_MS = 15 * 60 * 1000;
 const CHALLENGE_EPOCH = 1;
+/** Claim nonces are fetched and signed in one breath by the island; 10 minutes is already generous. */
+const CLAIM_CHALLENGE_TTL_MS = 10 * 60 * 1000;
 
 /**
  * Anonymous-route abuse guards (THREAT_MODEL T19, deferred to M6): claim and challenge creation
@@ -96,6 +103,11 @@ const claimBodySchema = z.object({
     .string()
     .trim()
     .regex(/^[0-9a-f]{128}$/i, 'signature must be a 64-byte (128 hex character) string'),
+  /** The server-issued one-time nonce from `credential-claim-challenges` (T11). */
+  challenge: z
+    .string()
+    .trim()
+    .regex(/^[0-9a-f]{64}$/i, 'challenge must be a 32-byte (64 hex character) string'),
 });
 
 function credentialNotFound(): AppError {
@@ -182,6 +194,38 @@ export const credentialRoutes: FastifyPluginAsyncZod = async (app) => {
   );
 
   app.post(
+    '/public/stores/:slug/orders/:orderId/entitlements/:entitlementId/credential-claim-challenges',
+    {
+      schema: {
+        params: credentialParamsSchema,
+        response: { 201: claimChallengeDtoSchema },
+      },
+      config: { rateLimit: CREDENTIAL_WRITE_RATE_LIMIT },
+    },
+    async (request, reply) => {
+      const store = await resolvePublishedStore(app.db, request.params.slug);
+      const row = await withServiceScope(app.db, async (scope) => {
+        const entitlement = await findBuyerEntitlement(
+          scope,
+          store.id,
+          request.params.orderId,
+          request.params.entitlementId,
+        );
+        if (!entitlement) return null;
+        // Issued for ANY active entitlement, claimed or not: an idempotent repeat claim signs over
+        // a fresh nonce too, so the claim route never needs an unauthenticated bypass.
+        return credentialClaimChallengesRepository.create(scope, store.id, entitlement.id, {
+          challenge: bytesToHex(new Uint8Array(randomBytes(32))),
+          deadline: new Date(Date.now() + CLAIM_CHALLENGE_TTL_MS),
+        });
+      });
+      if (!row) throw credentialNotFound();
+      reply.code(201);
+      return { challenge: row.challenge, expiresAt: row.deadline.toISOString() };
+    },
+  );
+
+  app.post(
     '/public/stores/:slug/orders/:orderId/entitlements/:entitlementId/credential-claim',
     {
       schema: {
@@ -196,6 +240,7 @@ export const credentialRoutes: FastifyPluginAsyncZod = async (app) => {
       const commitment = request.body.commitment.replace(/^0x/i, '').toLowerCase();
       const holderPublicKey = request.body.holderPublicKey.toLowerCase();
       const signature = request.body.signature.toLowerCase();
+      const challenge = request.body.challenge.toLowerCase();
       const outcome = await withServiceScope(app.db, async (scope) => {
         const entitlement = await findBuyerEntitlement(
           scope,
@@ -208,9 +253,22 @@ export const credentialRoutes: FastifyPluginAsyncZod = async (app) => {
           holderPublicKeyHex: holderPublicKey,
           entitlementId: entitlement.id,
           commitmentHex: commitment,
+          challengeHex: challenge,
           signatureHex: signature,
         });
         if (!signed) return { kind: 'invalid-signature' } as const;
+        // Spend the nonce in the same transaction as the claim: a conflict below throws after
+        // commit... no - `withServiceScope` commits only when this callback returns, and a
+        // conflict is returned (not thrown), so a conflicting claim DOES burn its own nonce.
+        // That is fine: the caller fetched it for themselves and can fetch another.
+        const spent = await credentialClaimChallengesRepository.consume(
+          scope,
+          store.id,
+          entitlement.id,
+          challenge,
+          new Date(),
+        );
+        if (!spent) return { kind: 'bad-challenge' } as const;
         const claim = await privacyCredentialsRepository.claimForEntitlement(
           scope,
           store.id,
@@ -225,6 +283,9 @@ export const credentialRoutes: FastifyPluginAsyncZod = async (app) => {
           throw credentialNotFound();
         case 'invalid-signature':
           throw new AppError('BAD_REQUEST', 'invalid holder signature');
+        case 'bad-challenge':
+          // Unknown, foreign, expired and already-spent all answer the same thing on purpose.
+          throw new AppError('BAD_REQUEST', 'invalid or expired claim challenge');
         case 'conflict':
           throw new AppError(
             'CONFLICT',

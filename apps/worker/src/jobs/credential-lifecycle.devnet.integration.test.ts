@@ -363,10 +363,16 @@ describe.skipIf(!available)(
           }),
         );
 
+        // The claim signature covers a server-issued one-time nonce (claimMessage v2, T11).
+        const nonce = await apiCall('POST', '/credential-claim-challenges');
+        expect(nonce.statusCode, nonce.body).toBe(201);
+        const claimChallenge = nonce.json().challenge as string;
+
         const claim = await apiCall('POST', '/credential-claim', {
           commitment: commitmentHex,
           holderPublicKey: holderPublicKeyHex(holderSecret),
-          signature: signClaim(holderSecret, entitlementId, commitmentHex),
+          signature: signClaim(holderSecret, entitlementId, commitmentHex, claimChallenge),
+          challenge: claimChallenge,
         });
         expect(claim.statusCode, claim.body).toBeLessThan(300);
 

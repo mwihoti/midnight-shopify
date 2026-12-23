@@ -1,3 +1,4 @@
+import { verifyClaimSignature } from '@veilcommerce/midnight/credential';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mountCredentialPanel, type MountCredentialPanelOptions } from '../src/island/mount.js';
@@ -24,6 +25,13 @@ const unclaimed = {
   credentialStatus: null,
 };
 const active = { ...unclaimed, claimed: true, credentialStatus: 'active' };
+
+/** The server-issued claim nonce (T11); the island must fetch it and sign over it. */
+const CLAIM_CHALLENGE = 'cd'.repeat(32);
+const claimChallenge = {
+  challenge: CLAIM_CHALLENGE,
+  expiresAt: new Date(Date.now() + 600_000).toISOString(),
+};
 
 type Responder = (
   method: string,
@@ -85,11 +93,13 @@ describe('credential panel (DOM)', () => {
     expect(host.querySelector('[data-testid="credential-claim"]')).toBeNull();
   });
 
-  it('claims with a commitment, holder key and signature and never shows the holder secret', async () => {
+  it('claims with a commitment, holder key and a signature over the server nonce, never showing the holder secret', async () => {
     let claimed = false;
     const { fetchImpl, posts } = route((method, path) => {
       if (method === 'GET' && path === '/credential')
         return { status: 200, body: claimed ? active : unclaimed };
+      if (method === 'POST' && path === '/credential-claim-challenges')
+        return { status: 201, body: claimChallenge };
       if (method === 'POST' && path === '/credential-claim') {
         claimed = true;
         return { status: 200, body: { id: 'row' } };
@@ -104,15 +114,28 @@ describe('credential panel (DOM)', () => {
     expect(host.textContent).toContain(CREDENTIAL_TEXT.deviceWarning);
 
     (host.querySelector('[data-testid="credential-claim"]') as HTMLButtonElement).click();
-    await vi.waitFor(() => expect(posts).toHaveLength(1));
-    const body = posts[0]?.body as {
+    await vi.waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[0]?.path).toBe('/credential-claim-challenges');
+    const body = posts[1]?.body as {
       commitment: string;
       holderPublicKey: string;
       signature: string;
+      challenge: string;
     };
     expect(body.commitment).toMatch(/^[0-9a-f]{64}$/);
     expect(body.holderPublicKey).toMatch(/^[0-9a-f]{64}$/);
     expect(body.signature).toMatch(/^[0-9a-f]{128}$/);
+    expect(body.challenge).toBe(CLAIM_CHALLENGE);
+    // The signature really covers the server nonce (claimMessage v2, T11).
+    expect(
+      verifyClaimSignature({
+        holderPublicKeyHex: body.holderPublicKey,
+        entitlementId: ENTITLEMENT,
+        commitmentHex: body.commitment,
+        challengeHex: CLAIM_CHALLENGE,
+        signatureHex: body.signature,
+      }),
+    ).toBe(true);
 
     await vi.waitFor(() =>
       expect(host.querySelector('[data-testid="credential-prove"]')).not.toBeNull(),
@@ -128,6 +151,8 @@ describe('credential panel (DOM)', () => {
   it('maps a claim conflict to a clear message', async () => {
     const { fetchImpl } = route((method, path) => {
       if (method === 'GET' && path === '/credential') return { status: 200, body: unclaimed };
+      if (method === 'POST' && path === '/credential-claim-challenges')
+        return { status: 201, body: claimChallenge };
       if (method === 'POST') return { status: 409 };
       return { status: 500 };
     });
@@ -153,6 +178,8 @@ describe('credential panel (DOM)', () => {
     const { fetchImpl } = route((method, path) => {
       if (method === 'GET' && path === '/credential')
         return { status: 200, body: claimed ? active : unclaimed };
+      if (method === 'POST' && path === '/credential-claim-challenges')
+        return { status: 201, body: claimChallenge };
       if (method === 'POST' && path === '/credential-claim') {
         claimed = true;
         return { status: 200, body: {} };

@@ -19,10 +19,18 @@ export interface ChallengeStatus {
   readonly deadline: number;
 }
 
+/** The claim nonce (THREAT_MODEL T11): fetched, signed over and spent in one claim attempt. */
+export interface ClaimChallenge {
+  readonly challenge: string;
+  readonly expiresAt: string;
+}
+
 export interface ClaimRequest {
   readonly commitment: string;
   readonly holderPublicKey: string;
   readonly signature: string;
+  /** The server-issued one-time nonce the signature covers (`claimMessage` v2). */
+  readonly challenge: string;
 }
 
 export type ApiOutcome<T> =
@@ -106,6 +114,12 @@ export function parseChallenge(value: unknown): ChallengeDescriptor | undefined 
   };
 }
 
+export function parseClaimChallenge(value: unknown): ClaimChallenge | undefined {
+  if (!isRecord(value)) return undefined;
+  if (!isHex(value['challenge'], 64) || typeof value['expiresAt'] !== 'string') return undefined;
+  return { challenge: value['challenge'], expiresAt: value['expiresAt'] };
+}
+
 export function parseChallengeStatus(value: unknown): ChallengeStatus | undefined {
   if (!isRecord(value)) return undefined;
   const status = value['status'];
@@ -169,6 +183,14 @@ export function createCredentialApi(options: CredentialApiOptions) {
     async getDescriptor(): Promise<ApiOutcome<CredentialDescriptor>> {
       const { status, body } = await request('/credential', { method: 'GET' });
       const value = status === 200 ? parseDescriptor(body) : undefined;
+      return value ? { ok: true, value } : { ok: false, status, message: messageForStatus(status) };
+    },
+    async createClaimChallenge(): Promise<ApiOutcome<ClaimChallenge>> {
+      const { status, body } = await request('/credential-claim-challenges', {
+        method: 'POST',
+        body: '{}',
+      });
+      const value = status === 201 || status === 200 ? parseClaimChallenge(body) : undefined;
       return value ? { ok: true, value } : { ok: false, status, message: messageForStatus(status) };
     },
     async claim(input: ClaimRequest): Promise<ApiOutcome<true>> {

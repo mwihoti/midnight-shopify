@@ -74,10 +74,22 @@ export function proofRecordFor(
   return pureCircuits.proofRecord(challenge, scope, entitlementId);
 }
 
-/** The message the holder signs to bind a claim to their device key. */
-export function claimMessage(entitlementId: string, commitmentHex: string): Uint8Array {
+/**
+ * The message the holder signs to bind a claim to their device key. `v2` (THREAT_MODEL T11) added
+ * the server-issued one-time challenge: with only caller-chosen values (`v1`), a captured request
+ * stayed valid forever; the challenge pins the signature to this server and this moment. `v1` is
+ * gone on purpose - signatures are verified at claim time and never stored, so no persisted data
+ * spoke the old format and the server refuses anything but the current one.
+ */
+export function claimMessage(
+  entitlementId: string,
+  commitmentHex: string,
+  challengeHex: string,
+): Uint8Array {
   return Uint8Array.from(
-    enc.encode(`veilcommerce:credential-claim:v1|${entitlementId}|${commitmentHex}`),
+    enc.encode(
+      `veilcommerce:credential-claim:v2|${entitlementId}|${commitmentHex}|${challengeHex}`,
+    ),
   );
 }
 
@@ -100,10 +112,11 @@ export function signClaim(
   holderSecret: Uint8Array,
   entitlementId: string,
   commitmentHex: string,
+  challengeHex: string,
 ): string {
   const keyPair = holderBindingKeyPair(holderSecret);
   return bytesToHex(
-    nacl.sign.detached(claimMessage(entitlementId, commitmentHex), keyPair.secretKey),
+    nacl.sign.detached(claimMessage(entitlementId, commitmentHex, challengeHex), keyPair.secretKey),
   );
 }
 
@@ -111,6 +124,7 @@ export function verifyClaimSignature(input: {
   holderPublicKeyHex: string;
   entitlementId: string;
   commitmentHex: string;
+  challengeHex: string;
   signatureHex: string;
 }): boolean {
   try {
@@ -123,7 +137,7 @@ export function verifyClaimSignature(input: {
       return false;
     }
     return nacl.sign.detached.verify(
-      claimMessage(input.entitlementId, input.commitmentHex),
+      claimMessage(input.entitlementId, input.commitmentHex, input.challengeHex),
       signature,
       publicKey,
     );
