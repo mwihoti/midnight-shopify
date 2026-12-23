@@ -72,13 +72,11 @@ test('merchant adds, activates, conflicts and swaps payment accounts', async ({ 
   });
 
   await test.step('activate it', async () => {
-    await accountRow(page, `watcher-${suffix}`)
-      .getByRole('button', { name: 'Activate' })
-      .click();
+    await accountRow(page, `watcher-${suffix}`).getByRole('button', { name: 'Activate' }).click();
     await expect(page.getByTestId('banner-saved')).toBeVisible();
-    await expect(
-      accountRow(page, `watcher-${suffix}`).getByTestId('account-status'),
-    ).toHaveText('Active');
+    await expect(accountRow(page, `watcher-${suffix}`).getByTestId('account-status')).toHaveText(
+      'Active',
+    );
   });
 
   await test.step('a second active account for the same provider is refused', async () => {
@@ -88,30 +86,26 @@ test('merchant adds, activates, conflicts and swaps payment accounts', async ({ 
     await page.getByRole('button', { name: 'Add payment account' }).click();
     await expect(page.getByTestId('banner-created')).toBeVisible();
 
-    await accountRow(page, `watcher2-${suffix}`)
-      .getByRole('button', { name: 'Activate' })
-      .click();
+    await accountRow(page, `watcher2-${suffix}`).getByRole('button', { name: 'Activate' }).click();
     await expect(page.getByTestId('banner-error')).toBeVisible();
     await expect(page.getByTestId('banner-error')).toContainText('one active account per provider');
-    await expect(
-      accountRow(page, `watcher2-${suffix}`).getByTestId('account-status'),
-    ).toHaveText('Pending');
+    await expect(accountRow(page, `watcher2-${suffix}`).getByTestId('account-status')).toHaveText(
+      'Pending',
+    );
   });
 
   await test.step('disable the first, then the second activates', async () => {
     await accountRow(page, `watcher-${suffix}`).getByRole('button', { name: 'Disable' }).click();
     await expect(page.getByTestId('banner-saved')).toBeVisible();
-    await expect(
-      accountRow(page, `watcher-${suffix}`).getByTestId('account-status'),
-    ).toHaveText('Disabled');
+    await expect(accountRow(page, `watcher-${suffix}`).getByTestId('account-status')).toHaveText(
+      'Disabled',
+    );
 
-    await accountRow(page, `watcher2-${suffix}`)
-      .getByRole('button', { name: 'Activate' })
-      .click();
+    await accountRow(page, `watcher2-${suffix}`).getByRole('button', { name: 'Activate' }).click();
     await expect(page.getByTestId('banner-saved')).toBeVisible();
-    await expect(
-      accountRow(page, `watcher2-${suffix}`).getByTestId('account-status'),
-    ).toHaveText('Active');
+    await expect(accountRow(page, `watcher2-${suffix}`).getByTestId('account-status')).toHaveText(
+      'Active',
+    );
   });
 
   await test.step('a hushh account validates its provider-specific fields', async () => {
@@ -125,8 +119,8 @@ test('merchant adds, activates, conflicts and swaps payment accounts', async ({ 
     await page.getByLabel('NIGHT per currency unit').fill('0.5');
     await page.getByRole('button', { name: 'Add payment account' }).click();
     await expect(page.getByTestId('banner-created')).toBeVisible();
-    await expect(
-      accountRow(page, `shop-${suffix}.night`).getByTestId('account-status'),
-    ).toHaveText('Pending');
+    await expect(accountRow(page, `shop-${suffix}.night`).getByTestId('account-status')).toHaveText(
+      'Pending',
+    );
   });
 });

@@ -189,7 +189,9 @@ export default async function PaymentAccountsPage({
                         </TableCell>
                         <TableCell>
                           <span
-                            className={cn(statusPillVariants({ tone: accountTone(account.status) }))}
+                            className={cn(
+                              statusPillVariants({ tone: accountTone(account.status) }),
+                            )}
                             data-testid="account-status"
                           >
                             {humanizeStatus(account.status)}

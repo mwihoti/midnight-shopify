@@ -44,7 +44,11 @@ export type CredentialJob = z.infer<typeof credentialJobSchema>;
 // ---------------------------------------------------------------------------
 
 import type { DbHandle } from '@veilcommerce/db';
-import { auditEventsRepository, privacyCredentialsRepository, withServiceScope } from '@veilcommerce/db';
+import {
+  auditEventsRepository,
+  privacyCredentialsRepository,
+  withServiceScope,
+} from '@veilcommerce/db';
 import type { Logger } from 'pino';
 
 import type { IssuerClient } from '../issuer-client.js';

@@ -61,8 +61,7 @@ export function readPaymentAccountForm(formData: FormData): PaymentAccountFormRe
 }
 
 export type MappedCreateBody =
-  | { ok: true; body: CreatePaymentAccountBody }
-  | { ok: false; fieldErrors: FieldErrors };
+  { ok: true; body: CreatePaymentAccountBody } | { ok: false; fieldErrors: FieldErrors };
 
 /**
  * Shape the provider-specific `settlementConfig`. Only the fields the selected provider needs are

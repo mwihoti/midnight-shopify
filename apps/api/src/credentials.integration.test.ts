@@ -676,9 +676,9 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
         credentialStatus: null,
       });
 
-      expect((await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode).toBe(
-        200,
-      );
+      expect(
+        (await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode,
+      ).toBe(200);
       const after = await descriptor(orderId, entitlementId);
       expect(after.json()).toMatchObject({ claimed: true, credentialStatus: 'unclaimed' });
     });
@@ -689,9 +689,9 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
       const { orderId, entitlementId } = await seedActiveEntitlement();
       expect((await createChallenge(orderId, entitlementId)).statusCode).toBe(404);
 
-      expect((await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode).toBe(
-        200,
-      );
+      expect(
+        (await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode,
+      ).toBe(200);
       expect((await createChallenge(orderId, entitlementId)).statusCode).toBe(404);
 
       await activateCredential(entitlementId);
@@ -776,9 +776,9 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
 
     it('answers 503 and creates no challenge when no contract is deployed', async () => {
       const { orderId, entitlementId } = await seedActiveEntitlement();
-      expect((await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode).toBe(
-        200,
-      );
+      expect(
+        (await claim(orderId, entitlementId, await signedClaim(orderId, entitlementId))).statusCode,
+      ).toBe(200);
       await activateCredential(entitlementId);
 
       const env = app.env as { MIDNIGHT_CONTRACT_ADDRESS?: string | undefined };

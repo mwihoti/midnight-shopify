@@ -83,10 +83,7 @@ export async function createPaymentAccountAction(
   redirect(paymentAccountsPath(storeId, { created: true }));
 }
 
-async function setAccountStatus(
-  formData: FormData,
-  status: 'active' | 'disabled',
-): Promise<void> {
+async function setAccountStatus(formData: FormData, status: 'active' | 'disabled'): Promise<void> {
   const storeId = parseStoreIdParam(formString(formData, 'storeId'));
   if (storeId === undefined) redirect(DASHBOARD_PATH);
   const accountId = uuidSchema.safeParse(formString(formData, 'accountId'));
