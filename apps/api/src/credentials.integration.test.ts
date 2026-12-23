@@ -571,6 +571,52 @@ describe.skipIf(!available)('M5 credential-claim route against real Postgres', (
       expect(foreign.statusCode).toBe(404);
     });
 
+    it("minting a new claim challenge purges the entitlement's spent and expired nonces", async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const nonces = () =>
+        withServiceScope(handle, (scope) =>
+          scope.tx
+            .select({ challenge: credentialClaimChallenges.challenge })
+            .from(credentialClaimChallenges)
+            .where(eq(credentialClaimChallenges.entitlementId, entitlementId)),
+        );
+
+      // One expired nonce and one spent nonce (the successful claim consumes it). The first
+      // nonce is expired only AFTER the second mint, because every mint purges - which is also
+      // why both rows are still here when nothing has minted since.
+      const expired = await claimChallengeFor(orderId, entitlementId);
+      const body = await signedClaim(orderId, entitlementId);
+      await withServiceScope(handle, (scope) =>
+        scope.tx
+          .update(credentialClaimChallenges)
+          .set({ deadline: new Date(Date.now() - 1000) })
+          .where(eq(credentialClaimChallenges.challenge, expired)),
+      );
+      expect((await claim(orderId, entitlementId, body)).statusCode).toBe(200);
+      expect(await nonces()).toHaveLength(2);
+
+      // ...both deleted by the next mint, which leaves only itself: the table cannot grow
+      // past the nonces live within one TTL window per entitlement (no cleanup job exists).
+      const fresh = await claimChallengeFor(orderId, entitlementId);
+      expect((await nonces()).map((r) => r.challenge)).toEqual([fresh]);
+    });
+
+    it('two racing claims over one nonce: exactly one wins, the loser gets the uniform 400 (T11)', async () => {
+      const { orderId, entitlementId } = await seedActiveEntitlement();
+      const body = await signedClaim(orderId, entitlementId);
+      // Same body injected twice concurrently: the guarded UPDATE (consumed_at IS NULL) lets
+      // exactly one transaction spend the nonce; the other blocks on the row lock, re-evaluates
+      // after commit, matches nothing and answers the uniform 400.
+      const [a, b] = await Promise.all([
+        claim(orderId, entitlementId, body),
+        claim(orderId, entitlementId, body),
+      ]);
+      expect([a.statusCode, b.statusCode].sort()).toEqual([200, 400]);
+      const loser = a.statusCode === 400 ? a : b;
+      expect(loser.json().error.message).toBe('invalid or expired claim challenge');
+      expect(await credentialRow(entitlementId)).not.toBeNull();
+    });
+
     it('a different commitment or a different holder key is a 409 and leaves the first claim alone', async () => {
       const { orderId, entitlementId } = await seedActiveEntitlement();
       const first = await signedClaim(orderId, entitlementId);

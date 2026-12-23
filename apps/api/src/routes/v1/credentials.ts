@@ -212,11 +212,15 @@ export const credentialRoutes: FastifyPluginAsyncZod = async (app) => {
           request.params.entitlementId,
         );
         if (!entitlement) return null;
+        // No worker job prunes this table: minting is the one moment the entitlement's spent and
+        // expired nonces get deleted, which bounds growth to the nonces live within one TTL window.
+        const now = new Date();
+        await credentialClaimChallengesRepository.deleteStale(scope, store.id, entitlement.id, now);
         // Issued for ANY active entitlement, claimed or not: an idempotent repeat claim signs over
         // a fresh nonce too, so the claim route never needs an unauthenticated bypass.
         return credentialClaimChallengesRepository.create(scope, store.id, entitlement.id, {
           challenge: bytesToHex(new Uint8Array(randomBytes(32))),
-          deadline: new Date(Date.now() + CLAIM_CHALLENGE_TTL_MS),
+          deadline: new Date(now.getTime() + CLAIM_CHALLENGE_TTL_MS),
         });
       });
       if (!row) throw credentialNotFound();

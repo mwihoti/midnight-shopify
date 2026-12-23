@@ -21,6 +21,7 @@ const UUID_A = '11111111-1111-4111-8111-111111111111';
 const UUID_B = '22222222-2222-4222-8222-222222222222';
 const CLAIM_URL = `/v1/public/stores/some-store/orders/${UUID_A}/entitlements/${UUID_B}/credential-claim`;
 const CHALLENGES_URL = `/v1/public/stores/some-store/orders/${UUID_A}/entitlements/${UUID_B}/credential-challenges`;
+const CLAIM_CHALLENGES_URL = `/v1/public/stores/some-store/orders/${UUID_A}/entitlements/${UUID_B}/credential-claim-challenges`;
 
 function unitServer(nodeEnv: 'development' | 'test'): Promise<ApiServer> {
   return buildServer({
@@ -64,6 +65,16 @@ describe('per-route rate limits (download, credential claim/challenges)', () => 
     const response = await dev.inject({
       method: 'POST',
       url: CHALLENGES_URL,
+      headers: { origin: ORIGIN },
+      payload: {},
+    });
+    expect(response.headers['x-ratelimit-limit']).toBe('10');
+  });
+
+  it('claim-challenge minting (the T11 nonce route, a signature-free DB write) carries the same 10/min bucket', async () => {
+    const response = await dev.inject({
+      method: 'POST',
+      url: CLAIM_CHALLENGES_URL,
       headers: { origin: ORIGIN },
       payload: {},
     });
