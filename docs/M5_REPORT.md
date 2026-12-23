@@ -285,4 +285,11 @@ next steps rather than a list of gaps:
     claim remains trust-on-first-claim for whoever holds the order id.
 12. ~~Alerting on repeated issuer signing failures (T7)~~ — **CLOSED 2026-12-23**: the 3rd failed
     issue signing (and every failed revoke signing) logs `alert: 'issuer_signing_failures'` and
-    appends a platform-level audit event (`apps/worker/src/jobs/credential-issuance.ts`).
+    appends a platform-level audit event (`apps/worker/src/jobs/credential-issuance.ts`). Same-day
+    review fix: a fully unreachable issuer dies in the reconciliation probe before the counter can
+    move, so that path alerts on the BullMQ attempt number (same threshold).
+
+13. (Found by the 2026-12-23 adversarial review, open) The member-role (read-only) view of the
+    payments page has no test: `canManageStore` itself is unit-tested, but no e2e registers a
+    member because no invite flow exists in the UI yet. Cover it when memberships become
+    reachable from the UI.
