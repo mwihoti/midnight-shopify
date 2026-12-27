@@ -43,7 +43,7 @@ function FormAlert({ state }: { state: FormState }) {
   if (state.status !== 'error' || !state.message) return null;
   return (
     <Alert variant="destructive" data-testid="form-error">
-      <AlertTitle>Could not save</AlertTitle>
+      <AlertTitle>Check the form</AlertTitle>
       <AlertDescription>{state.message}</AlertDescription>
     </Alert>
   );
@@ -92,8 +92,9 @@ export function NewProductForm({ storeId, currency }: NewProductFormProps) {
       <FormField
         label="Product title"
         htmlFor="product-title"
-        description="Shown on the storefront and in the dashboard. Plain text; it is never rendered as markup."
+        description="What buyers see on the product card and page. You can edit it any time."
         error={state.fieldErrors['title']}
+        required
       >
         <Input
           name="title"
@@ -108,8 +109,9 @@ export function NewProductForm({ storeId, currency }: NewProductFormProps) {
       <FormField
         label="Slug"
         htmlFor="product-slug"
-        description={`${SLUG_DESCRIPTION} Filled in from the title until you edit it.`}
+        description={`The tail of the product address: /products/${'${slug}'}. ${SLUG_DESCRIPTION} We fill it in from the title until you edit it.`}
         error={state.fieldErrors['slug']}
+        required
       >
         <Input
           name="slug"
@@ -129,6 +131,7 @@ export function NewProductForm({ storeId, currency }: NewProductFormProps) {
         htmlFor="product-price"
         description={priceHint(currency)}
         error={state.fieldErrors['price']}
+        required
       >
         <Input
           name="price"
@@ -143,7 +146,7 @@ export function NewProductForm({ storeId, currency }: NewProductFormProps) {
       <FormField
         label="Description"
         htmlFor="product-description"
-        description={`Plain text shown on the product page. Up to ${PRODUCT_DESCRIPTION_MAX_LENGTH} characters; leave empty for none.`}
+        description={`A short blurb for the product page. Up to ${PRODUCT_DESCRIPTION_MAX_LENGTH} characters; leave blank to skip.`}
         error={state.fieldErrors['description']}
       >
         <Textarea
@@ -153,7 +156,7 @@ export function NewProductForm({ storeId, currency }: NewProductFormProps) {
           defaultValue={state.values['description'] ?? ''}
         />
       </FormField>
-      <Button type="submit" disabled={pending} className="justify-self-start">
+      <Button type="submit" loading={pending} className="justify-self-start">
         {pending ? 'Creating product…' : 'Create product'}
       </Button>
     </form>
@@ -189,7 +192,12 @@ export function ProductSettingsForm({
       <input type="hidden" name="storeId" value={storeId} />
       <input type="hidden" name="productId" value={product.id} />
       <fieldset disabled={disabled} className="grid gap-5 disabled:opacity-80">
-        <FormField label="Product title" htmlFor="product-title" error={state.fieldErrors['title']}>
+        <FormField
+          label="Product title"
+          htmlFor="product-title"
+          error={state.fieldErrors['title']}
+          required
+        >
           <Input
             name="title"
             type="text"
@@ -204,6 +212,7 @@ export function ProductSettingsForm({
           htmlFor="product-price"
           description={priceHint(product.currency)}
           error={state.fieldErrors['price']}
+          required
         >
           <Input
             name="price"
@@ -218,7 +227,7 @@ export function ProductSettingsForm({
         <FormField
           label="Description"
           htmlFor="product-description"
-          description={`Plain text shown on the product page. Up to ${PRODUCT_DESCRIPTION_MAX_LENGTH} characters; leave empty to remove it.`}
+          description={`A short blurb for the product page. Up to ${PRODUCT_DESCRIPTION_MAX_LENGTH} characters; clear it to remove it.`}
           error={state.fieldErrors['description']}
         >
           <Textarea
@@ -251,7 +260,7 @@ export function ProductSettingsForm({
             defaultValue={slugEditable ? value('slug', product.slug) : product.slug}
           />
         </FormField>
-        <Button type="submit" disabled={pending || disabled} className="justify-self-start">
+        <Button type="submit" loading={pending} disabled={disabled} className="justify-self-start">
           {pending ? 'Saving…' : 'Save product'}
         </Button>
       </fieldset>
