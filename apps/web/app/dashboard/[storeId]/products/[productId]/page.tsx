@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 
 import { AssetPanel } from '@/components/asset-panel';
+import { PageHeader } from '@/components/page-header';
 import { ProductSettingsForm } from '@/components/product-forms';
 import { ProductStatusActions } from '@/components/product-status-actions';
 import { ProductStatusPill } from '@/components/product-status-pill';
@@ -98,49 +99,37 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
       data-store-id={store.id}
       data-product-id={product.id}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-sm text-muted-foreground">
-            <Link href="/dashboard" className="underline-offset-4 hover:underline">
-              Stores
-            </Link>{' '}
-            /{' '}
-            <Link href={storeSettingsPath(store.id)} className="underline-offset-4 hover:underline">
-              {store.name}
-            </Link>{' '}
-            /{' '}
-            <Link href={productsPath(store.id)} className="underline-offset-4 hover:underline">
-              Products
-            </Link>
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">{product.title}</h1>
-            <ProductStatusPill status={product.status} />
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {PRODUCT_STATUS_DESCRIPTIONS[product.status]}
-          </p>
-        </div>
-        {live ? (
+      <PageHeader
+        title={product.title}
+        breadcrumbs={[
+          { href: '/dashboard', label: 'Stores' },
+          { href: storeSettingsPath(store.id), label: store.name },
+          { href: productsPath(store.id), label: 'Products' },
+          { label: 'Edit' },
+        ]}
+        meta={<ProductStatusPill status={product.status} />}
+        description={PRODUCT_STATUS_DESCRIPTIONS[product.status]}
+        actions={
+          live ? (
           <Button asChild variant="outline">
             <Link href={productPath(store.slug, product.slug)}>View on storefront</Link>
           </Button>
-        ) : null}
-      </div>
+          ) : undefined
+        }
+      />
 
       {flags.created ? (
         <Alert variant="success" data-testid="banner-created">
           <AlertTitle>Product created</AlertTitle>
           <AlertDescription>
-            Upload the file buyers will receive. Once the server reports it as verified you can
-            publish the product.
+            Upload the file buyers will get. Once the check passes, hit Publish.
           </AlertDescription>
         </Alert>
       ) : null}
       {flags.saved ? (
         <Alert variant="success" data-testid="banner-saved">
           <AlertTitle>Saved</AlertTitle>
-          <AlertDescription>The product was updated.</AlertDescription>
+          <AlertDescription>Your changes are saved.</AlertDescription>
         </Alert>
       ) : null}
       {flags.error !== undefined ? (
@@ -153,8 +142,8 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
         <Alert variant="warning" data-testid="asset-list-unavailable">
           <AlertTitle>Files could not be listed</AlertTitle>
           <AlertDescription>
-            The file list did not load (status {assetResult.status}). Reload the page; the product
-            itself is unaffected.
+            We couldn&apos;t load the file list right now. Reload the page; the product details
+            are fine.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -162,8 +151,8 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
         <Alert variant="info" data-testid="read-only-note">
           <AlertTitle>Read-only</AlertTitle>
           <AlertDescription>
-            Your role in this organisation is <strong>member</strong>. Only owners and admins can
-            edit a product, upload files or publish; the API refuses other changes (403).
+            You&apos;re a <strong>member</strong> of this workspace. Ask an owner or admin to edit
+            this product or publish changes.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -171,11 +160,11 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
         <Alert variant="info" data-testid="store-not-published">
           <AlertTitle>The store is not published</AlertTitle>
           <AlertDescription>
-            This product is published, but{' '}
+            This product is ready, but{' '}
             <Link href={storeSettingsPath(store.id)} className="underline underline-offset-4">
               {store.name}
             </Link>{' '}
-            is not, so the storefront answers 404 and nobody can see it yet.
+            isn&apos;t published yet, so nobody can see it on the storefront.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -186,8 +175,8 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
             <CardHeader>
               <CardTitle as="h2">Details</CardTitle>
               <CardDescription>
-                Title, price, description and the product address. Prices are in {product.currency};
-                the currency comes from the store and cannot be changed here.
+                Title, price, description and address. Prices are in {product.currency}, taken
+                from your store settings.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -213,8 +202,8 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
             <CardHeader>
               <CardTitle as="h2">Status</CardTitle>
               <CardDescription>
-                Each button posts one change through its own action. Publishing needs at least one
-                verified file; there is no delete path for a product, only archiving.
+                Publish once at least one file is verified. Archiving hides the product without
+                deleting it.
               </CardDescription>
             </CardHeader>
             <CardContent>
