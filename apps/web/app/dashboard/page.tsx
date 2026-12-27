@@ -4,6 +4,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { StoreList } from '@/components/store-list';
+import { PageHeader } from '@/components/page-header';
 import { apiCall } from '@/lib/api/server';
 import { requireUser } from '@/lib/session';
 import { DASHBOARD_PATH, NEW_STORE_PATH } from '@/lib/stores/routes';
@@ -29,21 +30,21 @@ export default async function DashboardPage() {
 
   return (
     <section className="space-y-6" data-slot="dashboard-stores">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Stores</h1>
-          <p className="text-sm text-muted-foreground">
-            {stores.length === 0
-              ? 'Stores you can manage or view appear here.'
-              : `${stores.length} ${stores.length === 1 ? 'store' : 'stores'} across your organisations.`}
-          </p>
-        </div>
-        {stores.length > 0 ? (
-          <Button asChild>
-            <Link href={NEW_STORE_PATH}>New store</Link>
-          </Button>
-        ) : null}
-      </div>
+      <PageHeader
+        title="Stores"
+        description={
+          stores.length === 0
+            ? 'Your storefronts will show up here. Create the first one to get started.'
+            : `${stores.length} ${stores.length === 1 ? 'store' : 'stores'} in your workspace.`
+        }
+        actions={
+          stores.length > 0 ? (
+            <Button asChild>
+              <Link href={NEW_STORE_PATH}>New store</Link>
+            </Button>
+          ) : undefined
+        }
+      />
       <StoreList stores={stores} />
     </section>
   );
