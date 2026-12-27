@@ -81,7 +81,7 @@ describe('FormField', () => {
         <Input name="email" type="email" required />
       </FormField>,
     );
-    const input = screen.getByLabelText('Email');
+    const input = screen.getByRole('textbox', { name: 'Email' });
     expect(input).toBeRequired();
     expect(input.closest('[data-slot="form-field"]')?.textContent).toContain('*');
   });
