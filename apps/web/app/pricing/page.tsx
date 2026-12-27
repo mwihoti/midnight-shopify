@@ -15,9 +15,9 @@ import type { Metadata } from 'next';
 import { PRICING_STATUS_LABEL, PRICING_TIERS, formatMonthlyPrice } from '@/lib/pricing';
 
 export const metadata: Metadata = {
-  title: 'Pricing (hypothesis)',
+  title: 'Pricing',
   description:
-    'VeilCommerce pricing hypothesis from the build plan. Not implemented; no billing exists yet.',
+    'Early-access pricing for VeilCommerce. Plans are a proposal, not billed yet.',
 };
 
 export default function PricingPage() {
@@ -29,16 +29,17 @@ export default function PricingPage() {
         </Badge>
         <h1 className="mt-4 text-4xl font-semibold tracking-tight">Pricing</h1>
         <p className="mt-3 text-lg text-muted-foreground">
-          These tiers are a hypothesis we intend to test in merchant interviews before building any
-          billing. Nothing on this page can be bought, and the numbers may change or disappear.
+          The plan is to keep the entry tier free and charge per settled order. These numbers are
+          our starting proposal for early sellers, so tell us what feels fair before we build
+          billing.
         </p>
       </div>
 
       <Alert variant="warning" className="mt-8">
-        <AlertTitle>No billing is implemented</AlertTitle>
+        <AlertTitle>Nothing to pay today</AlertTitle>
         <AlertDescription>
-          There is no subscription code, no plan table and no payment flow behind this page. The
-          plan says: do not implement billing before testing demand.
+          There is no subscription checkout yet. Every tier below is a draft we will test with
+          sellers first; prices may change.
         </AlertDescription>
       </Alert>
 
@@ -69,15 +70,15 @@ export default function PricingPage() {
               </ul>
             </CardContent>
             <CardFooter className="text-xs text-muted-foreground">
-              Subject to change. Not available for purchase.
+              Draft pricing. Not on sale yet.
             </CardFooter>
           </Card>
         ))}
       </div>
 
       <p className="mt-10 max-w-2xl text-sm text-muted-foreground">
-        Transaction fees would apply only to settled orders, and payments always settle directly
-        with the merchant&apos;s own payment provider. VeilCommerce does not hold funds.
+        Fees only kick in on settled orders. Payments always settle straight to your own provider
+        account, so VeilCommerce never sits between you and the money.
       </p>
     </section>
   );
