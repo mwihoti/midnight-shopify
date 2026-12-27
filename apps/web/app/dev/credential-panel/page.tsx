@@ -7,7 +7,7 @@ import { isDeveloperRouteEnabled } from '@/lib/dev-routes';
 import { getPublicEnv } from '@/lib/public-env';
 
 export const metadata: Metadata = {
-  title: 'Privacy credential — developer preview',
+  title: 'Privacy credential · developer preview',
   robots: { index: false, follow: false },
 };
 

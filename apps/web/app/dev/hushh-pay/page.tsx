@@ -7,7 +7,7 @@ import { isDeveloperRouteEnabled } from '@/lib/dev-routes';
 import { getPublicEnv } from '@/lib/public-env';
 
 export const metadata: Metadata = {
-  title: 'Pay with Hushh — developer preview',
+  title: 'Pay with Hushh · developer preview',
   robots: { index: false, follow: false },
 };
 
@@ -54,13 +54,13 @@ export default function HushhPayDevPage() {
           </Badge>
           <Badge variant="outline">network: {env.NEXT_PUBLIC_HUSHH_NETWORK}</Badge>
         </div>
-        <h1 className="text-3xl font-semibold tracking-tight">Pay with Hushh — island preview</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Pay with Hushh</h1>
         <p className="text-muted-foreground">
-          Paste the <code>payInstructions</code> JSON of a Hushh invoice (the payments-hushh
-          localnet e2e prints one, or load the sample), mount the island, and drive it with a
-          Midnight DApp Connector wallet (Lace, 1AM) on <code>{env.NEXT_PUBLIC_HUSHH_NETWORK}</code>
-          . The sample points at the upstream localnet addresses and cannot pay anybody; it exists
-          to exercise the UI and the WASM bundle in a real browser.
+          Paste the <code>payInstructions</code> JSON from a Hushh invoice (or load the sample),
+          then connect a Midnight wallet (Lace, 1AM) on{' '}
+          <code>{env.NEXT_PUBLIC_HUSHH_NETWORK}</code>. The sample points at local addresses and
+          can&apos;t pay anyone; it&apos;s here to test the UI and the WASM bundle in a real
+          browser.
         </p>
 
         <Alert variant="info" data-testid="hushh-privacy-statement">
