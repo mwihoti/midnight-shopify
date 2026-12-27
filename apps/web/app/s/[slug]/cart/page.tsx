@@ -6,10 +6,12 @@ import { notFound } from 'next/navigation';
 import { cache } from 'react';
 
 import { StorefrontCart, StorefrontCartEmpty } from '@/components/storefront-cart';
+import { Breadcrumbs } from '@/components/page-header';
 import { apiCall } from '@/lib/api/server';
 import { readCartCookie } from '@/lib/cart/cookie';
 import { loadCartQuote } from '@/lib/cart/quote';
 import { CART_ERROR_MESSAGES, parseCartFlags } from '@/lib/cart/routes';
+import { storePath } from '@/lib/site';
 import { parsePublicSlugParam } from '@/lib/stores/routes';
 
 /** The cart is a cookie and the totals are recomputed per request; nothing here is cached. */
@@ -69,15 +71,16 @@ export default async function CartPage({ params, searchParams }: CartPageProps) 
   return (
     <section className="mx-auto max-w-page space-y-6 px-gutter py-12" data-slot="cart-page">
       <div className="space-y-2">
+        <Breadcrumbs items={[{ href: storePath(slug), label: store.name }, { label: 'Cart' }]} />
         <h1 className="text-3xl font-semibold tracking-tight">Cart</h1>
-        <p className="text-sm text-muted-foreground" data-testid="cart-store-name">
+        <p className="text-base text-muted-foreground" data-testid="cart-store-name">
           {store.name}
         </p>
       </div>
 
       {flags.added ? <CartBanner testId="banner-added" text="Added to your cart." /> : null}
       {flags.updated ? <CartBanner testId="banner-updated" text="Quantity updated." /> : null}
-      {flags.removed ? <CartBanner testId="banner-removed" text="Removed from your cart." /> : null}
+      {flags.removed ? <CartBanner testId="banner-removed" text="Item removed." /> : null}
       {flags.error === undefined ? null : (
         <Alert variant="destructive" data-testid="banner-error">
           <AlertTitle>The cart was not changed</AlertTitle>

@@ -15,10 +15,12 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  EmptyState,
   Input,
   Label,
   Separator,
 } from '@veilcommerce/ui';
+import { ShoppingBag } from 'lucide-react';
 import Link from 'next/link';
 
 import { removeCartLineAction, updateCartLineAction } from '@/app/s/[slug]/cart/actions';
@@ -84,90 +86,108 @@ export function StorefrontCart({ storeSlug, quote, lines, quoteError }: Storefro
         }));
 
   return (
-    <div className="space-y-6" data-slot="storefront-cart">
-      {quoteError === undefined ? null : (
-        <Alert variant="destructive" data-testid="cart-quote-error">
-          <AlertTitle>This cart cannot be priced</AlertTitle>
-          <AlertDescription>{quoteError}</AlertDescription>
-        </Alert>
-      )}
+    <div className="grid gap-6 lg:grid-cols-[2fr_1fr] lg:items-start" data-slot="storefront-cart">
+      <div className="space-y-6">
+        {quoteError === undefined ? null : (
+          <Alert variant="destructive" data-testid="cart-quote-error">
+            <AlertTitle>We couldn&apos;t price this cart</AlertTitle>
+            <AlertDescription>{quoteError}</AlertDescription>
+          </Alert>
+        )}
 
-      <Card>
+        <Card>
+          <CardHeader>
+            <CardTitle as="h2" className="text-lg">
+              {rows.length === 1 ? '1 product' : `${rows.length} products`}
+            </CardTitle>
+            <CardDescription>
+              Totals come from the seller&rsquo;s current catalogue every time this page loads.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <ul className="divide-y divide-border" data-slot="cart-lines">
+              {rows.map((row) => (
+                <li
+                  key={row.productSlug}
+                  className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
+                  data-testid="cart-line"
+                  data-product-slug={row.productSlug}
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-medium break-words" data-testid="cart-line-title">
+                      {row.title}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      {row.unitPrice === null ? 'Price unavailable' : `${row.unitPrice} each`}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <form
+                      action={updateCartLineAction}
+                      className="flex items-end gap-2"
+                      data-slot="cart-update-form"
+                    >
+                      <input type="hidden" name="storeSlug" value={storeSlug} />
+                      <input type="hidden" name="productSlug" value={row.productSlug} />
+                      <Label htmlFor={`cart-quantity-${row.productSlug}`} className="sr-only">
+                        Quantity for {row.title}
+                      </Label>
+                      <Input
+                        id={`cart-quantity-${row.productSlug}`}
+                        name="quantity"
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={MAX_LINE_QUANTITY}
+                        step={1}
+                        defaultValue={row.quantity}
+                        className="w-20"
+                      />
+                      <Button type="submit" variant="outline" size="sm">
+                        Update
+                      </Button>
+                    </form>
+                    <form action={removeCartLineAction} data-slot="cart-remove-form">
+                      <input type="hidden" name="storeSlug" value={storeSlug} />
+                      <input type="hidden" name="productSlug" value={row.productSlug} />
+                      <Button type="submit" variant="ghost" size="sm">
+                        Remove
+                      </Button>
+                    </form>
+                    <p
+                      className="w-24 text-right font-medium tabular-nums"
+                      data-testid="cart-line-total"
+                    >
+                      {row.lineTotal ?? 'Unavailable'}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <Separator />
+            <p className="text-sm text-muted-foreground">
+              <Link
+                href={storePath(storeSlug)}
+                className="font-medium text-foreground underline-offset-4 hover:underline"
+              >
+                Continue shopping
+              </Link>
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card data-slot="cart-checkout" className="shadow-lift lg:sticky lg:top-24">
         <CardHeader>
           <CardTitle as="h2" className="text-lg">
-            {rows.length === 1 ? '1 product' : `${rows.length} products`}
+            Summary
           </CardTitle>
-          <CardDescription>
-            Prices and totals are computed by the server each time this page loads, from the
-            merchant&rsquo;s current catalogue.
-          </CardDescription>
+          <CardDescription>One email and a payment method on the next step.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <ul className="divide-y divide-border" data-slot="cart-lines">
-            {rows.map((row) => (
-              <li
-                key={row.productSlug}
-                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
-                data-testid="cart-line"
-                data-product-slug={row.productSlug}
-              >
-                <div className="min-w-0 space-y-1">
-                  <p className="font-medium break-words" data-testid="cart-line-title">
-                    {row.title}
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    {row.unitPrice === null ? 'Unit price unavailable' : `${row.unitPrice} each`}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <form
-                    action={updateCartLineAction}
-                    className="flex items-end gap-2"
-                    data-slot="cart-update-form"
-                  >
-                    <input type="hidden" name="storeSlug" value={storeSlug} />
-                    <input type="hidden" name="productSlug" value={row.productSlug} />
-                    <Label htmlFor={`cart-quantity-${row.productSlug}`} className="sr-only">
-                      Quantity for {row.title}
-                    </Label>
-                    <Input
-                      id={`cart-quantity-${row.productSlug}`}
-                      name="quantity"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={MAX_LINE_QUANTITY}
-                      step={1}
-                      defaultValue={row.quantity}
-                      className="w-20"
-                    />
-                    <Button type="submit" variant="outline" size="sm">
-                      Update
-                    </Button>
-                  </form>
-                  <form action={removeCartLineAction} data-slot="cart-remove-form">
-                    <input type="hidden" name="storeSlug" value={storeSlug} />
-                    <input type="hidden" name="productSlug" value={row.productSlug} />
-                    <Button type="submit" variant="ghost" size="sm">
-                      Remove
-                    </Button>
-                  </form>
-                  <p
-                    className="w-28 text-right font-medium tabular-nums"
-                    data-testid="cart-line-total"
-                  >
-                    {row.lineTotal ?? '—'}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-
-          <Separator />
-
+        <CardContent className="space-y-5">
           {quote === null ? (
             <p className="text-sm text-muted-foreground" data-testid="cart-total-unavailable">
-              No total: remove the product the server refused and the cart will be priced again.
+              Remove the product we couldn&apos;t price and the cart will update.
             </p>
           ) : (
             <dl className="space-y-2 text-sm" data-slot="cart-totals">
@@ -189,7 +209,7 @@ export function StorefrontCart({ storeSlug, quote, lines, quoteError }: Storefro
                   {formatMoney(money(quote.adjustmentsMinor, quote.currency))}
                 </dd>
               </div>
-              <div className="flex justify-between border-t border-border pt-2 text-base font-semibold">
+              <div className="flex justify-between border-t border-border pt-3 text-base font-semibold">
                 <dt>Total</dt>
                 <dd className="tabular-nums" data-testid="cart-total">
                   {formatMoney(money(quote.totalMinor, quote.currency))}
@@ -197,32 +217,20 @@ export function StorefrontCart({ storeSlug, quote, lines, quoteError }: Storefro
               </div>
             </dl>
           )}
-        </CardContent>
-      </Card>
 
-      <Card data-slot="cart-checkout">
-        <CardHeader>
-          <CardTitle as="h2" className="text-lg">
-            Checkout
-          </CardTitle>
-          <CardDescription>
-            You will enter your email and choose a payment method on the next page. Payment settles
-            with the merchant&rsquo;s own provider.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-wrap items-center gap-3">
-          <Button asChild data-testid="checkout-button">
+          <Button asChild className="w-full" data-testid="checkout-button">
             <Link
               href={checkoutPath(storeSlug)}
               aria-disabled={quote === null}
               tabIndex={quote === null ? -1 : undefined}
             >
-              Checkout
+              Continue to checkout
             </Link>
           </Button>
-          <Button asChild variant="ghost" size="sm">
-            <Link href={storePath(storeSlug)}>Continue shopping</Link>
-          </Button>
+          <p className="text-xs text-muted-foreground">
+            Payment settles with the seller&rsquo;s own provider. Downloads unlock as soon as the
+            order is paid.
+          </p>
         </CardContent>
       </Card>
     </div>
@@ -234,18 +242,17 @@ export function StorefrontCart({ storeSlug, quote, lines, quoteError }: Storefro
  */
 export function StorefrontCartEmpty({ storeSlug }: { storeSlug: string }) {
   return (
-    <Card data-slot="storefront-cart-empty" data-testid="cart-empty">
-      <CardHeader>
-        <CardTitle as="h2">Your cart is empty</CardTitle>
-        <CardDescription>
-          The cart lives in a cookie in this browser and holds one store at a time.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
+    <EmptyState
+      data-slot="storefront-cart-empty"
+      data-testid="cart-empty"
+      icon={<ShoppingBag />}
+      title="Your cart is empty"
+      description="Pick something from the catalogue and it will wait here for you. Your cart is saved in this browser for this store."
+      action={
         <Button asChild>
           <Link href={storePath(storeSlug)}>Browse the catalogue</Link>
         </Button>
-      </CardContent>
-    </Card>
+      }
+    />
   );
 }
