@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('landing', () => {
-  test('renders the provisional name with the pre-alpha / testnet badge', async ({ page }) => {
+  test('renders the brand with the early-access / testnet badge', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1, name: 'VeilCommerce' })).toBeVisible();
     await expect(page.getByTestId('pre-alpha-badge').first()).toHaveText(
-      'provisional name · pre-alpha · testnet only',
+      'early access · testnet only',
     );
   });
 
@@ -15,7 +15,7 @@ test.describe('landing', () => {
     // the data. M0 through M4 are done; M5 (Midnight privacy) is in progress (issuance/revocation
     // shipped, wallet connect and testnet deployment still open); M6 has not started yet.
     await page.goto('/');
-    await expect(page.getByRole('heading', { level: 2, name: 'Build status' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: "What's live today" })).toBeVisible();
     const roadmap = page.locator('section[aria-labelledby="roadmap"] li');
     await expect(roadmap).toHaveCount(7);
     await expect(roadmap.filter({ hasText: 'Foundation & spikes' })).toContainText('done');

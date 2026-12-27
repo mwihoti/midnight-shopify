@@ -12,7 +12,7 @@ export const SITE_DESCRIPTION =
   'VeilCommerce is a storefront for digital products: upload a file, set a price, share one link. Buyers pay through your own payment provider and get their download right after payment. Every settled order can carry a private Midnight testnet receipt. Payments settle with your provider; VeilCommerce never holds funds.';
 
 /** Shown next to the name everywhere until the project leaves pre-alpha. */
-export const PRE_ALPHA_LABEL = 'provisional name · pre-alpha · testnet only';
+export const PRE_ALPHA_LABEL = 'early access · testnet only';
 
 export interface NavLink {
   href: string;

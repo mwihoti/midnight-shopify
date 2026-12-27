@@ -32,8 +32,8 @@ describe('storefront paths', () => {
 });
 
 describe('site copy (plan sections 1 and 7 trust boundary)', () => {
-  it('carries the pre-alpha label verbatim', () => {
-    expect(PRE_ALPHA_LABEL).toBe('provisional name · pre-alpha · testnet only');
+  it('carries the early-access label verbatim', () => {
+    expect(PRE_ALPHA_LABEL).toBe('early access · testnet only');
   });
 
   it('never claims anonymity or private payments', () => {
