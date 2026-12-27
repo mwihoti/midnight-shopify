@@ -7,8 +7,19 @@ import {
   CardHeader,
   CardTitle,
 } from '@veilcommerce/ui';
-import { ArrowRight, Check, Lock, Store } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Download,
+  Lock,
+  Receipt,
+  ShieldCheck,
+  Store,
+  Upload,
+  Wallet,
+} from 'lucide-react';
 import Link from 'next/link';
+import type { ComponentType } from 'react';
 
 import { PreAlphaBadge } from '@/components/labels';
 import { currentMilestoneLabel, MILESTONES, type MilestoneStatus } from '@/lib/milestones';
@@ -24,19 +35,59 @@ const MILESTONE_BADGE: Record<
   planned: { variant: 'outline', label: 'planned' },
 };
 
-const WHAT_IT_DOES: ReadonlyArray<{ title: string; body: string }> = [
+const HOW_IT_WORKS: ReadonlyArray<{ step: string; title: string; body: string }> = [
   {
-    title: 'Branded storefronts for digital products',
-    body: 'Merchants publish a store at its own path, upload files such as printable PDFs, and sell them. Buyers get an authenticated download link after payment is verified.',
+    step: '1',
+    title: 'Create your storefront',
+    body: 'Name your shop, pick an accent colour and claim a link like /s/your-shop. It stays a draft until you publish.',
   },
   {
-    title: 'Payments settle with your provider',
-    body: 'Buyers pay a USDC invoice issued by the merchant’s own payment provider account. VeilCommerce never holds funds; the provider is the settlement authority.',
+    step: '2',
+    title: 'Upload the file and price it',
+    body: 'Add a PDF, zip, pack or bundle. We check the bytes match the type you chose, then you publish it to the catalogue.',
   },
   {
-    title: 'Privacy-preserving purchase entitlements on Midnight testnet',
-    body: 'After a verified payment, an authorized issuer can attest a purchase entitlement on Midnight. A buyer who connects a wallet can later prove “I hold a valid, unrevoked entitlement for this product” without revealing their email, exact price or order history to the verifier.',
+    step: '3',
+    title: 'Share one link',
+    body: 'Buyers check out through your payment provider and download straight away. Every paid order can also get a private Midnight receipt.',
   },
+];
+
+const FEATURES: ReadonlyArray<{
+  icon: ComponentType<{ className?: string }>;
+  title: string;
+  body: string;
+}> = [
+  {
+    icon: Store,
+    title: 'A storefront that feels like yours',
+    body: 'Your name, your description, your accent colour, your support email. One clean catalogue page, no theme builder to fight.',
+  },
+  {
+    icon: Lock,
+    title: 'Files stay private until payment clears',
+    body: 'Downloads are gated by a fresh single-use link minted after the order is verified. The file never sits on a public URL.',
+  },
+  {
+    icon: Wallet,
+    title: 'Payouts go to your wallet or account',
+    body: 'Connect a payment provider account per store. Invoices name you as payee, so the money never passes through a platform balance.',
+  },
+  {
+    icon: Receipt,
+    title: 'A receipt buyers can prove later',
+    body: 'On Midnight testnet, a credential proves “I bought this” without exposing their email, order history or what they paid.',
+  },
+];
+
+const TRUST_STRIP: ReadonlyArray<{
+  icon: ComponentType<{ className?: string }>;
+  title: string;
+  body: string;
+}> = [
+  { icon: Upload, title: 'Upload once', body: 'Re-upload a new version without breaking the product link.' },
+  { icon: Download, title: 'Download after pay', body: 'Single-use links you can refresh from the order page.' },
+  { icon: ShieldCheck, title: 'You hold the money', body: 'Non-custodial: the provider settles to your account.' },
 ];
 
 const WHAT_IT_IS_NOT: readonly string[] = [
@@ -128,23 +179,79 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section aria-labelledby="what-it-does" className="border-t border-border bg-muted/30">
+      <section aria-labelledby="how-it-works" id="how-it-works" className="border-t border-border">
         <div className="mx-auto max-w-page px-gutter py-16">
-          <h2 id="what-it-does" className="text-2xl font-semibold tracking-tight">
-            What VeilCommerce does
-          </h2>
-          <div className="mt-8 grid gap-6 md:grid-cols-3">
-            {WHAT_IT_DOES.map((item) => (
-              <Card key={item.title}>
-                <CardHeader>
-                  <CardTitle as="h3">{item.title}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <CardDescription className="text-sm leading-relaxed">{item.body}</CardDescription>
-                </CardContent>
-              </Card>
-            ))}
+          <div className="max-w-2xl">
+            <h2 id="how-it-works" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              From a file on your laptop to a paid order
+            </h2>
+            <p className="mt-2 text-muted-foreground">
+              Three steps, no plugins, no checkout code to maintain.
+            </p>
           </div>
+          <ol className="mt-10 grid gap-6 md:grid-cols-3">
+            {HOW_IT_WORKS.map((item) => (
+              <li key={item.step} className="relative rounded-xl border border-border bg-card p-6 shadow-card">
+                <span className="mb-4 inline-flex size-8 items-center justify-center rounded-full bg-primary font-mono text-sm font-semibold text-primary-foreground">
+                  {item.step}
+                </span>
+                <h3 className="font-semibold tracking-tight">{item.title}</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{item.body}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      <section aria-labelledby="features" className="border-t border-border bg-muted/30">
+        <div className="mx-auto max-w-page px-gutter py-16">
+          <div className="max-w-2xl">
+            <h2 id="features" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              Built for selling files, not everything else
+            </h2>
+            <p className="mt-2 text-muted-foreground">
+              The parts a digital seller actually needs, without a plugin marketplace in between.
+            </p>
+          </div>
+          <div className="mt-8 grid gap-6 md:grid-cols-2">
+            {FEATURES.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Card key={item.title} className="h-full">
+                  <CardHeader>
+                    <span className="mb-1 flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <Icon className="size-4" />
+                    </span>
+                    <CardTitle as="h3" className="text-base">
+                      {item.title}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <CardDescription className="leading-relaxed">{item.body}</CardDescription>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="How the flow works" className="border-t border-border">
+        <div className="mx-auto grid max-w-page gap-6 px-gutter py-10 sm:grid-cols-3">
+          {TRUST_STRIP.map((item) => {
+            const Icon = item.icon;
+            return (
+              <div key={item.title} className="flex items-start gap-3">
+                <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <Icon className="size-4" />
+                </span>
+                <div>
+                  <p className="text-sm font-medium">{item.title}</p>
+                  <p className="text-sm text-muted-foreground">{item.body}</p>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
