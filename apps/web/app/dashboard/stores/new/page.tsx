@@ -1,6 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@veilcommerce/ui';
 import type { Metadata } from 'next';
 
+import { PageHeader } from '@/components/page-header';
 import { NewStoreForm } from '@/components/store-forms';
 import { requireUser } from '@/lib/session';
 import { NEW_STORE_PATH } from '@/lib/stores/routes';
@@ -18,20 +19,24 @@ export default async function NewStorePage() {
 
   return (
     <section className="space-y-6" data-slot="new-store">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">New store</h1>
-        <p className="text-sm text-muted-foreground">
-          {org !== undefined
-            ? `The store is created in ${org.name} and starts as a draft that only your organisation can see.`
-            : 'The store is created in the organisation you own and starts as a draft that only your organisation can see.'}
-        </p>
-      </div>
+      <PageHeader
+        title="New store"
+        breadcrumbs={[
+          { href: '/dashboard', label: 'Stores' },
+          { label: 'New store' },
+        ]}
+        description={
+          org !== undefined
+            ? `This store will live in ${org.name}. It starts as a private draft until you publish it.`
+            : 'This store starts as a private draft until you publish it, so you can build it at your own pace.'
+        }
+      />
       <Card className="max-w-xl">
         <CardHeader>
           <CardTitle as="h2">Store details</CardTitle>
           <CardDescription>
-            Only the name, the address and the pricing currency for now. Branding and the support
-            contact live in the settings page; products arrive in M2.
+            Name, address and currency to start. You can add a description, support email and
+            accent colour from the settings page right after.
           </CardDescription>
         </CardHeader>
         <CardContent>
