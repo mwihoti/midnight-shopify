@@ -109,7 +109,7 @@ export function NewProductForm({ storeId, currency }: NewProductFormProps) {
       <FormField
         label="Slug"
         htmlFor="product-slug"
-        description={`The tail of the product address: /products/${'${slug}'}. ${SLUG_DESCRIPTION} We fill it in from the title until you edit it.`}
+        description={`The tail of the product address: /products/<slug>. ${SLUG_DESCRIPTION} We fill it in from the title until you edit it.`}
         error={state.fieldErrors['slug']}
         required
       >
