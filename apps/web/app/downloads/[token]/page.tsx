@@ -1,4 +1,5 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@veilcommerce/ui';
+import { FileDown } from 'lucide-react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
@@ -38,7 +39,16 @@ export default async function DownloadPage({ params }: DownloadPageProps) {
   return (
     <section className="mx-auto max-w-page space-y-6 px-gutter py-12" data-slot="download-page">
       <div className="space-y-2">
+        <span
+          aria-hidden="true"
+          className="mb-2 grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"
+        >
+          <FileDown className="size-5" />
+        </span>
         <h1 className="text-3xl font-semibold tracking-tight">Download your file</h1>
+        <p className="text-muted-foreground">
+          Thanks for your order. This link is yours and can be used once.
+        </p>
       </div>
 
       <Card data-slot="download-card">
@@ -47,9 +57,8 @@ export default async function DownloadPage({ params }: DownloadPageProps) {
             Ready when you are
           </CardTitle>
           <CardDescription>
-            This link is single-use and can expire. Press the button once to start the download; if
-            it says the link no longer works, go back to your order status page (or the receipt
-            e-mail) for a fresh one.
+            Press the button to start the download. If the link has expired, open your order page
+            or email receipt for a fresh one.
           </CardDescription>
         </CardHeader>
         <CardContent>

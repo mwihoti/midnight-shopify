@@ -112,8 +112,8 @@ export function CredentialPanel({
         <Alert variant="destructive" data-testid="credential-panel-unavailable">
           <AlertTitle>Credential panel unavailable</AlertTitle>
           <AlertDescription>
-            Could not load {bundleUrl}: {state.message}. Run{' '}
-            <code>pnpm --filter @veilcommerce/web credentials:sync</code> and reload.
+            The panel bundle didn&apos;t load ({bundleUrl}). Run{' '}
+            <code>pnpm --filter @veilcommerce/web credentials:sync</code> and refresh.
           </AlertDescription>
         </Alert>
       ) : null}

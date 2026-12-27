@@ -88,14 +88,14 @@ export function DownloadButton({ token }: DownloadButtonProps) {
         <Alert variant="success" data-testid="download-done">
           <AlertTitle>Download started</AlertTitle>
           <AlertDescription>
-            If nothing happened, your browser may have blocked it — press the button again.
+            If nothing happened, your browser may have blocked it. Press the button again.
           </AlertDescription>
         </Alert>
       ) : null}
       <Button
         type="button"
         onClick={onDownload}
-        disabled={state === 'loading'}
+        loading={state === 'loading'}
         data-testid="download-button"
       >
         {state === 'loading' ? 'Downloading…' : 'Download file'}
