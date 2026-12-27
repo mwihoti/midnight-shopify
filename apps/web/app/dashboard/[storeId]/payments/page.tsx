@@ -27,6 +27,7 @@ import { notFound, redirect } from 'next/navigation';
 import { activateAccountAction, disableAccountAction } from './actions';
 
 import { CreatePaymentAccountForm } from '@/components/payment-account-forms';
+import { PageHeader } from '@/components/page-header';
 import { apiCall } from '@/lib/api/server';
 import { PROVIDER_LABELS, isMerchantProviderId } from '@/lib/payments/form';
 import {
@@ -98,37 +99,29 @@ export default async function PaymentAccountsPage({
 
   return (
     <section className="space-y-6" data-slot="payment-accounts" data-store-id={store.id}>
-      <div className="space-y-1">
-        <p className="text-sm text-muted-foreground">
-          <Link href="/dashboard" className="underline-offset-4 hover:underline">
-            Stores
-          </Link>{' '}
-          /{' '}
-          <Link href={storeSettingsPath(store.id)} className="underline-offset-4 hover:underline">
-            {store.name}
-          </Link>{' '}
-          / Payments
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight">Payment accounts</h1>
-        <p className="text-sm text-muted-foreground">
-          Checkout offers a provider once this store has an <strong>active</strong> account for it.
-          Funds settle directly into your own provider account or wallet; the platform never holds
-          them.
-        </p>
-      </div>
+      <PageHeader
+        title="Payment accounts"
+        breadcrumbs={[
+          { href: '/dashboard', label: 'Stores' },
+          { href: storeSettingsPath(store.id), label: store.name },
+          { label: 'Payments' },
+        ]}
+        description="Connect where your money should land. Checkout offers a provider as soon as its account is active, and funds settle straight into your account or wallet."
+      />
 
       {flags.created ? (
         <Alert variant="success" data-testid="banner-created">
           <AlertTitle>Payment account added</AlertTitle>
           <AlertDescription>
-            It starts as <strong>pending</strong>: checkout ignores it until you activate it below.
+            It starts as <strong>pending</strong>. Hit Activate when you&apos;re ready for buyers
+            to use it.
           </AlertDescription>
         </Alert>
       ) : null}
       {flags.saved ? (
         <Alert variant="success" data-testid="banner-saved">
           <AlertTitle>Saved</AlertTitle>
-          <AlertDescription>The payment account was updated.</AlertDescription>
+          <AlertDescription>Your payment account change was saved.</AlertDescription>
         </Alert>
       ) : null}
       {flags.error !== undefined ? (
@@ -141,8 +134,8 @@ export default async function PaymentAccountsPage({
         <Alert variant="info" data-testid="read-only-note">
           <AlertTitle>Read-only</AlertTitle>
           <AlertDescription>
-            Your role in this organisation is <strong>member</strong>. Only owners and admins can
-            manage payment accounts; the API refuses other changes (403).
+            You&apos;re a <strong>member</strong> of this workspace. Ask an owner or admin to
+            manage payment accounts.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -153,15 +146,15 @@ export default async function PaymentAccountsPage({
             <CardHeader>
               <CardTitle as="h2">Accounts</CardTitle>
               <CardDescription>
-                One active account per provider. Disabling keeps the row (and its sealed key);
-                nothing is deleted.
+                One active account per provider. Disabling pauses it without deleting the key you
+                saved.
               </CardDescription>
             </CardHeader>
             <CardContent>
               {accounts.length === 0 ? (
                 <p className="text-sm text-muted-foreground" data-testid="payment-accounts-empty">
-                  No payment accounts yet. The <code className="font-mono">fake</code> development
-                  provider needs none; every real provider does.
+                  No accounts yet. The <code className="font-mono">fake</code> demo provider works
+                  without one; add an account for every real provider you want to offer.
                 </p>
               ) : (
                 <Table data-testid="payment-accounts-table">
@@ -241,9 +234,8 @@ export default async function PaymentAccountsPage({
               <CardHeader>
                 <CardTitle as="h2">Add a payment account</CardTitle>
                 <CardDescription>
-                  The account reference and settlement details are provider-specific and never
-                  secret; an API key, when a provider needs one, is sealed on arrival and never
-                  shown again.
+              The reference and payout details depend on the provider and are safe to see again.
+              An API key, if needed, is encrypted on arrival and never displayed.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -259,16 +251,15 @@ export default async function PaymentAccountsPage({
           </CardHeader>
           <CardContent className="space-y-3 text-sm text-muted-foreground">
             <p>
-              VeilCommerce is non-custodial: every invoice names YOUR account or wallet as the
-              payee. There is no platform balance and no withdrawal step.
+              Every invoice names your account or wallet as the payee. There is no platform
+              balance and no withdrawal step to wait for.
             </p>
             <p>
-              A buyer at checkout only sees providers with an active account. Activating a second
-              account for the same provider is refused until the first is disabled.
+              Buyers only see providers with an active account. To swap accounts for the same
+              provider, disable the current one first.
             </p>
             <p>
-              Real providers are exercised against sandboxes only until production payments are
-              approved (<code className="font-mono">ALLOW_PRODUCTION_PAYMENTS</code> stays false).
+              Real providers stay on sandbox keys until production payments are switched on.
             </p>
           </CardContent>
         </Card>
