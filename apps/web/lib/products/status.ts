@@ -39,10 +39,10 @@ export const PRODUCT_STATUS_LABELS: Readonly<Record<ProductStatus, string>> = {
  */
 export const PRODUCT_STATUS_DESCRIPTIONS: Readonly<Record<ProductStatus, string>> = {
   draft:
-    'Not public. Only members of your organisation can see it; the product address can be changed until the product is published for the first time. Publishing needs at least one verified file.',
+    'Private draft. You can still change the address until you publish it for the first time. Publishing needs one verified file.',
   published:
-    'Public on the storefront of a published store. The product address is now fixed, so existing links keep working.',
-  archived: 'Hidden from the public again; restore it as a draft to keep editing.',
+    'Live on your storefront. The product address is locked so links you shared keep working.',
+  archived: 'Hidden from the storefront. Restore it as a draft to edit and publish again.',
 };
 
 export const PRODUCT_STATUS_BADGE_VARIANTS: Readonly<Record<ProductStatus, BadgeVariant>> = {
@@ -126,7 +126,7 @@ const PUBLISH: ProductStatusAction = {
   target: 'published',
   label: 'Publish',
   confirmation:
-    'Lists the product on the storefront and fixes its address for good. At least one file must be verified first; buyers see the file name, size and type but cannot download anything until they have purchased.',
+    'Shows the product on your storefront and locks its address. Needs at least one verified file; buyers can see the file name, size and type, and download after paying.',
   tone: 'default',
 };
 
@@ -135,7 +135,7 @@ const UNPUBLISH: ProductStatusAction = {
   target: 'draft',
   label: 'Unpublish',
   confirmation:
-    'Removes the product from the storefront (visitors get a 404) and returns it to draft. The product address stays fixed: it cannot be changed once the product has been published.',
+    'Takes the product off the storefront and puts it back in draft. Its address stays locked so old links keep pointing here.',
   tone: 'outline',
 };
 
@@ -144,7 +144,7 @@ const RESTORE: ProductStatusAction = {
   target: 'draft',
   label: 'Restore as draft',
   confirmation:
-    'Brings the product back to draft so it can be edited and published again. An archived product cannot go straight back to published.',
+    'Moves the product back to draft so you can edit and publish it again.',
   tone: 'outline',
 };
 
@@ -153,7 +153,7 @@ const ARCHIVE: ProductStatusAction = {
   target: 'archived',
   label: 'Archive',
   confirmation:
-    'Hides the product from the public. Nothing is deleted — there is no delete path for a product, because sold files must keep resolving — and it can be restored as a draft later.',
+    'Hides the product without deleting it, so past orders still resolve. Restore it as a draft whenever you like.',
   tone: 'destructive',
 };
 
