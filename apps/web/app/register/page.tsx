@@ -18,7 +18,7 @@ export default async function RegisterPage() {
   return (
     <AuthCard
       title="Create a merchant account"
-      description="An email and password account with one organisation that owns your stores. Payments settle with your own payment provider; VeilCommerce never holds funds. Email verification arrives in M4."
+      description="One email, one password, one workspace for your stores. You connect your own payment provider later, so the money always lands with you."
       footer={
         <>
           Already registered?{' '}
