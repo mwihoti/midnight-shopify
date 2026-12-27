@@ -158,7 +158,7 @@ describe('uploadFailureMessage', () => {
       }),
     ).toContain('1 MiB');
     expect(uploadFailureMessage('intent', 413, { code: 'PAYLOAD_TOO_LARGE' })).toContain(
-      'larger than this deployment accepts',
+      'too large for this server',
     );
   });
 
@@ -174,7 +174,7 @@ describe('uploadFailureMessage', () => {
   it('explains an expired session, a missing product and a rate limit', () => {
     expect(uploadFailureMessage('intent', 401, { code: 'UNAUTHORIZED' })).toContain('session');
     expect(uploadFailureMessage('intent', 404, { code: 'NOT_FOUND' })).toContain(
-      'no longer visible',
+      'no longer available',
     );
     expect(uploadFailureMessage('intent', 429, { code: 'RATE_LIMITED' })).toContain(
       'Wait a minute',
@@ -188,7 +188,7 @@ describe('uploadFailureMessage', () => {
       details: { reason: 'storage_not_configured', driver: 's3' },
     });
     expect(message).toBe(
-      'File storage is not configured for this deployment, so uploads are unavailable.',
+      'File storage isn’t set up yet, so uploads are off right now.',
     );
     expect(message).not.toContain('R2_BUCKET');
     expect(message).not.toContain('STORAGE_DRIVER');
