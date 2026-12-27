@@ -69,6 +69,11 @@
   /* Layout */
   --page-gutter: 1.5rem;
   --page-max-width: 72rem;
+  --header-height: 3.75rem;
+
+  /* Elevation: a soft card shadow and a lifted hover state for clickable surfaces */
+  --shadow-card: 0 1px 2px 0 oklch(0 0 0 / 0.04), 0 1px 3px 0 oklch(0 0 0 / 0.06);
+  --shadow-lift: 0 12px 32px -16px oklch(0 0 0 / 0.28), 0 2px 6px -2px oklch(0 0 0 / 0.08);
 }
 
 .dark {
@@ -104,6 +109,9 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.75 0.12 285);
+
+  --shadow-card: 0 1px 2px 0 oklch(0 0 0 / 0.4), 0 1px 3px 0 oklch(0 0 0 / 0.3);
+  --shadow-lift: 0 16px 40px -18px oklch(0 0 0 / 0.7), 0 2px 8px -2px oklch(0 0 0 / 0.4);
 }
 
 /*
@@ -130,7 +138,12 @@
      (p-gutter, max-w-page). */
   --spacing: 0.25rem;
   --spacing-gutter: var(--page-gutter);
+  --spacing-header: var(--header-height);
   --container-page: var(--page-max-width);
+
+  /* Elevation utilities: shadow-card, shadow-lift */
+  --shadow-card: var(--shadow-card);
+  --shadow-lift: var(--shadow-lift);
 
   /* Colours */
   --color-background: var(--background);
