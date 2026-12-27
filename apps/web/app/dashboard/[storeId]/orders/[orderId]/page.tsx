@@ -16,6 +16,7 @@ import { notFound, redirect } from 'next/navigation';
 
 import { OrderExceptionActions } from '@/components/order-exception-actions';
 import { OrderRefundActions } from '@/components/order-refund-actions';
+import { PageHeader } from '@/components/page-header';
 import { apiCall } from '@/lib/api/server';
 import {
   ORDER_DETAIL_ERROR_MESSAGES,
@@ -84,39 +85,37 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
 
   return (
     <section className="space-y-6" data-slot="order-detail-page" data-order-id={order.id}>
-      <div className="space-y-1">
-        <p className="text-sm text-muted-foreground">
-          <Link href="/dashboard" className="underline-offset-4 hover:underline">
-            Stores
-          </Link>{' '}
-          /{' '}
-          <Link href={storeSettingsPath(store.id)} className="underline-offset-4 hover:underline">
-            {store.name}
-          </Link>{' '}
-          /{' '}
-          <Link href={merchantOrdersPath(store.id)} className="underline-offset-4 hover:underline">
-            Orders
-          </Link>
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">
+      <PageHeader
+        title={
+          <>
             Order <code className="font-mono text-lg">{order.id.slice(0, 8)}</code>
-          </h1>
-          <StatusPill kind="order" status={order.status} data-testid="order-detail-status-pill" />
-          {order.refundStatus === 'none' ? null : (
-            <StatusPill
-              kind="refund"
-              status={order.refundStatus}
-              data-testid="order-detail-refund-pill"
-            />
-          )}
-        </div>
-      </div>
+          </>
+        }
+        breadcrumbs={[
+          { href: '/dashboard', label: 'Stores' },
+          { href: storeSettingsPath(store.id), label: store.name },
+          { href: merchantOrdersPath(store.id), label: 'Orders' },
+          { label: order.id.slice(0, 8) },
+        ]}
+        meta={
+          <>
+            <StatusPill kind="order" status={order.status} data-testid="order-detail-status-pill" />
+            {order.refundStatus === 'none' ? null : (
+              <StatusPill
+                kind="refund"
+                status={order.refundStatus}
+                data-testid="order-detail-refund-pill"
+              />
+            )}
+          </>
+        }
+        description="Everything that happened to this order, with the actions to fix a payment issue or handle a refund."
+      />
 
       {flags.saved ? (
         <Alert variant="success" data-testid="banner-saved">
           <AlertTitle>Saved</AlertTitle>
-          <AlertDescription>The order was updated.</AlertDescription>
+          <AlertDescription>Your change was recorded on the order.</AlertDescription>
         </Alert>
       ) : null}
       {flags.error !== undefined ? (
@@ -129,8 +128,8 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
         <Alert variant="info" data-testid="read-only-note">
           <AlertTitle>Read-only</AlertTitle>
           <AlertDescription>
-            Your role in this organisation is <strong>member</strong>. Only owners and admins can
-            resolve a payment exception or manage a refund; the API refuses other changes (403).
+            You&apos;re a <strong>member</strong> of this workspace. Ask an owner or admin to
+            resolve a payment exception or handle a refund.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -140,8 +139,7 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
           <CardHeader>
             <CardTitle as="h2">Details</CardTitle>
             <CardDescription>
-              Read-only — orders are written only by checkout, webhooks, the reconciliation worker,
-              and the actions on this page.
+            Orders are created by checkout and updated by webhooks or the actions on this page.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -157,7 +155,7 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
               <dt className="text-muted-foreground">Paid</dt>
               <dd>
                 {order.paidAt === null
-                  ? 'not yet'
+                  ? 'Not yet'
                   : `${new Date(order.paidAt).toISOString().replace('T', ' ').slice(0, 16)} UTC`}
               </dd>
               <dt className="text-muted-foreground">Expires</dt>
@@ -173,8 +171,8 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
                 <CardHeader>
                   <CardTitle as="h2">Payment exception</CardTitle>
                   <CardDescription>
-                    The automatic settlement check could not confirm this payment. Confirm it only
-                    after checking the provider&rsquo;s own dashboard or explorer yourself.
+                    We couldn&apos;t confirm this payment automatically. Check your provider&apos;s
+                    dashboard or explorer first, then confirm or cancel the order.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -192,7 +190,8 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
                 <CardHeader>
                   <CardTitle as="h2">Refund</CardTitle>
                   <CardDescription>
-                    Records a refund you execute off-platform; this never moves money itself.
+                    Track a refund you send through your provider. These buttons record the
+                    status, they don&apos;t move money.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
