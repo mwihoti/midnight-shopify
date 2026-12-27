@@ -285,6 +285,12 @@ plain `node`.
 
 ## Key conventions
 
+Interface and copy follow [docs/UI_GUIDE.md](docs/UI_GUIDE.md): one `h1` per page, `PageHeader`
+for dashboard pages, `EmptyState` for empty lists, plain seller-facing words (no milestone tags
+or em dashes), and `testnet`/`simulation` badges whenever a fake or non-production path is on
+screen. Design tokens and primitives live in `packages/ui`; the frame (header, footer, breadcrumbs)
+lives in `apps/web/components`.
+
 - TypeScript strict, ESM only, `verbatimModuleSyntax`; relative imports in node packages use
   explicit `.js` extensions (`moduleResolution: NodeNext`). Exact dependency pins, committed lockfile.
 - `apps/web` and `packages/ui` type-check with `moduleResolution: Bundler`. Turbopack resolves the
