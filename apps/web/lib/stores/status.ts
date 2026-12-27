@@ -86,7 +86,7 @@ const PUBLISH: StoreStatusAction = {
   target: 'published',
   label: 'Publish',
   confirmation:
-    'Makes the storefront public at its address and fixes that address for good, so existing links and the canonical URL keep working. The catalogue arrives in M2, so the page shows the store name and description only.',
+    'Makes your storefront public and locks its address so shared links keep working. Published products appear right away.',
   tone: 'default',
 };
 
@@ -95,7 +95,7 @@ const UNPUBLISH: StoreStatusAction = {
   target: 'draft',
   label: 'Unpublish',
   confirmation:
-    'Takes the storefront offline (visitors get a 404) and returns the store to draft. The storefront address stays fixed: it cannot be changed once the store has been published.',
+    'Takes the storefront offline and puts the store back in draft. Your address stays locked so old links keep pointing here.',
   tone: 'outline',
 };
 
