@@ -224,7 +224,7 @@ export function StorefrontCart({ storeSlug, quote, lines, quoteError }: Storefro
               aria-disabled={quote === null}
               tabIndex={quote === null ? -1 : undefined}
             >
-              Continue to checkout
+              Checkout
             </Link>
           </Button>
           <p className="text-xs text-muted-foreground">
