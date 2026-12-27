@@ -61,10 +61,9 @@ export function AssetPanel({ storeId, productId, assets, canManage }: AssetPanel
       <CardHeader>
         <CardTitle as="h2">Files</CardTitle>
         <CardDescription>
-          Each upload is verified on the server — the size, the SHA-256 and the file signature are
-          checked against the type you chose — and only a <strong>verified</strong> file lets the
-          product be published. This checks the bytes; it is not a malware scan. Up to{' '}
-          {MAX_ASSETS_PER_PRODUCT} files per product.
+          Every upload is checked on the server: size, SHA-256 and file signature against the type
+          you picked. A <strong>verified</strong> file unlocks publishing. This is a byte check,
+          not a malware scan. Up to {MAX_ASSETS_PER_PRODUCT} files per product.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -72,8 +71,8 @@ export function AssetPanel({ storeId, productId, assets, canManage }: AssetPanel
           <Alert variant="info" data-testid="asset-publish-hint">
             <AlertTitle>No verified file yet</AlertTitle>
             <AlertDescription>
-              This product cannot be published until at least one file has been uploaded and
-              verified. Buyers only ever see the file name, size and type.
+              Upload a file and wait for the Verified badge to appear. Buyers see the file name,
+              size and type before they buy.
             </AlertDescription>
           </Alert>
         ) : null}
@@ -146,8 +145,8 @@ export function AssetPanel({ storeId, productId, assets, canManage }: AssetPanel
             <Alert variant="warning" data-testid="asset-limit-reached">
               <AlertTitle>File limit reached</AlertTitle>
               <AlertDescription>
-                This product already has {MAX_ASSETS_PER_PRODUCT} files. Remove one that is awaiting
-                bytes, or create a new product.
+                You&apos;ve hit the {MAX_ASSETS_PER_PRODUCT}-file limit for one product. Remove a
+                pending upload, or start a new product.
               </AlertDescription>
             </Alert>
           )
@@ -169,8 +168,8 @@ export function AssetPanelEmpty() {
       data-testid="asset-list-empty"
     >
       No files yet. Upload the file buyers will receive — a PDF, ZIP, EPUB, PNG, JPEG, MP3, MP4,
-      plain text or Markdown file. Nothing is public until the product is published, and the bytes
-      are never served to anyone in this milestone.
+      plain text or Markdown file. Nothing is public until you publish, and downloads only unlock
+      after a paid order.
     </div>
   );
 }
