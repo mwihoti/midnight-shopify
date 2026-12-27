@@ -1,9 +1,6 @@
 import { formatMoney, money, type MerchantOrderDto } from '@veilcommerce/shared';
 import {
-  Card,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+  EmptyState,
   StatusPill,
   Table,
   TableBody,
@@ -12,6 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from '@veilcommerce/ui';
+import { Inbox } from 'lucide-react';
 import Link from 'next/link';
 
 import { orderDetailPath } from '@/lib/orders/routes';
@@ -34,7 +32,7 @@ export function OrderList({ orders }: OrderListProps) {
     <Table data-slot="order-list" containerClassName="rounded-lg border border-border">
       <TableHeader>
         <TableRow>
-          <TableHead>Order</TableHead>
+          <TableHead>Order ID</TableHead>
           <TableHead>Status</TableHead>
           <TableHead>Refund</TableHead>
           <TableHead>Items</TableHead>
@@ -58,7 +56,7 @@ export function OrderList({ orders }: OrderListProps) {
             </TableCell>
             <TableCell>
               {order.refundStatus === 'none' ? (
-                <span className="text-xs text-muted-foreground">—</span>
+                <span className="text-xs text-muted-foreground">None</span>
               ) : (
                 <StatusPill kind="refund" status={order.refundStatus} />
               )}
@@ -81,13 +79,12 @@ export function OrderList({ orders }: OrderListProps) {
 
 export function OrderListEmpty() {
   return (
-    <Card data-slot="order-list-empty" data-testid="order-list-empty">
-      <CardHeader>
-        <CardTitle as="h2">No orders yet</CardTitle>
-        <CardDescription>
-          Orders appear here once a buyer completes checkout on your storefront.
-        </CardDescription>
-      </CardHeader>
-    </Card>
+    <EmptyState
+      data-slot="order-list-empty"
+      data-testid="order-list-empty"
+      icon={<Inbox />}
+      title="No orders yet"
+      description="When a buyer checks out on your storefront, their order shows up here. Share your storefront link to get the first one."
+    />
   );
 }
