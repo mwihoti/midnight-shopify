@@ -1,8 +1,8 @@
 import { Button } from '@veilcommerce/ui';
-import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { logoutAction } from '@/app/logout/actions';
+import { NavLink } from '@/components/nav-link';
 import { MERCHANT_NAV } from '@/lib/site';
 
 export interface MerchantShellProps {
@@ -20,24 +20,28 @@ export interface MerchantShellProps {
 export function MerchantShell({ user, children }: MerchantShellProps) {
   return (
     <div className="mx-auto max-w-page px-gutter py-8" data-slot="merchant-shell">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-        <nav aria-label="Merchant" className="flex items-center gap-1 sm:gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2 shadow-card">
+        <nav aria-label="Merchant" className="flex items-center gap-1">
           {MERCHANT_NAV.map((link) => (
-            <Link
+            <NavLink
               key={link.href}
               href={link.href}
-              className="rounded-md px-2 py-1 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-            >
-              {link.label}
-            </Link>
+              label={link.label}
+              className="font-medium"
+            />
           ))}
         </nav>
         <div className="flex items-center gap-3 text-sm">
-          <span className="text-muted-foreground" data-testid="merchant-email">
+          <span className="hidden text-muted-foreground sm:inline">Signed in as</span>
+          <span
+            className="max-w-48 truncate font-medium sm:max-w-64"
+            data-testid="merchant-email"
+            title={user.email}
+          >
             {user.email}
           </span>
           <form action={logoutAction} data-slot="logout-form">
-            <Button type="submit" variant="outline" size="sm">
+            <Button type="submit" variant="ghost" size="sm">
               Sign out
             </Button>
           </form>
