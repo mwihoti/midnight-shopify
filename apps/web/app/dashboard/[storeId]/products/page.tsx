@@ -20,6 +20,7 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 
 import { ProductList } from '@/components/product-list';
+import { PageHeader } from '@/components/page-header';
 import { apiCall } from '@/lib/api/server';
 import { type AssetSummary, summarizeAssets } from '@/lib/products/assets';
 import {
@@ -82,41 +83,33 @@ export default async function ProductsPage({ params, searchParams }: ProductsPag
 
   return (
     <section className="space-y-6" data-slot="product-list-page" data-store-id={store.id}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-sm text-muted-foreground">
-            <Link href="/dashboard" className="underline-offset-4 hover:underline">
-              Stores
-            </Link>{' '}
-            /{' '}
-            <Link href={storeSettingsPath(store.id)} className="underline-offset-4 hover:underline">
-              {store.name}
-            </Link>{' '}
-            / Products
-          </p>
-          <h1 className="text-2xl font-semibold tracking-tight">Products</h1>
-          <p className="text-sm text-muted-foreground">
-            Digital products of {store.name}. Prices are in {currencyLabel(store.currency)}; a
-            product needs one verified file before it can be published.
-          </p>
-        </div>
-        {canManage ? (
+      <PageHeader
+        title="Products"
+        breadcrumbs={[
+          { href: '/dashboard', label: 'Stores' },
+          { href: storeSettingsPath(store.id), label: store.name },
+          { label: 'Products' },
+        ]}
+        description={`Everything for sale in ${store.name}. Prices are in ${currencyLabel(store.currency)}; add a verified file before publishing.`}
+        actions={
+          canManage ? (
           <Button asChild>
             <Link href={newProductPath(store.id)}>New product</Link>
           </Button>
-        ) : null}
-      </div>
+          ) : undefined
+        }
+      />
 
       {flags.created ? (
         <Alert variant="success" data-testid="banner-created">
           <AlertTitle>Product created</AlertTitle>
-          <AlertDescription>It is a draft until you upload a file and publish it.</AlertDescription>
+          <AlertDescription>Upload a file and we&apos;ll check it, then you can publish.</AlertDescription>
         </Alert>
       ) : null}
       {flags.saved ? (
         <Alert variant="success" data-testid="banner-saved">
           <AlertTitle>Saved</AlertTitle>
-          <AlertDescription>The catalogue was updated.</AlertDescription>
+          <AlertDescription>Your changes are live.</AlertDescription>
         </Alert>
       ) : null}
       {flags.error !== undefined ? (
@@ -129,8 +122,8 @@ export default async function ProductsPage({ params, searchParams }: ProductsPag
         <Alert variant="info" data-testid="read-only-note">
           <AlertTitle>Read-only</AlertTitle>
           <AlertDescription>
-            Your role in this organisation is <strong>member</strong>. Only owners and admins can
-            create products, upload files or publish; the API refuses other changes (403).
+            You&apos;re a <strong>member</strong> of this workspace. Ask an owner or admin to add
+            products or publish changes.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -161,15 +154,14 @@ export default async function ProductsPage({ params, searchParams }: ProductsPag
         <CardHeader>
           <CardTitle as="h2">How a product goes live</CardTitle>
           <CardDescription>
-            Create the product, upload its file, wait for the server to verify the bytes, then
-            publish. A published product only appears on the storefront while the store itself is
-            published. Buyers see the file name, size and type — never a download link, in this
-            milestone nobody can reach the bytes at all.
+            Create the product, upload its file, wait for the check to pass, then publish. A
+            published product shows on the storefront only while the store itself is published.
+            Buyers see the file name, size and type before they buy, never a download link.
           </CardDescription>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
-          Files are stored privately and verified against the type you declare; this checks the
-          bytes and is not a malware scan.
+          Files stay private. The check confirms the bytes match the type you chose; it is not a
+          malware scan.
         </CardContent>
       </Card>
     </section>
