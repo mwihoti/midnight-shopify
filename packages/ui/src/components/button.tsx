@@ -3,6 +3,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { forwardRef, type ComponentPropsWithoutRef } from 'react';
 
 import { cn } from '../lib/cn.js';
+import { Spinner } from './spinner.js';
 
 export const buttonVariants = cva(
   [
@@ -43,10 +44,12 @@ export interface ButtonProps
    * merging the button classes and props onto it (Radix Slot).
    */
   asChild?: boolean;
+  /** Shows a spinner, disables the button and sets `aria-busy` while an action runs. */
+  loading?: boolean;
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { className, variant, size, asChild = false, type, ...props },
+  { className, variant, size, asChild = false, loading = false, disabled, type, children, ...props },
   ref,
 ) {
   const Comp = asChild ? Slot : 'button';
@@ -58,7 +61,18 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       // Native buttons default to type="submit"; make the safe choice explicit unless overridden.
       // When rendering another element (asChild) only forward what the caller passed.
       type={asChild ? type : (type ?? 'button')}
+      disabled={asChild ? disabled : disabled || loading}
+      aria-busy={asChild ? undefined : (loading || undefined)}
       {...props}
-    />
+    >
+      {asChild ? (
+        children
+      ) : (
+        <>
+          {loading ? <Spinner label={null} className="size-4" /> : null}
+          {children}
+        </>
+      )}
+    </Comp>
   );
 });

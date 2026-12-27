@@ -63,6 +63,14 @@ describe('Button', () => {
   it('exposes buttonVariants for composing classes elsewhere', () => {
     expect(buttonVariants({ variant: 'link' })).toContain('underline-offset-4');
   });
+
+  it('shows a spinner and blocks interaction while loading', () => {
+    render(<Button loading>Saving</Button>);
+    const button = screen.getByRole('button', { name: 'Saving' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(button.querySelector('[data-slot="spinner"]')).not.toBeNull();
+  });
 });
 
 describe('cn', () => {
