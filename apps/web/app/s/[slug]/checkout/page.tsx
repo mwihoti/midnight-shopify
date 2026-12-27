@@ -33,6 +33,7 @@ import { cartPath } from '@/lib/cart/routes';
 import { CHECKOUT_ERROR_MESSAGES, parseCheckoutFlags } from '@/lib/checkout/routes';
 import { storePath } from '@/lib/site';
 import { parsePublicSlugParam } from '@/lib/stores/routes';
+import { Breadcrumbs } from '@/components/page-header';
 
 import { placeOrderAction } from './actions';
 
@@ -104,17 +105,17 @@ export default async function CheckoutPage({ params, searchParams }: CheckoutPag
   return (
     <section className="mx-auto max-w-page space-y-6 px-gutter py-12" data-slot="checkout-page">
       <div className="space-y-2">
-        <p className="text-sm text-muted-foreground">
-          <Link href={storePath(slug)} className="underline-offset-4 hover:underline">
-            {store.name}
-          </Link>{' '}
-          /{' '}
-          <Link href={cartPath(slug)} className="underline-offset-4 hover:underline">
-            Cart
-          </Link>{' '}
-          / Checkout
-        </p>
+        <Breadcrumbs
+          items={[
+            { href: storePath(slug), label: store.name },
+            { href: cartPath(slug), label: 'Cart' },
+            { label: 'Checkout' },
+          ]}
+        />
         <h1 className="text-3xl font-semibold tracking-tight">Checkout</h1>
+        <p className="text-sm text-muted-foreground">
+          One last step: tell us where to send your download link and pick how to pay.
+        </p>
       </div>
 
       {flags.error === undefined ? null : (
@@ -124,16 +125,30 @@ export default async function CheckoutPage({ params, searchParams }: CheckoutPag
         </Alert>
       )}
 
-      <Card data-slot="checkout-summary">
+      <div className="grid gap-6 lg:grid-cols-[1fr_1.1fr] lg:items-start">
+      <Card data-slot="checkout-summary" className="lg:sticky lg:top-24">
         <CardHeader>
           <CardTitle as="h2" className="text-lg">
             Order summary
           </CardTitle>
           <CardDescription>
-            {quote.itemCount === 1 ? '1 item' : `${quote.itemCount} items`} from {store.name}.
+            {quote.itemCount === 1 ? '1 item' : `${quote.itemCount} items`} from {store.name}
           </CardDescription>
         </CardHeader>
         <CardContent>
+          <ul className="mb-4 divide-y divide-border text-sm" data-slot="checkout-lines">
+            {quote.lines.map((line) => (
+              <li key={line.productSlug} className="flex items-start justify-between gap-3 py-2">
+                <span className="min-w-0 break-words">
+                  {line.title}
+                  {line.quantity > 1 ? ` × ${line.quantity}` : ''}
+                </span>
+                <span className="shrink-0 tabular-nums">
+                  {formatMoney(money(line.lineTotalMinor, quote.currency))}
+                </span>
+              </li>
+            ))}
+          </ul>
           <dl className="space-y-2 text-sm" data-slot="checkout-totals">
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Subtotal</dt>
@@ -160,11 +175,11 @@ export default async function CheckoutPage({ params, searchParams }: CheckoutPag
       <Card data-slot="checkout-form-card">
         <CardHeader>
           <CardTitle as="h2" className="text-lg">
-            Pay
+            Email and payment
           </CardTitle>
           <CardDescription>
-            Only &ldquo;Simulated payment&rdquo; is usable in this deployment today; the others are
-            listed for the milestone they belong to and are not yet wired to a live provider.
+            We&apos;ll email your receipt and download link, and show the same link on the order
+            page. Only &ldquo;Simulated payment&rdquo; works in this demo today.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -184,7 +199,8 @@ export default async function CheckoutPage({ params, searchParams }: CheckoutPag
                 data-testid="checkout-email"
               />
               <p className="text-xs text-muted-foreground">
-                Your order status link is sent nowhere else; keep this page open or bookmark it.
+                We use this only for your receipt and download link. You&apos;ll get an order page
+                link you can bookmark or reopen from the email.
               </p>
             </div>
 
@@ -210,6 +226,7 @@ export default async function CheckoutPage({ params, searchParams }: CheckoutPag
           </form>
         </CardContent>
       </Card>
+      </div>
     </section>
   );
 }
