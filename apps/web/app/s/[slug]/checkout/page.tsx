@@ -39,7 +39,7 @@ import { placeOrderAction } from './actions';
 /** The quote depends on the live catalogue and the cookie; nothing here is cached. */
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = { title: 'Checkout' };
+export const metadata: Metadata = { title: 'Checkout', robots: { index: false, follow: false } };
 
 interface CheckoutPageProps {
   params: Promise<{ slug: string }>;

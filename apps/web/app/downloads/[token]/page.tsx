@@ -6,7 +6,7 @@ import { notFound } from 'next/navigation';
 import { DownloadButton } from '@/components/download-button';
 import { parseDownloadTokenParam } from '@/lib/downloads/routes';
 
-export const metadata: Metadata = { title: 'Download' };
+export const metadata: Metadata = { title: 'Download', robots: { index: false, follow: false } };
 
 /** Never cached: a token is single-use state, never a static address. */
 export const dynamic = 'force-dynamic';

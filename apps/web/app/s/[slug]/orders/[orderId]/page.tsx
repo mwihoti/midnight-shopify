@@ -34,7 +34,7 @@ import { parsePublicSlugParam } from '@/lib/stores/routes';
 /** The order can move (paid, expired, ...) between loads, so nothing on this page is cached. */
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = { title: 'Order status' };
+export const metadata: Metadata = { title: 'Order status', robots: { index: false, follow: false } };
 
 interface OrderStatusPageProps {
   params: Promise<{ slug: string; orderId: string }>;

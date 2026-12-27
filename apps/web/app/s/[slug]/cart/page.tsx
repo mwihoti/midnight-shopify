@@ -17,7 +17,7 @@ import { parsePublicSlugParam } from '@/lib/stores/routes';
 /** The cart is a cookie and the totals are recomputed per request; nothing here is cached. */
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = { title: 'Cart' };
+export const metadata: Metadata = { title: 'Cart', robots: { index: false, follow: false } };
 
 interface CartPageProps {
   params: Promise<{ slug: string }>;

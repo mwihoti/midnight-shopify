@@ -1,7 +1,13 @@
+import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
 import { MerchantShell } from '@/components/merchant-shell';
 import { requireUser } from '@/lib/session';
+
+/** Merchant pages are private; keep them out of search even though crawl access is open. */
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
 
 /**
  * Every route under /dashboard requires a session (M1 design §5.2). Anonymous visitors are sent
