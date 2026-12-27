@@ -39,7 +39,7 @@ function FormAlert({ state }: { state: FormState }) {
   if (state.status !== 'error' || !state.message) return null;
   return (
     <Alert variant="destructive" data-testid="form-error">
-      <AlertTitle>Could not save</AlertTitle>
+      <AlertTitle>Check the form</AlertTitle>
       <AlertDescription>{state.message}</AlertDescription>
     </Alert>
   );
@@ -71,8 +71,9 @@ export function NewStoreForm() {
       <FormField
         label="Store name"
         htmlFor="store-name"
-        description="Shown as the storefront title. You can change it later."
+        description="The headline buyers see on your storefront. You can change it later."
         error={state.fieldErrors['name']}
+        required
       >
         <Input
           name="name"
@@ -87,8 +88,9 @@ export function NewStoreForm() {
       <FormField
         label="Slug"
         htmlFor="store-slug"
-        description={`The storefront address: /s/<slug>. Lowercase letters, digits and single hyphens, ${SLUG_MIN_LENGTH}–${SLUG_MAX_LENGTH} characters. Filled in from the name until you edit it; fixed once the store is published for the first time.`}
+        description={`Your storefront address, /s/your-shop. Lowercase letters, digits and hyphens (${SLUG_MIN_LENGTH}-${SLUG_MAX_LENGTH}). We fill it in from the name; it locks after your first publish.`}
         error={state.fieldErrors['slug']}
+        required
       >
         <Input
           name="slug"
@@ -106,8 +108,9 @@ export function NewStoreForm() {
       <FormField
         label="Currency"
         htmlFor="store-currency"
-        description="Pricing unit for the catalogue (M2). Payments settle with your own payment provider."
+        description="What catalogue prices are shown in. Connect your own payment provider later under Payments."
         error={state.fieldErrors['currency']}
+        required
       >
         <Select name="currency" defaultValue={state.values['currency'] || DEFAULT_STORE_CURRENCY}>
           {STORE_CURRENCIES.map((currency) => (
@@ -117,7 +120,7 @@ export function NewStoreForm() {
           ))}
         </Select>
       </FormField>
-      <Button type="submit" disabled={pending} className="justify-self-start">
+      <Button type="submit" loading={pending} className="justify-self-start">
         {pending ? 'Creating store…' : 'Create store'}
       </Button>
     </form>
@@ -279,7 +282,7 @@ export function StoreSettingsForm({ store, canManage, slugEditable }: StoreSetti
             defaultValue={slugEditable ? value('slug', store.slug) : store.slug}
           />
         </FormField>
-        <Button type="submit" disabled={pending || disabled} className="justify-self-start">
+        <Button type="submit" loading={pending} disabled={disabled} className="justify-self-start">
           {pending ? 'Saving…' : 'Save settings'}
         </Button>
       </fieldset>
