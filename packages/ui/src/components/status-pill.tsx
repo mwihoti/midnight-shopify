@@ -91,7 +91,7 @@ export const statusPillVariants = cva(
 
 const DOT_CLASSES: Record<StatusTone, string> = {
   neutral: 'bg-muted-foreground',
-  pending: 'bg-info animate-pulse',
+  pending: 'bg-info animate-pulse motion-reduce:animate-none',
   info: 'bg-info',
   success: 'bg-success',
   warning: 'bg-warning',
