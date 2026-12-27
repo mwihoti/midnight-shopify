@@ -24,7 +24,7 @@ const REQUEST: RefundAction = {
   id: 'request',
   label: 'Request refund',
   confirmation:
-    'Marks this order as a refund in progress. This records the move only — it does not move any money itself; pay the buyer back through whatever rail you used to collect payment.',
+    'Marks the order as refund in progress. Send the buyer their money back through your payment provider, then come back to confirm.',
   tone: 'default',
   action: refundRequestAction,
 };
@@ -33,7 +33,7 @@ const CONFIRM: RefundAction = {
   id: 'confirm',
   label: 'Confirm refund sent',
   confirmation:
-    'Confirms you have paid the buyer back. This also revokes every download entitlement on this order — existing and future download links for it stop working immediately.',
+    'Confirms you sent the money back. Every download link on this order stops working right away.',
   tone: 'destructive',
   action: refundConfirmAction,
 };
@@ -41,7 +41,7 @@ const CONFIRM: RefundAction = {
 const REJECT: RefundAction = {
   id: 'reject',
   label: 'Reject refund',
-  confirmation: 'Declines the refund request. The order keeps its delivered files.',
+  confirmation: 'Declines the refund request. The buyer keeps their download links.',
   tone: 'outline',
   action: refundRejectAction,
 };

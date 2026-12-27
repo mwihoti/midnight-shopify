@@ -42,7 +42,8 @@ export function OrderExceptionActions({ storeId, order }: OrderExceptionActionsP
         <FormField
           label="Settled amount"
           htmlFor="order-settledAmount"
-          description="Integer base units only (no decimal point or currency symbol) — type exactly what you personally verified arrived on the provider's own dashboard or explorer. This marks the order paid and starts delivery; it is an operator override, not a re-check by this platform."
+          description="The amount in base units (whole numbers, no decimal point or symbol) that you saw arrive on your provider's dashboard or explorer. Confirming marks the order paid and starts delivery."
+          required
         >
           <Input
             name="settledAmount"
