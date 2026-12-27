@@ -34,7 +34,7 @@ function FormAlert({ state }: { state: FormState }) {
   if (state.status !== 'error' || !state.message) return null;
   return (
     <Alert variant="destructive" data-testid="form-error">
-      <AlertTitle>Could not save</AlertTitle>
+      <AlertTitle>Check the form</AlertTitle>
       <AlertDescription>{state.message}</AlertDescription>
     </Alert>
   );
@@ -63,8 +63,9 @@ export function CreatePaymentAccountForm({ storeId }: { storeId: string }) {
       <FormField
         label="Provider"
         htmlFor="payment-provider"
-        description="A store can hold one active account per provider. New accounts start as pending."
+        description="One active account per provider. New accounts start as pending until you activate them."
         error={state.fieldErrors['provider']}
+        required
       >
         <Select
           name="provider"
@@ -104,7 +105,7 @@ export function CreatePaymentAccountForm({ storeId }: { storeId: string }) {
           <FormField
             label="Recipient"
             htmlFor="payment-recipient"
-            description="The .night name or address shielded NIGHT settles to. Your wallet, never the platform's."
+            description="The .night name or address shielded NIGHT settles to. Always your wallet, never ours."
             error={state.fieldErrors['recipient']}
           >
             <Input
@@ -153,7 +154,7 @@ export function CreatePaymentAccountForm({ storeId }: { storeId: string }) {
         <FormField
           label="Payee wallet address"
           htmlFor="payment-payeeAddress"
-          description="Invoices settle directly to this merchant-owned address; the platform never holds funds."
+          description="Buyers send payment straight to this address. Pick one you control."
           error={state.fieldErrors['payeeAddress']}
         >
           <Input
@@ -171,7 +172,7 @@ export function CreatePaymentAccountForm({ storeId }: { storeId: string }) {
       <FormField
         label="Provider API key (optional)"
         htmlFor="payment-apiKey"
-        description="Sealed server-side the moment it arrives and never shown again. Request Network needs one; Hushh and the on-chain watcher do not. Leave empty to store none."
+        description="Encrypted as soon as you save and never shown again. Request Network needs one; Hushh and the on-chain watcher do not."
         error={state.fieldErrors['apiKey']}
       >
         <Input
@@ -184,7 +185,7 @@ export function CreatePaymentAccountForm({ storeId }: { storeId: string }) {
         />
       </FormField>
 
-      <Button type="submit" disabled={pending} className="justify-self-start">
+      <Button type="submit" loading={pending} className="justify-self-start">
         {pending ? 'Adding account…' : 'Add payment account'}
       </Button>
     </form>
