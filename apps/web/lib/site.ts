@@ -26,7 +26,7 @@ export const PRIMARY_NAV: readonly NavLink[] = [
   { href: '/pricing', label: 'Pricing' },
   { href: '/dashboard', label: 'Dashboard' },
   { href: '/login', label: 'Log in' },
-  { href: '/register', label: 'Register' },
+  { href: '/register', label: 'Get started' },
 ];
 
 /**
