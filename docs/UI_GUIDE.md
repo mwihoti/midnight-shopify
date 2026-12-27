@@ -36,14 +36,14 @@ verbs first. When a sentence needs a clause, split it.
 Tokens live in `packages/ui/src/styles/theme.css`; consumers import
 `@veilcommerce/ui/styles.css` after Tailwind.
 
-| Token | Use |
-| --- | --- |
-| `--header-height` (`h-header`) | Sticky site header |
-| `--page-max-width` (`max-w-page`), `--page-gutter` (`px-gutter`) | Page frame |
-| `--elevation-card` (`shadow-card`) | Cards, tables, popovers |
-| `--elevation-lift` (`shadow-lift`) | Sticky summaries, hovered/interactive cards |
-| `variant="testnet"` / `variant="simulation"` badges | Non-production chains and fake adapters, always with words |
-| `bg-primary/10 text-primary` | Soft icon tile in feature cards and empty states |
+| Token                                                            | Use                                                        |
+| ---------------------------------------------------------------- | ---------------------------------------------------------- |
+| `--header-height` (`h-header`)                                   | Sticky site header                                         |
+| `--page-max-width` (`max-w-page`), `--page-gutter` (`px-gutter`) | Page frame                                                 |
+| `--elevation-card` (`shadow-card`)                               | Cards, tables, popovers                                    |
+| `--elevation-lift` (`shadow-lift`)                               | Sticky summaries, hovered/interactive cards                |
+| `variant="testnet"` / `variant="simulation"` badges              | Non-production chains and fake adapters, always with words |
+| `bg-primary/10 text-primary`                                     | Soft icon tile in feature cards and empty states           |
 
 Rules:
 

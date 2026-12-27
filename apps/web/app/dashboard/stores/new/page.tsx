@@ -21,10 +21,7 @@ export default async function NewStorePage() {
     <section className="space-y-6" data-slot="new-store">
       <PageHeader
         title="New store"
-        breadcrumbs={[
-          { href: '/dashboard', label: 'Stores' },
-          { label: 'New store' },
-        ]}
+        breadcrumbs={[{ href: '/dashboard', label: 'Stores' }, { label: 'New store' }]}
         description={
           org !== undefined
             ? `This store will live in ${org.name}. It starts as a private draft until you publish it.`
@@ -35,8 +32,8 @@ export default async function NewStorePage() {
         <CardHeader>
           <CardTitle as="h2">Store details</CardTitle>
           <CardDescription>
-            Name, address and currency to start. You can add a description, support email and
-            accent colour from the settings page right after.
+            Name, address and currency to start. You can add a description, support email and accent
+            colour from the settings page right after.
           </CardDescription>
         </CardHeader>
         <CardContent>

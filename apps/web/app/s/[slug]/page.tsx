@@ -165,7 +165,9 @@ export default async function StorefrontPage({ params, searchParams }: Storefron
                 </a>
               </p>
             ) : (
-              <p data-testid="support-missing">The seller hasn&apos;t added a support contact yet.</p>
+              <p data-testid="support-missing">
+                The seller hasn&apos;t added a support contact yet.
+              </p>
             )}
             <p>
               Payments settle with the seller&rsquo;s own provider. {SITE_NAME} never holds funds;

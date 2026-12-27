@@ -187,9 +187,7 @@ describe('uploadFailureMessage', () => {
       message: 'file storage is not configured (STORAGE_DRIVER="s3"): R2_BUCKET is required',
       details: { reason: 'storage_not_configured', driver: 's3' },
     });
-    expect(message).toBe(
-      'File storage isn’t set up yet, so uploads are off right now.',
-    );
+    expect(message).toBe('File storage isn’t set up yet, so uploads are off right now.');
     expect(message).not.toContain('R2_BUCKET');
     expect(message).not.toContain('STORAGE_DRIVER');
   });

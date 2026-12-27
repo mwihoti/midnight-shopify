@@ -23,7 +23,10 @@ export function Breadcrumbs({ items }: { items: readonly BreadcrumbItem[] }) {
                 {item.label}
               </span>
             ) : (
-              <Link href={item.href} className="underline-offset-4 hover:text-foreground hover:underline">
+              <Link
+                href={item.href}
+                className="underline-offset-4 hover:text-foreground hover:underline"
+              >
                 {item.label}
               </Link>
             )}
@@ -46,7 +49,14 @@ export interface PageHeaderProps {
 }
 
 /** Consistent page heading: optional breadcrumbs, title row, description and right-aligned actions. */
-export function PageHeader({ title, description, breadcrumbs, meta, actions, className }: PageHeaderProps) {
+export function PageHeader({
+  title,
+  description,
+  breadcrumbs,
+  meta,
+  actions,
+  className,
+}: PageHeaderProps) {
   return (
     <div className={cn('flex flex-wrap items-start justify-between gap-4', className)}>
       <div className="min-w-0 space-y-1.5">

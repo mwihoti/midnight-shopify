@@ -62,8 +62,8 @@ export function AssetPanel({ storeId, productId, assets, canManage }: AssetPanel
         <CardTitle as="h2">Files</CardTitle>
         <CardDescription>
           Every upload is checked on the server: size, SHA-256 and file signature against the type
-          you picked. A <strong>verified</strong> file unlocks publishing. This is a byte check,
-          not a malware scan. Up to {MAX_ASSETS_PER_PRODUCT} files per product.
+          you picked. A <strong>verified</strong> file unlocks publishing. This is a byte check, not
+          a malware scan. Up to {MAX_ASSETS_PER_PRODUCT} files per product.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">

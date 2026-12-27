@@ -93,9 +93,9 @@ export default async function ProductsPage({ params, searchParams }: ProductsPag
         description={`Everything for sale in ${store.name}. Prices are in ${currencyLabel(store.currency)}; add a verified file before publishing.`}
         actions={
           canManage ? (
-          <Button asChild>
-            <Link href={newProductPath(store.id)}>New product</Link>
-          </Button>
+            <Button asChild>
+              <Link href={newProductPath(store.id)}>New product</Link>
+            </Button>
           ) : undefined
         }
       />
@@ -103,7 +103,9 @@ export default async function ProductsPage({ params, searchParams }: ProductsPag
       {flags.created ? (
         <Alert variant="success" data-testid="banner-created">
           <AlertTitle>Product created</AlertTitle>
-          <AlertDescription>Upload a file and we&apos;ll check it, then you can publish.</AlertDescription>
+          <AlertDescription>
+            Upload a file and we&apos;ll check it, then you can publish.
+          </AlertDescription>
         </Alert>
       ) : null}
       {flags.saved ? (

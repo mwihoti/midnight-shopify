@@ -23,12 +23,7 @@ export function MerchantShell({ user, children }: MerchantShellProps) {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2 shadow-card">
         <nav aria-label="Merchant" className="flex items-center gap-1">
           {MERCHANT_NAV.map((link) => (
-            <NavLink
-              key={link.href}
-              href={link.href}
-              label={link.label}
-              className="font-medium"
-            />
+            <NavLink key={link.href} href={link.href} label={link.label} className="font-medium" />
           ))}
         </nav>
         <div className="flex items-center gap-3 text-sm">

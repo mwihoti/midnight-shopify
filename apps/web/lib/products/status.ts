@@ -143,8 +143,7 @@ const RESTORE: ProductStatusAction = {
   id: 'restore',
   target: 'draft',
   label: 'Restore as draft',
-  confirmation:
-    'Moves the product back to draft so you can edit and publish it again.',
+  confirmation: 'Moves the product back to draft so you can edit and publish it again.',
   tone: 'outline',
 };
 

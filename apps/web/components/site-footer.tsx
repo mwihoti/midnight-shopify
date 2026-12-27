@@ -40,7 +40,10 @@ export function SiteFooter({ env }: SiteFooterProps) {
           <ul className="space-y-1.5">
             {PRODUCT_LINKS.map((link) => (
               <li key={link.href}>
-                <Link href={link.href} className="underline-offset-4 hover:text-foreground hover:underline">
+                <Link
+                  href={link.href}
+                  className="underline-offset-4 hover:text-foreground hover:underline"
+                >
                   {link.label}
                 </Link>
               </li>
@@ -49,7 +52,9 @@ export function SiteFooter({ env }: SiteFooterProps) {
         </nav>
 
         <nav aria-label="Resources" className="space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-foreground">Resources</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
+            Resources
+          </p>
           <ul className="space-y-1.5">
             {RESOURCE_LINKS.map((link) => (
               <li key={link.href}>

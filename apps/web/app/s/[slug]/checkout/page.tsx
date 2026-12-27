@@ -125,106 +125,106 @@ export default async function CheckoutPage({ params, searchParams }: CheckoutPag
       )}
 
       <div className="grid gap-6 lg:grid-cols-[1fr_1.1fr] lg:items-start">
-      <Card data-slot="checkout-summary" className="lg:sticky lg:top-24">
-        <CardHeader>
-          <CardTitle as="h2" className="text-lg">
-            Order summary
-          </CardTitle>
-          <CardDescription>
-            {quote.itemCount === 1 ? '1 item' : `${quote.itemCount} items`} from {store.name}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ul className="mb-4 divide-y divide-border text-sm" data-slot="checkout-lines">
-            {quote.lines.map((line) => (
-              <li key={line.productSlug} className="flex items-start justify-between gap-3 py-2">
-                <span className="min-w-0 break-words">
-                  {line.title}
-                  {line.quantity > 1 ? ` × ${line.quantity}` : ''}
-                </span>
-                <span className="shrink-0 tabular-nums">
-                  {formatMoney(money(line.lineTotalMinor, quote.currency))}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <dl className="space-y-2 text-sm" data-slot="checkout-totals">
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Subtotal</dt>
-              <dd className="tabular-nums" data-testid="checkout-subtotal">
-                {formatMoney(money(quote.subtotalMinor, quote.currency))}
-              </dd>
-            </div>
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Adjustments</dt>
-              <dd className="tabular-nums" data-testid="checkout-adjustments">
-                {formatMoney(money(quote.adjustmentsMinor, quote.currency))}
-              </dd>
-            </div>
-            <div className="flex justify-between border-t border-border pt-2 text-base font-semibold">
-              <dt>Total</dt>
-              <dd className="tabular-nums" data-testid="checkout-total">
-                {formatMoney(money(quote.totalMinor, quote.currency))}
-              </dd>
-            </div>
-          </dl>
-        </CardContent>
-      </Card>
+        <Card data-slot="checkout-summary" className="lg:sticky lg:top-24">
+          <CardHeader>
+            <CardTitle as="h2" className="text-lg">
+              Order summary
+            </CardTitle>
+            <CardDescription>
+              {quote.itemCount === 1 ? '1 item' : `${quote.itemCount} items`} from {store.name}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="mb-4 divide-y divide-border text-sm" data-slot="checkout-lines">
+              {quote.lines.map((line) => (
+                <li key={line.productSlug} className="flex items-start justify-between gap-3 py-2">
+                  <span className="min-w-0 break-words">
+                    {line.title}
+                    {line.quantity > 1 ? ` × ${line.quantity}` : ''}
+                  </span>
+                  <span className="shrink-0 tabular-nums">
+                    {formatMoney(money(line.lineTotalMinor, quote.currency))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <dl className="space-y-2 text-sm" data-slot="checkout-totals">
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Subtotal</dt>
+                <dd className="tabular-nums" data-testid="checkout-subtotal">
+                  {formatMoney(money(quote.subtotalMinor, quote.currency))}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Adjustments</dt>
+                <dd className="tabular-nums" data-testid="checkout-adjustments">
+                  {formatMoney(money(quote.adjustmentsMinor, quote.currency))}
+                </dd>
+              </div>
+              <div className="flex justify-between border-t border-border pt-2 text-base font-semibold">
+                <dt>Total</dt>
+                <dd className="tabular-nums" data-testid="checkout-total">
+                  {formatMoney(money(quote.totalMinor, quote.currency))}
+                </dd>
+              </div>
+            </dl>
+          </CardContent>
+        </Card>
 
-      <Card data-slot="checkout-form-card">
-        <CardHeader>
-          <CardTitle as="h2" className="text-lg">
-            Email and payment
-          </CardTitle>
-          <CardDescription>
-            We&apos;ll email your receipt and download link, and show the same link on the order
-            page. Only &ldquo;Simulated payment&rdquo; works in this demo today.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form action={placeOrderAction} className="space-y-4" data-slot="checkout-form">
-            <input type="hidden" name="storeSlug" value={slug} />
-            <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
+        <Card data-slot="checkout-form-card">
+          <CardHeader>
+            <CardTitle as="h2" className="text-lg">
+              Email and payment
+            </CardTitle>
+            <CardDescription>
+              We&apos;ll email your receipt and download link, and show the same link on the order
+              page. Only &ldquo;Simulated payment&rdquo; works in this demo today.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form action={placeOrderAction} className="space-y-4" data-slot="checkout-form">
+              <input type="hidden" name="storeSlug" value={slug} />
+              <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
 
-            <div className="space-y-2">
-              <Label htmlFor="checkout-email">Email</Label>
-              <Input
-                id="checkout-email"
-                name="customerEmail"
-                type="email"
-                required
-                autoComplete="email"
-                placeholder="you@example.com"
-                data-testid="checkout-email"
-              />
-              <p className="text-xs text-muted-foreground">
-                We use this only for your receipt and download link. You&apos;ll get an order page
-                link you can bookmark or reopen from the email.
-              </p>
-            </div>
+              <div className="space-y-2">
+                <Label htmlFor="checkout-email">Email</Label>
+                <Input
+                  id="checkout-email"
+                  name="customerEmail"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  data-testid="checkout-email"
+                />
+                <p className="text-xs text-muted-foreground">
+                  We use this only for your receipt and download link. You&apos;ll get an order page
+                  link you can bookmark or reopen from the email.
+                </p>
+              </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="checkout-provider">Payment method</Label>
-              <Select
-                id="checkout-provider"
-                name="provider"
-                defaultValue="fake"
-                data-testid="checkout-provider"
-              >
-                {CHECKOUT_PROVIDER_IDS.map((id) => (
-                  <option key={id} value={id}>
-                    {PROVIDER_LABELS[id]}
-                  </option>
-                ))}
-              </Select>
-            </div>
+              <div className="space-y-2">
+                <Label htmlFor="checkout-provider">Payment method</Label>
+                <Select
+                  id="checkout-provider"
+                  name="provider"
+                  defaultValue="fake"
+                  data-testid="checkout-provider"
+                >
+                  {CHECKOUT_PROVIDER_IDS.map((id) => (
+                    <option key={id} value={id}>
+                      {PROVIDER_LABELS[id]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
 
-            <Button type="submit" data-testid="checkout-submit">
-              Place order
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+              <Button type="submit" data-testid="checkout-submit">
+                Place order
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
       </div>
     </section>
   );

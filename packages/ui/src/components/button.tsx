@@ -49,7 +49,17 @@ export interface ButtonProps
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { className, variant, size, asChild = false, loading = false, disabled, type, children, ...props },
+  {
+    className,
+    variant,
+    size,
+    asChild = false,
+    loading = false,
+    disabled,
+    type,
+    children,
+    ...props
+  },
   ref,
 ) {
   const Comp = asChild ? Slot : 'button';
@@ -62,7 +72,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       // When rendering another element (asChild) only forward what the caller passed.
       type={asChild ? type : (type ?? 'button')}
       disabled={asChild ? disabled : disabled || loading}
-      aria-busy={asChild ? undefined : (loading || undefined)}
+      aria-busy={asChild ? undefined : loading || undefined}
       {...props}
     >
       {asChild ? (

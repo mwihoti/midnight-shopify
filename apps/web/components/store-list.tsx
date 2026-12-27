@@ -76,9 +76,7 @@ export function StoreList({ stores }: StoreListProps) {
                 </Button>
                 {isPublished(store) ? (
                   <Button asChild variant="ghost" size="sm">
-                    <Link href={storePath(store.slug)}>
-                      View storefront
-                    </Link>
+                    <Link href={storePath(store.slug)}>View storefront</Link>
                   </Button>
                 ) : null}
               </div>

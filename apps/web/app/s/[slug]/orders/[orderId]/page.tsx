@@ -34,7 +34,10 @@ import { parsePublicSlugParam } from '@/lib/stores/routes';
 /** The order can move (paid, expired, ...) between loads, so nothing on this page is cached. */
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = { title: 'Order status', robots: { index: false, follow: false } };
+export const metadata: Metadata = {
+  title: 'Order status',
+  robots: { index: false, follow: false },
+};
 
 interface OrderStatusPageProps {
   params: Promise<{ slug: string; orderId: string }>;
@@ -94,10 +97,7 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
     <section className="mx-auto max-w-page space-y-6 px-gutter py-12" data-slot="order-status-page">
       <PageHeader
         title="Order status"
-        breadcrumbs={[
-          { href: storePath(slug), label: store.name },
-          { label: 'Order' },
-        ]}
+        breadcrumbs={[{ href: storePath(slug), label: store.name }, { label: 'Order' }]}
         meta={<StatusPill kind="order" status={order.status} data-testid="order-status-pill" />}
         description={
           <span className="font-mono text-xs" data-testid="order-id">
@@ -237,8 +237,8 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
             </CardTitle>
             <CardDescription>
               Optional. Keep a private receipt you can prove later without handing over your email
-              or order history. Test network only, so it carries no money. Your secret stays on
-              this device.
+              or order history. Test network only, so it carries no money. Your secret stays on this
+              device.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">

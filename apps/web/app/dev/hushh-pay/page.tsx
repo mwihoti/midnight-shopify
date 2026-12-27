@@ -57,10 +57,9 @@ export default function HushhPayDevPage() {
         <h1 className="text-3xl font-semibold tracking-tight">Pay with Hushh</h1>
         <p className="text-muted-foreground">
           Paste the <code>payInstructions</code> JSON from a Hushh invoice (or load the sample),
-          then connect a Midnight wallet (Lace, 1AM) on{' '}
-          <code>{env.NEXT_PUBLIC_HUSHH_NETWORK}</code>. The sample points at local addresses and
-          can&apos;t pay anyone; it&apos;s here to test the UI and the WASM bundle in a real
-          browser.
+          then connect a Midnight wallet (Lace, 1AM) on <code>{env.NEXT_PUBLIC_HUSHH_NETWORK}</code>
+          . The sample points at local addresses and can&apos;t pay anyone; it&apos;s here to test
+          the UI and the WASM bundle in a real browser.
         </p>
 
         <Alert variant="info" data-testid="hushh-privacy-statement">

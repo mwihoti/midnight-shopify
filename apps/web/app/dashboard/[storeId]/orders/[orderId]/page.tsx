@@ -138,7 +138,7 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
           <CardHeader>
             <CardTitle as="h2">Details</CardTitle>
             <CardDescription>
-            Orders are created by checkout and updated by webhooks or the actions on this page.
+              Orders are created by checkout and updated by webhooks or the actions on this page.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -189,8 +189,8 @@ export default async function OrderDetailPage({ params, searchParams }: OrderDet
                 <CardHeader>
                   <CardTitle as="h2">Refund</CardTitle>
                   <CardDescription>
-                    Track a refund you send through your provider. These buttons record the
-                    status, they don&apos;t move money.
+                    Track a refund you send through your provider. These buttons record the status,
+                    they don&apos;t move money.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>

@@ -85,9 +85,21 @@ const TRUST_STRIP: ReadonlyArray<{
   title: string;
   body: string;
 }> = [
-  { icon: Upload, title: 'Upload once', body: 'Re-upload a new version without breaking the product link.' },
-  { icon: Download, title: 'Download after pay', body: 'Single-use links you can refresh from the order page.' },
-  { icon: ShieldCheck, title: 'You hold the money', body: 'Non-custodial: the provider settles to your account.' },
+  {
+    icon: Upload,
+    title: 'Upload once',
+    body: 'Re-upload a new version without breaking the product link.',
+  },
+  {
+    icon: Download,
+    title: 'Download after pay',
+    body: 'Single-use links you can refresh from the order page.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'You hold the money',
+    body: 'Non-custodial: the provider settles to your account.',
+  },
 ];
 
 const WHAT_IT_IS_NOT: readonly string[] = [
@@ -112,8 +124,8 @@ export default function HomePage() {
             <p className="max-w-xl text-lg text-muted-foreground sm:text-xl">{SITE_TAGLINE}</p>
             <p className="max-w-xl text-sm text-muted-foreground sm:text-base">
               Upload a PDF, zip, pack or course. Set a price. Share one link. When a buyer pays,
-              your provider settles directly into your account and the download link lands in
-              their hands.
+              your provider settles directly into your account and the download link lands in their
+              hands.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <Button asChild size="lg">
@@ -191,7 +203,10 @@ export default function HomePage() {
           </div>
           <ol className="mt-10 grid gap-6 md:grid-cols-3">
             {HOW_IT_WORKS.map((item) => (
-              <li key={item.step} className="relative rounded-xl border border-border bg-card p-6 shadow-card">
+              <li
+                key={item.step}
+                className="relative rounded-xl border border-border bg-card p-6 shadow-card"
+              >
                 <span className="mb-4 inline-flex size-8 items-center justify-center rounded-full bg-primary font-mono text-sm font-semibold text-primary-foreground">
                   {item.step}
                 </span>
@@ -262,8 +277,8 @@ export default function HomePage() {
               What you get, and what you don&apos;t
             </h2>
             <p className="mt-2 text-muted-foreground">
-              Short version: Midnight is where the receipt lives, not where the money moves. Here
-              is the line in plain words.
+              Short version: Midnight is where the receipt lives, not where the money moves. Here is
+              the line in plain words.
             </p>
           </div>
           <ul className="mt-6 grid gap-3 md:grid-cols-2">
@@ -272,7 +287,10 @@ export default function HomePage() {
                 key={line}
                 className="flex gap-3 rounded-lg border border-border bg-card p-4 text-sm leading-relaxed text-card-foreground shadow-card"
               >
-                <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <Check
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                />
                 {line}
               </li>
             ))}

@@ -16,8 +16,7 @@ import { PRICING_STATUS_LABEL, PRICING_TIERS, formatMonthlyPrice } from '@/lib/p
 
 export const metadata: Metadata = {
   title: 'Pricing',
-  description:
-    'Early-access pricing for VeilCommerce. Plans are a proposal, not billed yet.',
+  description: 'Early-access pricing for VeilCommerce. Plans are a proposal, not billed yet.',
 };
 
 export default function PricingPage() {

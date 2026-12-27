@@ -58,7 +58,10 @@ export function StorefrontProductGrid({ storeSlug, products }: StorefrontProduct
                   {product.title}
                 </Link>
               </CardTitle>
-              <CardDescription className="text-base font-semibold text-foreground" data-testid="product-price">
+              <CardDescription
+                className="text-base font-semibold text-foreground"
+                data-testid="product-price"
+              >
                 {formatMoney(money(product.priceMinor, product.currency))}
               </CardDescription>
             </CardHeader>

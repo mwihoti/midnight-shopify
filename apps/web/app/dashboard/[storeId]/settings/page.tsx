@@ -84,9 +84,9 @@ export default async function StoreSettingsPage({ params, searchParams }: StoreS
         }
         actions={
           published ? (
-          <Button asChild variant="outline">
-            <Link href={storePath(store.slug)}>View storefront</Link>
-          </Button>
+            <Button asChild variant="outline">
+              <Link href={storePath(store.slug)}>View storefront</Link>
+            </Button>
           ) : undefined
         }
       />
@@ -116,8 +116,8 @@ export default async function StoreSettingsPage({ params, searchParams }: StoreS
         <Alert variant="info" data-testid="read-only-note">
           <AlertTitle>Read-only</AlertTitle>
           <AlertDescription>
-            You&apos;re a <strong>member</strong> of this workspace, so settings and publishing
-            are locked. Ask an owner or admin to make changes.
+            You&apos;re a <strong>member</strong> of this workspace, so settings and publishing are
+            locked. Ask an owner or admin to make changes.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -187,8 +187,8 @@ export default async function StoreSettingsPage({ params, searchParams }: StoreS
             <CardHeader>
               <CardTitle as="h2">Status</CardTitle>
               <CardDescription>
-              Publish when you&apos;re ready to share the link. Unpublishing or archiving hides it
-              again without deleting anything.
+                Publish when you&apos;re ready to share the link. Unpublishing or archiving hides it
+                again without deleting anything.
               </CardDescription>
             </CardHeader>
             <CardContent>

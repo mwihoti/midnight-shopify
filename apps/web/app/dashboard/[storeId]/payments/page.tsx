@@ -112,8 +112,8 @@ export default async function PaymentAccountsPage({
         <Alert variant="success" data-testid="banner-created">
           <AlertTitle>Payment account added</AlertTitle>
           <AlertDescription>
-            It starts as <strong>pending</strong>. Hit Activate when you&apos;re ready for buyers
-            to use it.
+            It starts as <strong>pending</strong>. Hit Activate when you&apos;re ready for buyers to
+            use it.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -133,8 +133,8 @@ export default async function PaymentAccountsPage({
         <Alert variant="info" data-testid="read-only-note">
           <AlertTitle>Read-only</AlertTitle>
           <AlertDescription>
-            You&apos;re a <strong>member</strong> of this workspace. Ask an owner or admin to
-            manage payment accounts.
+            You&apos;re a <strong>member</strong> of this workspace. Ask an owner or admin to manage
+            payment accounts.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -233,8 +233,8 @@ export default async function PaymentAccountsPage({
               <CardHeader>
                 <CardTitle as="h2">Add a payment account</CardTitle>
                 <CardDescription>
-              The reference and payout details depend on the provider and are safe to see again.
-              An API key, if needed, is encrypted on arrival and never displayed.
+                  The reference and payout details depend on the provider and are safe to see again.
+                  An API key, if needed, is encrypted on arrival and never displayed.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -250,16 +250,14 @@ export default async function PaymentAccountsPage({
           </CardHeader>
           <CardContent className="space-y-3 text-sm text-muted-foreground">
             <p>
-              Every invoice names your account or wallet as the payee. There is no platform
-              balance and no withdrawal step to wait for.
+              Every invoice names your account or wallet as the payee. There is no platform balance
+              and no withdrawal step to wait for.
             </p>
             <p>
               Buyers only see providers with an active account. To swap accounts for the same
               provider, disable the current one first.
             </p>
-            <p>
-              Real providers stay on sandbox keys until production payments are switched on.
-            </p>
+            <p>Real providers stay on sandbox keys until production payments are switched on.</p>
           </CardContent>
         </Card>
       </div>

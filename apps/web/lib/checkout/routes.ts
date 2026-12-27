@@ -49,8 +49,7 @@ export const CHECKOUT_ERROR_MESSAGES: Readonly<Record<CheckoutErrorCode, string>
   invalid: 'We couldn’t check out this cart. Go back to your cart and try again.',
   not_found: 'This shop isn’t taking orders anymore.',
   unpriceable: 'Something in your cart is no longer for sale. Update your cart and try again.',
-  conflict:
-    'This checkout started with a different payment method. Reload and try again.',
+  conflict: 'This checkout started with a different payment method. Reload and try again.',
   rate_limited: 'Too many attempts. Wait a minute and try again.',
   not_implemented: 'That payment method isn’t offered here yet. Pick another one.',
   unavailable: 'Payments are offline for a moment. Try again shortly.',

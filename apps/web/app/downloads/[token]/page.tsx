@@ -57,8 +57,8 @@ export default async function DownloadPage({ params }: DownloadPageProps) {
             Ready when you are
           </CardTitle>
           <CardDescription>
-            Press the button to start the download. If the link has expired, open your order page
-            or email receipt for a fresh one.
+            Press the button to start the download. If the link has expired, open your order page or
+            email receipt for a fresh one.
           </CardDescription>
         </CardHeader>
         <CardContent>

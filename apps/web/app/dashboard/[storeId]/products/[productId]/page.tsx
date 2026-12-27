@@ -111,9 +111,9 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
         description={PRODUCT_STATUS_DESCRIPTIONS[product.status]}
         actions={
           live ? (
-          <Button asChild variant="outline">
-            <Link href={productPath(store.slug, product.slug)}>View on storefront</Link>
-          </Button>
+            <Button asChild variant="outline">
+              <Link href={productPath(store.slug, product.slug)}>View on storefront</Link>
+            </Button>
           ) : undefined
         }
       />
@@ -142,8 +142,8 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
         <Alert variant="warning" data-testid="asset-list-unavailable">
           <AlertTitle>Files could not be listed</AlertTitle>
           <AlertDescription>
-            We couldn&apos;t load the file list right now. Reload the page; the product details
-            are fine.
+            We couldn&apos;t load the file list right now. Reload the page; the product details are
+            fine.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -175,8 +175,8 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
             <CardHeader>
               <CardTitle as="h2">Details</CardTitle>
               <CardDescription>
-                Title, price, description and address. Prices are in {product.currency}, taken
-                from your store settings.
+                Title, price, description and address. Prices are in {product.currency}, taken from
+                your store settings.
               </CardDescription>
             </CardHeader>
             <CardContent>
