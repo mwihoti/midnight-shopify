@@ -23,7 +23,6 @@ import { randomUUID } from 'node:crypto';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
-import Link from 'next/link';
 import { cache } from 'react';
 
 import { apiCall } from '@/lib/api/server';
