@@ -6,7 +6,9 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  EmptyState,
 } from '@veilcommerce/ui';
+import { ArrowRight, PackageOpen } from 'lucide-react';
 import Link from 'next/link';
 
 import { productPath } from '@/lib/site';
@@ -41,23 +43,31 @@ export function StorefrontProductGrid({ storeSlug, products }: StorefrontProduct
     >
       {products.map((product) => (
         <li key={product.slug}>
-          <Card className="h-full" data-testid="product-card" data-product-slug={product.slug}>
+          <Card
+            interactive
+            className="group h-full"
+            data-testid="product-card"
+            data-product-slug={product.slug}
+          >
             <CardHeader>
-              <CardTitle as="h3" className="text-lg">
+              <CardTitle as="h3" className="text-lg leading-snug">
                 <Link
                   href={productPath(storeSlug, product.slug)}
-                  className="underline-offset-4 hover:underline"
+                  className="underline-offset-4 group-hover:underline"
                 >
                   {product.title}
                 </Link>
               </CardTitle>
-              <CardDescription data-testid="product-price">
+              <CardDescription className="text-base font-semibold text-foreground" data-testid="product-price">
                 {formatMoney(money(product.priceMinor, product.currency))}
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <Button asChild variant="outline" size="sm">
-                <Link href={productPath(storeSlug, product.slug)}>View product</Link>
+              <Button asChild variant="outline" size="sm" className="group-hover:border-primary/50">
+                <Link href={productPath(storeSlug, product.slug)}>
+                  View product
+                  <ArrowRight aria-hidden="true" />
+                </Link>
               </Button>
             </CardContent>
           </Card>
@@ -73,13 +83,13 @@ export function StorefrontProductGrid({ storeSlug, products }: StorefrontProduct
  */
 export function StorefrontProductGridEmpty() {
   return (
-    <Card data-slot="storefront-product-grid-empty" data-testid="product-grid-empty">
-      <CardHeader>
-        <CardTitle as="h3">Nothing published yet</CardTitle>
-        <CardDescription>
-          This store is live but has no published products. Check back soon.
-        </CardDescription>
-      </CardHeader>
-    </Card>
+    <EmptyState
+      data-slot="storefront-product-grid-empty"
+      data-testid="product-grid-empty"
+      titleAs="h3"
+      icon={<PackageOpen />}
+      title="Nothing published yet"
+      description="This shop is live but the first product isn't up yet. Check back soon."
+    />
   );
 }
