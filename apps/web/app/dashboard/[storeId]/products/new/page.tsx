@@ -10,9 +10,9 @@ import {
   CardTitle,
 } from '@veilcommerce/ui';
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 
+import { PageHeader } from '@/components/page-header';
 import { NewProductForm } from '@/components/product-forms';
 import { apiCall } from '@/lib/api/server';
 import { newProductPath, productsPath } from '@/lib/products/routes';
@@ -55,36 +55,24 @@ export default async function NewProductPage({ params }: NewProductPageProps) {
 
   return (
     <section className="space-y-6" data-slot="new-product" data-store-id={store.id}>
-      <div className="space-y-1">
-        <p className="text-sm text-muted-foreground">
-          <Link href="/dashboard" className="underline-offset-4 hover:underline">
-            Stores
-          </Link>{' '}
-          /{' '}
-          <Link href={storeSettingsPath(store.id)} className="underline-offset-4 hover:underline">
-            {store.name}
-          </Link>{' '}
-          /{' '}
-          <Link href={productsPath(store.id)} className="underline-offset-4 hover:underline">
-            Products
-          </Link>{' '}
-          / New
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight">New product</h1>
-        <p className="text-sm text-muted-foreground">
-          The product is created in {store.name} as a draft that only your organisation can see.
-          Upload its file on the next page; publishing needs one verified file.
-        </p>
-      </div>
+      <PageHeader
+        title="New product"
+        breadcrumbs={[
+          { href: '/dashboard', label: 'Stores' },
+          { href: storeSettingsPath(store.id), label: store.name },
+          { href: productsPath(store.id), label: 'Products' },
+          { label: 'New' },
+        ]}
+        description={`Saved as a draft in ${store.name}. Upload the file on the next screen, then publish when it's verified.`}
+      />
 
       {canManage ? (
         <Card className="max-w-xl">
           <CardHeader>
             <CardTitle as="h2">Product details</CardTitle>
             <CardDescription>
-              Prices are in {currencyLabel(store.currency)} — the store currency is fixed at
-              creation, so a product cannot be priced in anything else. The description is plain
-              text and is shown to buyers as text.
+              Prices are in {currencyLabel(store.currency)}, the currency you chose when creating
+              this store. You can change the title, price and description later.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -95,8 +83,8 @@ export default async function NewProductPage({ params }: NewProductPageProps) {
         <Alert variant="info" data-testid="read-only-note">
           <AlertTitle>Read-only</AlertTitle>
           <AlertDescription>
-            Your role in this organisation is <strong>member</strong>. Only owners and admins can
-            create a product; the API refuses it with 403.
+            You&apos;re a <strong>member</strong> of this workspace. Ask an owner or admin to add
+            products.
           </AlertDescription>
         </Alert>
       )}
