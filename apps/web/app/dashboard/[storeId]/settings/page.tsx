@@ -18,6 +18,7 @@ import { notFound, redirect } from 'next/navigation';
 import { StoreSettingsForm } from '@/components/store-forms';
 import { StoreStatusActions } from '@/components/store-status-actions';
 import { StoreStatusPill } from '@/components/store-status-pill';
+import { PageHeader } from '@/components/page-header';
 import { apiCall } from '@/lib/api/server';
 import { getPublicEnv } from '@/lib/public-env';
 import { loginPath, requireUser } from '@/lib/session';
@@ -69,36 +70,33 @@ export default async function StoreSettingsPage({ params, searchParams }: StoreS
 
   return (
     <section className="space-y-6" data-slot="store-settings" data-store-id={store.id}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-sm text-muted-foreground">
-            <Link href="/dashboard" className="underline-offset-4 hover:underline">
-              Stores
-            </Link>{' '}
-            / Settings
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">{store.name}</h1>
+      <PageHeader
+        title={store.name}
+        breadcrumbs={[{ href: '/dashboard', label: 'Stores' }, { label: 'Settings' }]}
+        description={STORE_STATUS_DESCRIPTIONS[store.status]}
+        meta={
+          <>
             <StoreStatusPill status={store.status} />
             <Badge variant="outline" className="capitalize" data-testid="store-role">
               your role: {store.role}
             </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground">{STORE_STATUS_DESCRIPTIONS[store.status]}</p>
-        </div>
-        {published ? (
+          </>
+        }
+        actions={
+          published ? (
           <Button asChild variant="outline">
             <Link href={storePath(store.slug)}>View storefront</Link>
           </Button>
-        ) : null}
-      </div>
+          ) : undefined
+        }
+      />
 
       {flags.created ? (
         <Alert variant="success" data-testid="banner-created">
           <AlertTitle>Store created</AlertTitle>
           <AlertDescription>
-            It is a draft: only members of your organisation can see it. Add a description and a
-            support contact, then publish it from the status section below.
+            Your store starts as a private draft. Add a description and support email below, then
+            publish it from the Status card when it looks right.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -118,9 +116,8 @@ export default async function StoreSettingsPage({ params, searchParams }: StoreS
         <Alert variant="info" data-testid="read-only-note">
           <AlertTitle>Read-only</AlertTitle>
           <AlertDescription>
-            Your role in this organisation is <strong>member</strong>. Only owners and admins can
-            change settings or publish; the API refuses other changes (403). Roster management
-            arrives in a later milestone.
+            You&apos;re a <strong>member</strong> of this workspace, so settings and publishing
+            are locked. Ask an owner or admin to make changes.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -130,8 +127,8 @@ export default async function StoreSettingsPage({ params, searchParams }: StoreS
           <CardHeader>
             <CardTitle as="h2">Settings</CardTitle>
             <CardDescription>
-              Name, description, support contact and accent colour. Prices are in{' '}
-              {currencyLabel(store.currency)}; the currency is fixed at creation in M1.
+              Name, description, support contact and accent colour. Prices in this store are in{' '}
+              {currencyLabel(store.currency)}, fixed when the store was created.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -149,8 +146,8 @@ export default async function StoreSettingsPage({ params, searchParams }: StoreS
               <CardTitle as="h2">Public address</CardTitle>
               <CardDescription>
                 {published
-                  ? 'Live. This is also the canonical URL of the storefront.'
-                  : 'Not public yet. Visitors get a 404 until the store is published.'}
+                  ? 'Live. Share this link anywhere.'
+                  : 'Private for now. Visitors see a 404 until you publish.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
@@ -190,8 +187,8 @@ export default async function StoreSettingsPage({ params, searchParams }: StoreS
             <CardHeader>
               <CardTitle as="h2">Status</CardTitle>
               <CardDescription>
-                Each button posts one change through its own action. Only a published store answers
-                at its public address.
+              Publish when you&apos;re ready to share the link. Unpublishing or archiving hides it
+              again without deleting anything.
               </CardDescription>
             </CardHeader>
             <CardContent>
