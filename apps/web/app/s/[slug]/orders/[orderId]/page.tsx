@@ -23,6 +23,8 @@ import { notFound } from 'next/navigation';
 import { cache } from 'react';
 
 import { CredentialPanel } from '@/components/CredentialPanel';
+import { OrderProgress } from '@/components/order-progress';
+import { PageHeader } from '@/components/page-header';
 import { apiCall } from '@/lib/api/server';
 import { cartPath } from '@/lib/cart/routes';
 import { digitalEntitlementIds } from '@/lib/credentials/entitlements';
@@ -90,21 +92,21 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
 
   return (
     <section className="mx-auto max-w-page space-y-6 px-gutter py-12" data-slot="order-status-page">
-      <div className="space-y-2">
-        <p className="text-sm text-muted-foreground">
-          <Link href={storePath(slug)} className="underline-offset-4 hover:underline">
-            {store.name}
-          </Link>{' '}
-          / Order
-        </p>
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl font-semibold tracking-tight">Order status</h1>
-          <StatusPill kind="order" status={order.status} data-testid="order-status-pill" />
-        </div>
-        <p className="font-mono text-xs text-muted-foreground" data-testid="order-id">
-          {order.id}
-        </p>
-      </div>
+      <PageHeader
+        title="Order status"
+        breadcrumbs={[
+          { href: storePath(slug), label: store.name },
+          { label: 'Order' },
+        ]}
+        meta={<StatusPill kind="order" status={order.status} data-testid="order-status-pill" />}
+        description={
+          <span className="font-mono text-xs" data-testid="order-id">
+            {order.id}
+          </span>
+        }
+      />
+
+      <OrderProgress status={order.status} hasDownloads={downloads.length > 0} />
 
       <Card data-slot="order-summary">
         <CardHeader>
@@ -137,10 +139,9 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
               {isSimulated ? <Badge variant="simulation">Simulation</Badge> : null}
             </div>
             <CardDescription>
-              Expected {paymentAttempt.expected.amountBaseUnits} base units of{' '}
-              {paymentAttempt.expected.asset} on {paymentAttempt.expected.network}. This page shows
-              exactly what the payment provider returned; nothing here is a link or an in-app
-              payment flow.
+              Send {paymentAttempt.expected.amountBaseUnits} base units of{' '}
+              {paymentAttempt.expected.asset} on {paymentAttempt.expected.network}. Use the details
+              below exactly as your provider returned them.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -148,9 +149,8 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
               <Alert variant="info" data-testid="order-simulated-notice">
                 <AlertTitle>Simulated payment</AlertTitle>
                 <AlertDescription>
-                  This order used the demo payment provider. No real payment is required or
-                  possible; this order settles only when a test or operator posts a signed demo
-                  webhook.
+                  This order uses the demo provider. No real payment is needed. It settles when a
+                  test or operator confirms it.
                 </AlertDescription>
               </Alert>
             ) : null}
@@ -189,8 +189,8 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
         <Alert variant="info" data-testid="order-fulfilling-notice">
           <AlertTitle>Your files are being prepared</AlertTitle>
           <AlertDescription>
-            Payment was received. Download links appear here, and are also e-mailed, once your files
-            are ready — usually within a few minutes.
+            Payment is in. Your download links will appear here and in your inbox in a minute or
+            two.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -236,10 +236,9 @@ export default async function OrderStatusPage({ params }: OrderStatusPageProps) 
               Privacy credential (test network)
             </CardTitle>
             <CardDescription>
-              Optional. A credential lets you prove this purchase later without showing your
-              identity. Test network only, so no real value is involved. Your holder secret stays on
-              this device; the chain publishes a commitment and, if you prove ownership, a proof
-              transaction.
+              Optional. Keep a private receipt you can prove later without handing over your email
+              or order history. Test network only, so it carries no money. Your secret stays on
+              this device.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
