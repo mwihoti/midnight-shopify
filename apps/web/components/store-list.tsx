@@ -1,11 +1,7 @@
 import type { StoreDto } from '@veilcommerce/shared';
 import {
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+  EmptyState,
   Table,
   TableBody,
   TableCell,
@@ -13,6 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from '@veilcommerce/ui';
+import { Store } from 'lucide-react';
 import Link from 'next/link';
 
 import { StoreStatusPill } from '@/components/store-status-pill';
@@ -40,27 +37,26 @@ export function StoreList({ stores }: StoreListProps) {
     <Table data-slot="store-list" containerClassName="rounded-lg border border-border">
       <TableHeader>
         <TableRow>
-          <TableHead>Name</TableHead>
-          <TableHead>Slug</TableHead>
+          <TableHead>Store</TableHead>
           <TableHead>Status</TableHead>
           <TableHead>Currency</TableHead>
-          <TableHead>Your role</TableHead>
-          <TableHead className="text-right">Links</TableHead>
+          <TableHead>Role</TableHead>
+          <TableHead className="text-right">Manage</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {stores.map((store) => (
           <TableRow key={store.id} data-testid="store-row" data-store-id={store.id}>
-            <TableCell className="font-medium">
-              <Link
-                href={storeSettingsPath(store.id)}
-                className="underline-offset-4 hover:underline"
-              >
-                {store.name}
-              </Link>
-            </TableCell>
             <TableCell>
-              <code className="font-mono text-xs">{store.slug}</code>
+              <div className="flex flex-col gap-0.5">
+                <Link
+                  href={storeSettingsPath(store.id)}
+                  className="font-medium underline-offset-4 hover:underline"
+                >
+                  {store.name}
+                </Link>
+                <code className="font-mono text-xs text-muted-foreground">/s/{store.slug}</code>
+              </div>
             </TableCell>
             <TableCell>
               <StoreStatusPill status={store.status} />
@@ -68,7 +64,7 @@ export function StoreList({ stores }: StoreListProps) {
             <TableCell title={currencyLabel(store.currency)}>{store.currency}</TableCell>
             <TableCell className="capitalize">{store.role}</TableCell>
             <TableCell className="text-right">
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-1.5">
                 <Button asChild variant="outline" size="sm">
                   <Link href={storeSettingsPath(store.id)}>Settings</Link>
                 </Button>
@@ -80,7 +76,9 @@ export function StoreList({ stores }: StoreListProps) {
                 </Button>
                 {isPublished(store) ? (
                   <Button asChild variant="ghost" size="sm">
-                    <Link href={storePath(store.slug)}>View storefront</Link>
+                    <Link href={storePath(store.slug)}>
+                      View storefront
+                    </Link>
                   </Button>
                 ) : null}
               </div>
@@ -94,20 +92,18 @@ export function StoreList({ stores }: StoreListProps) {
 
 export function StoreListEmpty() {
   return (
-    <Card data-slot="store-list-empty" data-testid="store-list-empty" className="max-w-xl">
-      <CardHeader>
-        <CardTitle as="h2">No stores yet</CardTitle>
-        <CardDescription>
-          A store is a branded storefront at <code>/s/&lt;slug&gt;</code>. It starts as a draft that
-          only your organisation can see; publish it when you are ready. Products and checkout
-          arrive in M2 and M3.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
+    <EmptyState
+      data-slot="store-list-empty"
+      data-testid="store-list-empty"
+      className="max-w-xl"
+      icon={<Store />}
+      title="No stores yet"
+      description="A store is your own storefront at /s/your-shop. It starts as a private draft; add a file and publish it when you're ready to share the link."
+      action={
         <Button asChild>
           <Link href={NEW_STORE_PATH}>Create your first store</Link>
         </Button>
-      </CardContent>
-    </Card>
+      }
+    />
   );
 }
