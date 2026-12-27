@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 
 import { OrderList } from '@/components/order-list';
+import { PageHeader } from '@/components/page-header';
 import { apiCall } from '@/lib/api/server';
 import {
   type MerchantOrderListDto,
@@ -60,22 +61,15 @@ export default async function OrdersPage({ params, searchParams }: OrdersPagePro
 
   return (
     <section className="space-y-6" data-slot="order-list-page" data-store-id={store.id}>
-      <div className="space-y-1">
-        <p className="text-sm text-muted-foreground">
-          <Link href="/dashboard" className="underline-offset-4 hover:underline">
-            Stores
-          </Link>{' '}
-          /{' '}
-          <Link href={storeSettingsPath(store.id)} className="underline-offset-4 hover:underline">
-            {store.name}
-          </Link>{' '}
-          / Orders
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight">Orders</h1>
-        <p className="text-sm text-muted-foreground">
-          Orders placed on {store.name}&rsquo;s storefront, newest first.
-        </p>
-      </div>
+      <PageHeader
+        title="Orders"
+        breadcrumbs={[
+          { href: '/dashboard', label: 'Stores' },
+          { href: storeSettingsPath(store.id), label: store.name },
+          { label: 'Orders' },
+        ]}
+        description={`Orders from the ${store.name} storefront, newest first. Open one to resolve a payment issue or start a refund.`}
+      />
 
       <OrderList orders={items} />
 
