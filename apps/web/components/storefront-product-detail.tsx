@@ -67,7 +67,7 @@ export function StorefrontProductDetail({ storeSlug, product }: StorefrontProduc
         </p>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[2fr_1fr] lg:items-start">
         <Card data-slot="product-assets">
           <CardHeader>
             <CardTitle as="h2" className="text-lg">
@@ -104,21 +104,20 @@ export function StorefrontProductDetail({ storeSlug, product }: StorefrontProduc
             <Alert variant="info">
               <AlertTitle>Files are not downloadable from this page</AlertTitle>
               <AlertDescription>
-                The files are stored privately and this page publishes no address for them. Secure
-                delivery after payment arrives in M4; the names, sizes and types above are all a
-                visitor can see.
+                We keep the file private until you buy. Once payment clears, a download link shows
+                up on your order page and lands in your inbox.
               </AlertDescription>
             </Alert>
           </CardContent>
         </Card>
 
-        <Card data-slot="product-purchase">
+        <Card data-slot="product-purchase" className="shadow-lift lg:sticky lg:top-24">
           <CardHeader>
             <CardTitle as="h2" className="text-lg">
               Add to your cart
             </CardTitle>
             <CardDescription>
-              Totals are computed by the server when you open the cart.
+              Prices are in {product.currency}. You&apos;ll see the final total in your cart.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -133,7 +132,7 @@ export function StorefrontProductDetail({ storeSlug, product }: StorefrontProduc
               </Link>
             </p>
             <div className="flex flex-wrap gap-2">
-              <Badge variant="testnet">Testnet pilot</Badge>
+              <Badge variant="testnet">Testnet receipts</Badge>
             </div>
           </CardContent>
         </Card>
