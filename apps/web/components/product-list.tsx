@@ -1,11 +1,7 @@
 import type { ProductDto } from '@veilcommerce/shared';
 import {
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+  EmptyState,
   Table,
   TableBody,
   TableCell,
@@ -13,6 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from '@veilcommerce/ui';
+import { Package } from 'lucide-react';
 import Link from 'next/link';
 
 import { ProductStatusPill } from '@/components/product-status-pill';
@@ -48,11 +45,10 @@ export function ProductList({ storeId, products, assetSummaries, canManage }: Pr
       <TableHeader>
         <TableRow>
           <TableHead>Product</TableHead>
-          <TableHead>Slug</TableHead>
           <TableHead>Status</TableHead>
           <TableHead>Price</TableHead>
           <TableHead>Files</TableHead>
-          <TableHead className="text-right">Links</TableHead>
+          <TableHead className="text-right">Edit</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -60,16 +56,18 @@ export function ProductList({ storeId, products, assetSummaries, canManage }: Pr
           const summary = assetSummaries.get(product.id);
           return (
             <TableRow key={product.id} data-testid="product-row" data-product-id={product.id}>
-              <TableCell className="font-medium">
-                <Link
-                  href={productEditPath(storeId, product.id)}
-                  className="underline-offset-4 hover:underline"
-                >
-                  {product.title}
-                </Link>
-              </TableCell>
               <TableCell>
-                <code className="font-mono text-xs">{product.slug}</code>
+                <div className="flex flex-col gap-0.5">
+                  <Link
+                    href={productEditPath(storeId, product.id)}
+                    className="font-medium underline-offset-4 hover:underline"
+                  >
+                    {product.title}
+                  </Link>
+                  <code className="font-mono text-xs text-muted-foreground">
+                    /products/{product.slug}
+                  </code>
+                </div>
               </TableCell>
               <TableCell>
                 <ProductStatusPill status={product.status} />
@@ -77,8 +75,8 @@ export function ProductList({ storeId, products, assetSummaries, canManage }: Pr
               <TableCell data-testid="product-price">
                 {formatProductPrice(product.priceMinor, product.currency)}
               </TableCell>
-              <TableCell data-testid="product-assets">
-                {summary === undefined || summary === null ? '—' : assetCountLabel(summary)}
+              <TableCell data-testid="product-assets" className="text-muted-foreground">
+                {summary === undefined || summary === null ? 'Unknown' : assetCountLabel(summary)}
               </TableCell>
               <TableCell className="text-right">
                 <Button asChild variant="outline" size="sm">
@@ -100,22 +98,20 @@ export interface ProductListEmptyProps {
 
 export function ProductListEmpty({ storeId, canManage }: ProductListEmptyProps) {
   return (
-    <Card data-slot="product-list-empty" data-testid="product-list-empty" className="max-w-xl">
-      <CardHeader>
-        <CardTitle as="h2">No products yet</CardTitle>
-        <CardDescription>
-          A product is one digital file (or a few versions of one) with a title and a price. It
-          starts as a draft that only your organisation can see; upload a file, wait for it to be
-          verified, then publish it. Buyers never see a download link until they have purchased.
-        </CardDescription>
-      </CardHeader>
-      {canManage ? (
-        <CardContent>
+    <EmptyState
+      data-slot="product-list-empty"
+      data-testid="product-list-empty"
+      className="max-w-xl"
+      icon={<Package />}
+      title="No products yet"
+      description="A product is a file (or a few versions of it) with a title and a price. Add one, upload the file, check it looks right, then publish."
+      action={
+        canManage ? (
           <Button asChild>
             <Link href={newProductPath(storeId)}>Create your first product</Link>
           </Button>
-        </CardContent>
-      ) : null}
-    </Card>
+        ) : undefined
+      }
+    />
   );
 }
