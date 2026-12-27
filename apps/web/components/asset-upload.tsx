@@ -254,7 +254,7 @@ export function AssetUpload({ storeId, productId }: AssetUploadProps) {
       <FormField
         label="Add a file"
         htmlFor="product-file"
-        description={`A ${ASSET_TYPES_SENTENCE} file, at most ${formatBytes(MAX_ASSET_BYTES)} (a local or preview deployment accepts less and says so before sending). Each upload becomes a new version.`}
+        description={`${ASSET_TYPES_SENTENCE}, up to ${formatBytes(MAX_ASSET_BYTES)}. Each upload is saved as a new version.`}
       >
         <Input
           ref={inputRef}
@@ -267,7 +267,7 @@ export function AssetUpload({ storeId, productId }: AssetUploadProps) {
       </FormField>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" onClick={onUpload} disabled={file === null || busy}>
+        <Button type="button" onClick={onUpload} loading={busy} disabled={file === null}>
           {stage === null ? 'Upload file' : STAGE_LABELS[stage]}
         </Button>
         {file !== null && !busy ? (
@@ -281,7 +281,7 @@ export function AssetUpload({ storeId, productId }: AssetUploadProps) {
             role="status"
             data-testid="asset-upload-status"
           >
-            {STAGE_LABELS[stage]} Do not close this page.
+            {STAGE_LABELS[stage]} Keep this page open.
           </span>
         ) : null}
       </div>
