@@ -75,6 +75,8 @@ export interface FormFieldProps extends Omit<ComponentPropsWithoutRef<'div'>, 'c
   description?: ReactNode;
   /** Optional validation message (rendered with `role="alert"`); its presence marks the control invalid. */
   error?: ReactNode;
+  /** Marks the visible label with an asterisk; set `required` on the control itself as well. */
+  required?: boolean;
   /** Extra classes for the `Label`. */
   labelClassName?: string;
   /**
@@ -101,7 +103,17 @@ function hasMessage(node: ReactNode): boolean {
  * ```
  */
 export const FormField = forwardRef<HTMLDivElement, FormFieldProps>(function FormField(
-  { label, htmlFor, description, error, labelClassName, className, children, ...props },
+  {
+    label,
+    htmlFor,
+    description,
+    error,
+    required = false,
+    labelClassName,
+    className,
+    children,
+    ...props
+  },
   ref,
 ) {
   const { descriptionId, errorId } = formFieldIds(htmlFor);
@@ -144,6 +156,11 @@ export const FormField = forwardRef<HTMLDivElement, FormFieldProps>(function For
     >
       <Label htmlFor={htmlFor} className={labelClassName}>
         {label}
+        {required ? (
+          <span aria-hidden="true" className="text-destructive">
+            *
+          </span>
+        ) : null}
       </Label>
       {control}
       {showDescription ? (

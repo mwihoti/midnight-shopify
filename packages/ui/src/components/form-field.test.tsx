@@ -75,6 +75,17 @@ describe('FormField', () => {
     expect(screen.getByLabelText('Email')).not.toHaveAttribute('aria-invalid');
   });
 
+  it('marks required labels with a decorative asterisk', () => {
+    render(
+      <FormField label="Email" htmlFor="email" required>
+        <Input name="email" type="email" required />
+      </FormField>,
+    );
+    const input = screen.getByLabelText('Email');
+    expect(input).toBeRequired();
+    expect(input.closest('[data-slot="form-field"]')?.textContent).toContain('*');
+  });
+
   it('keeps aria-describedby values the caller already set', () => {
     render(
       <>
