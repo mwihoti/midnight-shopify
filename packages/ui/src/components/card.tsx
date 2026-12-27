@@ -2,10 +2,13 @@ import { forwardRef, type ComponentPropsWithoutRef } from 'react';
 
 import { cn } from '../lib/cn.js';
 
-export type CardProps = ComponentPropsWithoutRef<'div'>;
+export interface CardProps extends ComponentPropsWithoutRef<'div'> {
+  /** Adds a soft lift on hover for cards that represent a single clickable destination. */
+  interactive?: boolean;
+}
 
 export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
-  { className, ...props },
+  { className, interactive = false, ...props },
   ref,
 ) {
   return (
@@ -13,7 +16,9 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
       ref={ref}
       data-slot="card"
       className={cn(
-        'flex flex-col gap-6 rounded-xl border bg-card py-6 text-card-foreground shadow-sm',
+        'flex flex-col gap-6 rounded-xl border bg-card py-6 text-card-foreground shadow-card',
+        interactive &&
+          'transition-shadow duration-200 hover:border-ring/40 hover:shadow-lift focus-within:border-ring/40 focus-within:shadow-lift',
         className,
       )}
       {...props}
