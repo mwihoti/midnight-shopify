@@ -28,7 +28,9 @@ export function AddToCart({ storeSlug, productSlug }: AddToCartProps) {
       <input type="hidden" name="storeSlug" value={storeSlug} />
       <input type="hidden" name="productSlug" value={productSlug} />
       <div className="grid gap-1.5">
-        <Label htmlFor="product-quantity">Quantity</Label>
+        <Label htmlFor="product-quantity" className="text-muted-foreground">
+          Quantity
+        </Label>
         <Input
           id="product-quantity"
           name="quantity"
@@ -41,7 +43,9 @@ export function AddToCart({ storeSlug, productSlug }: AddToCartProps) {
           className="w-28"
         />
       </div>
-      <Button type="submit">Add to cart</Button>
+      <Button type="submit" className="flex-1 sm:flex-none">
+        Add to cart
+      </Button>
     </form>
   );
 }
