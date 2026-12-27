@@ -7,23 +7,36 @@ import './globals.css';
 import { SiteFooter } from '@/components/site-footer';
 import { SiteHeader } from '@/components/site-header';
 import { getPublicEnv } from '@/lib/public-env';
-import { PRE_ALPHA_LABEL, SITE_DESCRIPTION, SITE_NAME } from '@/lib/site';
+import { SITE_DESCRIPTION, SITE_NAME } from '@/lib/site';
 import { THEME_CLASS, THEME_COOKIE, parseTheme } from '@/lib/theme';
 
 // Validated once at module load: a misconfigured NEXT_PUBLIC_* set fails the build/boot with every
 // problem listed (plan section 11), instead of rendering a half-configured page.
 const env = getPublicEnv();
+const isProduction = env.NEXT_PUBLIC_APP_ENV === 'production';
 
 export const metadata: Metadata = {
   metadataBase: new URL(env.NEXT_PUBLIC_APP_BASE_URL),
   title: {
-    default: `${SITE_NAME} — ${PRE_ALPHA_LABEL}`,
+    default: `${SITE_NAME} · Sell digital downloads, paid straight to you`,
     template: `%s · ${SITE_NAME}`,
   },
   description: SITE_DESCRIPTION,
   applicationName: SITE_NAME,
-  // Pre-alpha: keep search engines away until there is something real to index.
-  robots: { index: false, follow: false },
+  openGraph: {
+    type: 'website',
+    siteName: SITE_NAME,
+    title: `${SITE_NAME} · Digital storefronts with private receipts`,
+    description: SITE_DESCRIPTION,
+    url: '/',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: `${SITE_NAME} · Digital storefronts with private receipts`,
+    description: SITE_DESCRIPTION,
+  },
+  // Index only when this deployment is explicitly marked production.
+  robots: isProduction ? undefined : { index: false, follow: false },
 };
 
 export const viewport: Viewport = {
