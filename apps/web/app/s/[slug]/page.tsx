@@ -145,10 +145,11 @@ export default async function StorefrontPage({ params, searchParams }: Storefron
 
         <div className="mt-10 grid gap-6 border-t border-border pt-8 text-sm text-muted-foreground sm:grid-cols-2">
           <div className="space-y-1">
-            <h2 className="font-medium text-foreground">What you can do here today</h2>
+            <h2 className="font-medium text-foreground">How buying works</h2>
             <p>
-              Browse the catalogue and build a cart. Checkout arrives in M3 and secure file delivery
-              in M4, so nothing here can take payment or hand over a file yet.
+              Add what you want to your cart, check out with your email, and get a fresh download
+              link the moment payment clears. Links are single-use and can be refreshed from your
+              order page.
             </p>
           </div>
           <div className="space-y-1">
@@ -164,11 +165,11 @@ export default async function StorefrontPage({ params, searchParams }: Storefron
                 </a>
               </p>
             ) : (
-              <p data-testid="support-missing">The merchant has not published a support contact.</p>
+              <p data-testid="support-missing">The seller hasn&apos;t added a support contact yet.</p>
             )}
             <p>
-              Payments settle with the merchant&rsquo;s own payment provider; {SITE_NAME} never
-              holds funds. Purchase entitlements will be carried on the Midnight test network (M5).
+              Payments settle with the seller&rsquo;s own provider. {SITE_NAME} never holds funds;
+              optional purchase receipts live on the Midnight test network.
             </p>
           </div>
         </div>
