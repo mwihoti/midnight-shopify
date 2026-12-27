@@ -24,7 +24,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   return (
     <AuthCard
       title="Sign in"
-      description="Merchant sign-in with the email and password you registered. The session is a server-side cookie; there is no password reset yet (arrives in M4)."
+      description="Welcome back. Use the email and password you signed up with. There is no password reset yet, so keep them handy."
       footer={
         <>
           New here?{' '}
@@ -32,7 +32,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
             href="/register"
             className="font-medium text-foreground underline-offset-4 hover:underline"
           >
-            Create a merchant account
+            Create an account
           </Link>
           .
         </>
