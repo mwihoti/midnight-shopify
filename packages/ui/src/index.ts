@@ -55,6 +55,7 @@ export {
   type TableProps,
 } from './components/table.js';
 export { Skeleton, type SkeletonProps } from './components/skeleton.js';
+export { Spinner, type SpinnerProps } from './components/spinner.js';
 export { Separator, type SeparatorProps } from './components/separator.js';
 export {
   StatusPill,
