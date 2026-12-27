@@ -18,7 +18,7 @@ function FormAlert({ state }: { state: FormState }) {
   if (state.status !== 'error' || !state.message) return null;
   return (
     <Alert variant="destructive" data-testid="form-error">
-      <AlertTitle>Could not continue</AlertTitle>
+      <AlertTitle>That didn&apos;t work</AlertTitle>
       <AlertDescription>{state.message}</AlertDescription>
     </Alert>
   );
@@ -41,8 +41,9 @@ export function RegisterForm() {
       <FormField
         label="Password"
         htmlFor="register-password"
-        description="At least 10 characters. Stored as a scrypt hash; no password reset exists yet (arrives in M4)."
+        description="At least 10 characters. No password reset yet, so pick something you'll remember."
         error={state.fieldErrors['password']}
+        required
       >
         <Input
           name="password"
@@ -55,7 +56,7 @@ export function RegisterForm() {
       <FormField
         label="Organisation name"
         htmlFor="register-orgName"
-        description="The tenant that owns your stores. Leave empty to use the part of your email before the @."
+        description="The workspace that owns your stores. Leave it blank to use the start of your email."
         error={state.fieldErrors['orgName']}
       >
         <Input
@@ -66,7 +67,7 @@ export function RegisterForm() {
           defaultValue={state.values['orgName'] ?? ''}
         />
       </FormField>
-      <Button type="submit" disabled={pending} className="justify-self-start">
+      <Button type="submit" loading={pending} className="justify-self-start">
         {pending ? 'Creating account…' : 'Create account'}
       </Button>
     </form>
@@ -96,7 +97,7 @@ export function LoginForm({ next }: LoginFormProps) {
       <FormField label="Password" htmlFor="login-password" error={state.fieldErrors['password']}>
         <Input name="password" type="password" autoComplete="current-password" required />
       </FormField>
-      <Button type="submit" disabled={pending} className="justify-self-start">
+      <Button type="submit" loading={pending} className="justify-self-start">
         {pending ? 'Signing in…' : 'Sign in'}
       </Button>
     </form>
