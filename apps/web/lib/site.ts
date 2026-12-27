@@ -7,9 +7,9 @@ export const SITE_NAME = 'VeilCommerce';
  * carries purchase entitlements. Never describe payments as private or anonymous.
  */
 export const SITE_TAGLINE =
-  'Branded storefronts for digital products, with privacy-preserving purchase entitlements on Midnight testnet.';
+  'Your own storefront for digital downloads. Payouts land with your provider; receipts can live on the Midnight testnet.';
 export const SITE_DESCRIPTION =
-  'VeilCommerce lets merchants sell digital products from branded storefronts. Buyers pay through the merchant’s own crypto payment provider; VeilCommerce issues privacy-preserving purchase entitlements on the Midnight test network. Payments settle with your provider.';
+  'VeilCommerce is a storefront for digital products: upload a file, set a price, share one link. Buyers pay through your own payment provider and get their download right after payment. Every settled order can carry a private Midnight testnet receipt. Payments settle with your provider; VeilCommerce never holds funds.';
 
 /** Shown next to the name everywhere until the project leaves pre-alpha. */
 export const PRE_ALPHA_LABEL = 'provisional name · pre-alpha · testnet only';
