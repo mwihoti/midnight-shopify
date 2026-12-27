@@ -182,16 +182,16 @@ export function uploadFailureMessage(
     return 'Only an owner or admin of the organisation can upload files to a product.';
   }
   if (status === 403) {
-    return 'That upload was refused. Reload the page and try again.';
+    return 'That upload was blocked. Reload the page and try again.';
   }
   if (status === 404) {
-    return 'This product is no longer visible to you.';
+    return 'This product is no longer available to you.';
   }
   if (status === 413 || code === 'PAYLOAD_TOO_LARGE') {
     const maxBytes = numberOf(details['maxBytes']);
     return maxBytes === undefined
-      ? 'That file is larger than this deployment accepts.'
-      : `That file is larger than this deployment accepts (at most ${formatBytes(maxBytes)}).`;
+      ? 'That file is too large for this server.'
+      : `That file is too large. The limit is ${formatBytes(maxBytes)}.`;
   }
   if (status === 422) {
     return quarantineReasonMessage(reason ?? null);
@@ -205,7 +205,7 @@ export function uploadFailureMessage(
     return 'Too many uploads in a row. Wait a minute and try again.';
   }
   if (status === 503 || code === 'UPSTREAM_UNAVAILABLE') {
-    return 'File storage is not configured for this deployment, so uploads are unavailable.';
+    return 'File storage isn’t set up yet, so uploads are off right now.';
   }
   if (stage === 'transfer') {
     return `The file could not be transferred to storage (status ${status}). Try again.`;

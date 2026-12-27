@@ -46,17 +46,17 @@ const CHECKOUT_ERROR_CODES: ReadonlySet<string> = new Set<CheckoutErrorCode>([
  * read a sentence.
  */
 export const CHECKOUT_ERROR_MESSAGES: Readonly<Record<CheckoutErrorCode, string>> = {
-  invalid: 'This cart could not be checked out. Go back to your cart and try again.',
-  not_found: 'This store is no longer available for checkout.',
-  unpriceable: 'A product in this cart is no longer available. Go back to your cart to fix it.',
+  invalid: 'We couldn’t check out this cart. Go back to your cart and try again.',
+  not_found: 'This shop isn’t taking orders anymore.',
+  unpriceable: 'Something in your cart is no longer for sale. Update your cart and try again.',
   conflict:
-    'This checkout was already started with a different payment method. Reload this page and try again.',
+    'This checkout started with a different payment method. Reload and try again.',
   rate_limited: 'Too many attempts. Wait a minute and try again.',
-  not_implemented: 'That payment method is not available for this store yet. Choose another.',
-  unavailable: 'The payment service is unavailable right now. Try again shortly.',
+  not_implemented: 'That payment method isn’t offered here yet. Pick another one.',
+  unavailable: 'Payments are offline for a moment. Try again shortly.',
   payment_unavailable:
-    "This store hasn't finished setting up that payment method. Choose another payment method or contact the merchant.",
-  failed: 'The order could not be placed. Try again shortly.',
+    'The seller hasn’t finished setting up that payment method. Pick another one or ask them.',
+  failed: 'We couldn’t place your order. Try again shortly.',
 };
 
 /** `/s/<slug>/checkout` with an optional one-shot error flag. */

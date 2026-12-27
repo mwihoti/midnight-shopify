@@ -39,10 +39,10 @@ const SETTINGS_ERROR_CODES: ReadonlySet<string> = new Set<SettingsErrorCode>([
 
 /** Human text for `?error=<code>` after a status action failed (shown in an Alert). */
 export const SETTINGS_ERROR_MESSAGES: Readonly<Record<SettingsErrorCode, string>> = {
-  forbidden: 'You do not have permission to change this store. Only owners and admins can.',
-  not_found: 'This store is no longer visible to you.',
-  conflict: 'The store is in a state that does not allow that change. Reload and try again.',
-  failed: 'The change could not be saved. Try again shortly.',
+  forbidden: 'Only owners and admins can change store settings.',
+  not_found: 'This store is no longer available to you.',
+  conflict: 'The store can’t take that change right now. Reload and try again.',
+  failed: 'We couldn’t save that. Try again in a moment.',
 };
 
 /** `/dashboard/<id>/settings` with optional one-shot flags. */

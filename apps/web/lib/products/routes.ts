@@ -58,13 +58,13 @@ const PRODUCT_ERROR_CODES: ReadonlySet<string> = new Set<ProductErrorCode>([
  * and it must never reach the user as an unhandled throw.
  */
 export const PRODUCT_ERROR_MESSAGES: Readonly<Record<ProductErrorCode, string>> = {
-  forbidden: 'You do not have permission to change this product. Only owners and admins can.',
-  not_found: 'This product is no longer visible to you.',
-  conflict: 'The product is in a state that does not allow that change. Reload and try again.',
+  forbidden: 'Only owners and admins can change products.',
+  not_found: 'This product is no longer available to you.',
+  conflict: 'This product can’t take that change right now. Reload and try again.',
   needs_asset:
-    'This product needs at least one verified file before it can be published. Upload a file and wait for it to show as verified, then publish again.',
-  storage: 'File storage is not configured for this deployment, so files cannot be changed.',
-  failed: 'The change could not be saved. Try again shortly.',
+    'Add a file and wait for the Verified badge before publishing. You need at least one.',
+  storage: 'File storage is offline, so files can’t be changed right now.',
+  failed: 'We couldn’t save that. Try again in a moment.',
 };
 
 function withFlags(base: string, flags: ProductFlags): string {

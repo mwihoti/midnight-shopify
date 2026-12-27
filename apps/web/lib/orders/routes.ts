@@ -91,14 +91,12 @@ const ORDER_DETAIL_ERROR_CODES: ReadonlySet<string> = new Set<OrderDetailErrorCo
 
 /** Human text for `?error=<code>` after an exception/refund action failed (shown in an Alert). */
 export const ORDER_DETAIL_ERROR_MESSAGES: Readonly<Record<OrderDetailErrorCode, string>> = {
-  forbidden:
-    'Only an owner or admin (manager) of the organisation can do that. Your role is member.',
-  not_found: 'This order is no longer visible to you.',
-  conflict:
-    'This order is no longer in a state that allows that action. Reload the page and try again.',
+  forbidden: 'Only an owner or admin can resolve payments and refunds. You’re a member.',
+  not_found: 'This order is no longer available to you.',
+  conflict: 'This order has moved on and can’t take that action. Reload and try again.',
   invalid_amount:
-    'Enter the settled amount as digits only (no decimal point or currency symbol) — the integer base units you verified were received.',
-  failed: 'The change could not be saved. Try again shortly.',
+    'Use whole digits only (no decimal point or currency sign): the base units you saw arrive.',
+  failed: 'We couldn’t save that. Try again in a moment.',
 };
 
 /** `/dashboard/<storeId>/orders/<orderId>` with optional one-shot flags. */
