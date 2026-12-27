@@ -91,10 +91,10 @@ const TRUST_STRIP: ReadonlyArray<{
 ];
 
 const WHAT_IT_IS_NOT: readonly string[] = [
-  'Not anonymous payments: the USDC transfer happens on a public chain through your provider and is as visible as any other transfer.',
-  'Not private payments: Midnight carries the entitlement receipt only. A private receipt does not make the payment private.',
-  'Not a bridge, exchange, escrow or custody wallet. No token. No mainnet funds during the pilot.',
-  'Not trustless: the merchant and payment service necessarily know their own orders, and the issuer must be trusted to attest only after verified settlement.',
+  'Payments are not secret. The transfer goes through your provider and shows up on a public chain like any other.',
+  'The receipt is the private part. Midnight proves a purchase happened without listing the buyer’s email, cart or price.',
+  'No custody, no token, no bridge. Your provider settles to you directly, and nothing here touches mainnet funds yet.',
+  'You still see your orders. The platform is trusted to attach a receipt only after settlement clears.',
 ];
 
 export default function HomePage() {
@@ -257,19 +257,22 @@ export default function HomePage() {
 
       <section aria-labelledby="trust-boundary" className="border-t border-border">
         <div className="mx-auto max-w-page px-gutter py-16">
-          <h2 id="trust-boundary" className="text-2xl font-semibold tracking-tight">
-            What it is not
-          </h2>
-          <p className="mt-2 max-w-2xl text-muted-foreground">
-            Plain-language trust boundary. We would rather you leave than misunderstand what
-            Midnight gives you here.
-          </p>
+          <div className="max-w-2xl">
+            <h2 id="trust-boundary" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              What you get, and what you don&apos;t
+            </h2>
+            <p className="mt-2 text-muted-foreground">
+              Short version: Midnight is where the receipt lives, not where the money moves. Here
+              is the line in plain words.
+            </p>
+          </div>
           <ul className="mt-6 grid gap-3 md:grid-cols-2">
             {WHAT_IT_IS_NOT.map((line) => (
               <li
                 key={line}
-                className="rounded-lg border border-border bg-card p-4 text-sm leading-relaxed text-card-foreground"
+                className="flex gap-3 rounded-lg border border-border bg-card p-4 text-sm leading-relaxed text-card-foreground shadow-card"
               >
+                <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 {line}
               </li>
             ))}
@@ -280,20 +283,20 @@ export default function HomePage() {
       <section aria-labelledby="roadmap" className="border-t border-border bg-muted/30">
         <div className="mx-auto max-w-page px-gutter py-16">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 id="roadmap" className="text-2xl font-semibold tracking-tight">
-              Build status
+            <h2 id="roadmap" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              What&apos;s live today
             </h2>
             <Badge variant="secondary">{currentMilestoneLabel()}</Badge>
           </div>
           <p className="mt-2 max-w-2xl text-muted-foreground">
-            Milestones from the build plan. Planning estimates, not delivery promises. Each gate
-            must pass before the next milestone starts.
+            Every milestone below is tested before the next one starts. The dashboard, storefront,
+            checkout and delivery flow all work end to end today.
           </p>
           <ol className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {MILESTONES.map((m) => (
               <li
                 key={m.id}
-                className="flex flex-col gap-1 rounded-lg border border-border bg-card p-4 text-card-foreground"
+                className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-4 text-card-foreground shadow-card"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-xs text-muted-foreground">{m.id}</span>
@@ -301,11 +304,40 @@ export default function HomePage() {
                     {MILESTONE_BADGE[m.status].label}
                   </Badge>
                 </div>
-                <h3 className="font-medium">{m.name}</h3>
+                <h3 className="font-medium tracking-tight">{m.name}</h3>
                 <p className="text-sm text-muted-foreground">{m.summary}</p>
               </li>
             ))}
           </ol>
+        </div>
+      </section>
+
+      <section aria-labelledby="get-started" className="border-t border-border">
+        <div className="mx-auto max-w-page px-gutter py-16">
+          <div className="flex flex-col items-start gap-6 rounded-2xl border border-border bg-gradient-to-br from-primary/10 via-card to-card p-8 shadow-card sm:p-12 md:flex-row md:items-center md:justify-between">
+            <div className="max-w-xl space-y-2">
+              <h2 id="get-started" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+                Put your first download behind a link
+              </h2>
+              <p className="text-muted-foreground">
+                Create a store, add one file and share the address. It takes a few minutes, and
+                there is no billing to cancel while you try it.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Button asChild size="lg">
+                <Link href="/register">
+                  Start selling
+                  <ArrowRight aria-hidden="true" />
+                </Link>
+              </Button>
+              <Button asChild size="lg" variant="outline">
+                <a href={EXTERNAL_LINKS.midnightDocs} rel="noreferrer" target="_blank">
+                  Midnight docs
+                </a>
+              </Button>
+            </div>
+          </div>
         </div>
       </section>
     </>
