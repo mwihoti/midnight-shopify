@@ -167,7 +167,7 @@ export function AssetPanelEmpty() {
       data-slot="asset-list-empty"
       data-testid="asset-list-empty"
     >
-      No files yet. Upload the file buyers will receive — a PDF, ZIP, EPUB, PNG, JPEG, MP3, MP4,
+      No files yet. Upload the file buyers will receive: a PDF, ZIP, EPUB, PNG, JPEG, MP3, MP4,
       plain text or Markdown file. Nothing is public until you publish, and downloads only unlock
       after a paid order.
     </div>

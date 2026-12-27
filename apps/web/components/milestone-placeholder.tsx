@@ -38,7 +38,7 @@ export function MilestonePlaceholder({
   const m = getMilestone(milestone);
   return (
     <section className="mx-auto max-w-page px-gutter py-16">
-      <Card className="mx-auto max-w-2xl">
+      <Card className="mx-auto max-w-2xl shadow-lift">
         <CardHeader>
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle as="h1" className="text-2xl">
@@ -50,13 +50,16 @@ export function MilestonePlaceholder({
         </CardHeader>
         <CardContent className="space-y-6">
           <Alert variant="info">
-            <AlertTitle>This page {arrivesIn(milestone)}</AlertTitle>
+            <AlertTitle>Not live yet</AlertTitle>
             <AlertDescription>
-              {m.id} — {m.name}: {m.summary}
+              <p>
+                {m.name} {arrivesIn(milestone)}.
+              </p>
+              <p>{m.summary}</p>
             </AlertDescription>
           </Alert>
           <div>
-            <h2 className="mb-2 text-sm font-medium">Planned for this route</h2>
+            <h2 className="mb-2 text-sm font-medium">What will live here</h2>
             <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
               {planned.map((item) => (
                 <li key={item}>{item}</li>

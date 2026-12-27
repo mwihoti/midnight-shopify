@@ -53,7 +53,7 @@ function FormAlert({ state }: { state: FormState }) {
 function priceHint(currency: string): string {
   const exponent = priceExponent(currency);
   return exponent === 0
-    ? `Whole ${currency} — this currency has no decimals, for example 500.`
+    ? `Whole ${currency} only, no decimals. For example: 500.`
     : `Amount in ${currency}, with at most ${exponent} decimals, for example 9.99. Use 0 for a free product.`;
 }
 
