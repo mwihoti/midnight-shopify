@@ -6,6 +6,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { CircleAlert } from 'lucide-react';
 
 import { cn } from '../lib/cn.js';
 import { Label } from './label.js';
@@ -33,10 +34,11 @@ export const FieldError = forwardRef<HTMLParagraphElement, FieldErrorProps>(func
       ref={ref}
       role={role}
       data-slot="field-error"
-      className={cn('text-sm font-medium text-destructive', className)}
+      className={cn('flex items-start gap-1.5 text-sm font-medium text-destructive', className)}
       {...props}
     >
-      {children}
+      <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+      <span>{children}</span>
     </p>
   );
 });
