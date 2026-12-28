@@ -20,10 +20,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fastify/cookie": "11.1.5",
+    "@fastify/cookie": "11.1.6",
     "@fastify/cors": "11.4.3",
     "@fastify/helmet": "13.2.1",
-    "@fastify/rate-limit": "11.3.0",
+    "@fastify/rate-limit": "11.3.1",
     "@fastify/sensible": "6.0.8",
     "@fastify/swagger": "9.10.0",
     "@fastify/under-pressure": "9.2.2",
@@ -42,7 +42,7 @@
     "@veilcommerce/storage": "workspace:*",
     "dotenv": "18.0.10",
     "drizzle-orm": "0.45.4",
-    "fastify": "5.12.8",
+    "fastify": "5.12.10",
     "fastify-type-provider-zod": "7.0.0",
     "ioredis": "6.1.1",
     "pino": "10.4.0",
